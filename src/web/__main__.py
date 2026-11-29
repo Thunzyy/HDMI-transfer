@@ -5,19 +5,30 @@ Usage::
     python -m hdmi_transfer.web
     python -m hdmi_transfer.web --port 8080
     python -m hdmi_transfer.web --host 0.0.0.0
-    python -m hdmi_transfer.web --no-splash
+    python -m hdmi_transfer.web --no-banner
 
-The animated logo plays only on an interactive terminal; ``HDMI_NO_SPLASH=1``
-also turns it off.
+On an interactive terminal the server prints the logo and its address first;
+``HDMI_NO_BANNER=1`` also turns that off.
 """
 
 from __future__ import annotations
 
 import argparse
 import contextlib
+import os
 
 from hdmi_transfer.interfaces.web import create_app
-from hdmi_transfer.web import splash
+from hdmi_transfer.web import banner
+
+
+def _display_path(path: str) -> str:
+    """Show the output folder relative to the launch directory when inside it."""
+    full = os.path.abspath(path)
+    try:
+        relative = os.path.relpath(full)
+    except ValueError:  # another drive on Windows
+        return full
+    return full if relative.startswith("..") else relative + os.sep
 
 
 def main() -> None:
@@ -29,17 +40,17 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=5000)
     parser.add_argument("--debug", action="store_true")
     parser.add_argument(
-        "--no-splash",
+        "--no-banner",
         action="store_true",
-        help="skip the animated logo at startup",
+        help="do not print the logo banner at startup",
     )
     args = parser.parse_args()
 
-    if not args.no_splash:
-        splash.play()
-
     app = create_app()
-    print(f"HDMI Transfer Web: http://{args.host}:{args.port}")
+    url = f"http://{args.host}:{args.port}"
+    received = _display_path(app.config["OUTPUT_DIR"])
+    if args.no_banner or not banner.show(url, received):
+        print(f"HDMI Transfer Web: {url}")
     try:
         app.run(host=args.host, port=args.port, debug=args.debug, threaded=True)
     except KeyboardInterrupt:
