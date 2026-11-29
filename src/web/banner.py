@@ -67,7 +67,8 @@ _LETTERS = {
     "I": ("██╗", "██║", "██║", "██║", "██║", "╚═╝"),
 }
 
-_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# Colour codes and OSC 8 hyperlink markers: both take no room on screen.
+_ANSI = re.compile(r"\x1b\[[0-9;]*m|\x1b\]8;;[^\x1b]*\x1b\\")
 
 LOGO_WIDTH = 50
 LOGO_HEIGHT = 23
@@ -92,6 +93,13 @@ def _paint(text: str, colour: Colour | None, bold: bool = False, *, enabled: boo
         return text
     weight = "1;" if bold else ""
     return f"\x1b[{weight}38;2;{colour[0]};{colour[1]};{colour[2]}m{text}\x1b[0m"
+
+
+def _hyperlink(text: str, url: str, *, enabled: bool) -> str:
+    """Make ``text`` open ``url`` on click (OSC 8); other terminals show plain text."""
+    if not enabled:
+        return text
+    return f"\x1b]8;;{url}\x1b\\{text}\x1b]8;;\x1b\\"
 
 
 def visible_len(text: str) -> int:
@@ -195,17 +203,17 @@ def info_width(links: Sequence[Link]) -> int:
 def info_lines(
     links: Sequence[Link], received: str, colour: bool = True, width: int = 36
 ) -> list[str]:
-    def row(label: str, value: str) -> str:
-        return (
-            _paint(f"{label:<{_LABEL}}", MUTED, enabled=colour)
-            + _paint(_shorten(value, width - _LABEL), WHITE, enabled=colour)
-        )
+    def row(label: str, value: str, url: str | None = None) -> str:
+        shown = _paint(_shorten(value, width - _LABEL), WHITE, enabled=colour)
+        if url:
+            shown = _hyperlink(shown, url, enabled=colour)
+        return _paint(f"{label:<{_LABEL}}", MUTED, enabled=colour) + shown
 
     return [
         _paint("T R A N S F E R", LIGHT, True, enabled=colour),
         _paint("files over an HDMI video signal", MUTED, enabled=colour),
         "",
-        *(row(label, url) for label, url in links),
+        *(row(label, url, url) for label, url in links),
         row("Received", received),
         row("Version", __version__),
         "",

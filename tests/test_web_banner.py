@@ -7,7 +7,7 @@ from hdmi_transfer.web import banner
 URL = "http://127.0.0.1:5000"
 LINKS = [("Local", URL)]
 RECEIVED = "received_files/"
-ANSI = re.compile(r"\x1b\[[0-9;]*m")
+ANSI = re.compile(r"\x1b\[[0-9;]*m|\x1b\]8;;[^\x1b]*\x1b\\")
 
 
 class Tty(io.StringIO):
@@ -103,3 +103,13 @@ def test_network_addresses_widen_the_details_column():
     for _label, url in links:
         assert url in text
     assert len({len(line) for line in text.splitlines()}) == 1
+
+
+def test_addresses_are_clickable_hyperlinks():
+    links = [("Local", URL), ("Sender", "http://192.168.1.20:5000/sender")]
+    coloured = banner.render(links, RECEIVED, columns=120, colour=True)
+    for _label, url in links:
+        assert f"\x1b]8;;{url}\x1b\\" in coloured
+    assert coloured.count("\x1b]8;;\x1b\\") == len(links)
+    plain = banner.render(links, RECEIVED, columns=120, colour=False)
+    assert "\x1b]8" not in plain
