@@ -84,12 +84,48 @@ Use `--recalibrate` on either command to force a fresh setup. For compatibility
 with older senders or specialist diagnostics, `--no-calibration` bypasses that
 phase explicitly. Video-file reception keeps its existing playback path.
 
+## Find best settings (tuning)
+
+Each sender PC can measure its own best settings once, so later files go out
+directly with them:
+
+1. In Settings, add the PC under **Sender PCs** with its capture card.
+2. On that PC, open **Send** from the receiver's address
+   (`http://<receiver>:5000/sender`, shown in the receiver's startup banner) and
+   pick the PC under **This PC**. The page is now connected to the receiver.
+3. Click **Find best settings**. The page goes fullscreen and sends a short
+   random test file once per candidate: 3, 2 and 1 bpc, at the display rate and
+   half of it, fastest ceiling first. The receiver decodes each one, checks its
+   SHA-256 and reports the measured speed. The test files are neither saved nor
+   added to the history.
+4. The fastest candidate that arrived intact becomes the PC's settings (encoding,
+   frame rate, Fountain), with the date, the speed and every result. Candidates
+   whose ceiling cannot beat the best measured speed are skipped, so a sweep
+   takes about a minute.
+
+After that, **Start** on that PC is enough: the page arms the receiver for this
+PC (no Start, Calibrate or Enter on the receiver), the receiver reuses the
+saved geometry, and the file goes out with the tuned settings. Tuning needs the
+HTTP link: a `sender.html` file opened offline cannot tune, because HDMI alone
+carries nothing back.
+
+Measured on SENTITOPC → Elgato 4K X → PCFIXE (Balanced, 1080p60): 3 bpc reached
+1.14 MB/s and 2 bpc 1.25 MB/s, so 2 bpc at 60 fps was kept. A 6 MiB file then
+arrived intact in 4.7 s at 1.30 MB/s with no manual step. These are single
+measurements on one chain, not a benchmark.
+
+A sender page opened from another machine over plain HTTP is not a secure
+browser context, so `crypto.subtle` is missing there: the page hashes files with
+its own SHA-256 implementation in that case. The sender pages also opt out of
+browser translation, whose prompt would cover part of the pattern.
+
 ## Sender PC profiles and auto receive
 
 When several PCs send to the same receiver (for example a work PC and a
 personal PC), create one **sender PC** per machine in Settings. A sender PC
-keeps its capture device, profile, mode, encoding and preview quality, and its
-own calibration. Pick it in the Receive sidebar; changing a setting there saves
+keeps its capture device, profile, mode, encoding, frame rate and tuning
+result, and its own calibration. The settings under **Without a sender PC**
+only apply when no sender PC is selected. Pick it in the Receive sidebar; changing a setting there saves
 it to that PC.
 
 When a transfer starts, the receiver tries the selected PC's saved geometry

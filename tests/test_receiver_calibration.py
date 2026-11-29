@@ -403,3 +403,16 @@ def test_calibrate_only_without_signal_reports_nothing(tmp_path):
     receiver._receive_from(FiniteCapture(receiver, [blank] * 5))
 
     assert reported == []
+
+
+def test_trial_file_is_verified_but_neither_written_nor_recorded(tmp_path):
+    history = RecordingHistory()
+    receiver = worker(tmp_path, history_store=history, trial=True)
+    receiver._output_dir = str(tmp_path / "out")
+    events = receiver.subscribe()
+    data = receiver._finish_file({"filename": "tuning.bin", "size": 3, "sha256_ok": True}, b"abc")
+    assert data["trial"] is True
+    assert "download_url" not in data
+    assert not (tmp_path / "out").exists()
+    assert history.recorded == []
+    assert events.get_nowait()["type"] == "complete"

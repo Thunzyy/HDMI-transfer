@@ -22,7 +22,7 @@
 /* Supabase Card: header strip, divided rows */
 .setting-group{background:var(--surface-100);border:1px solid var(--border);border-radius:var(--radius-lg);overflow:hidden}
 .setting-group-title{
-  padding:12px 18px;border-bottom:1px solid var(--border);background:var(--surface-75);
+  display:block;padding:12px 18px;border-bottom:1px solid var(--border);background:var(--surface-75);
   font-size:13px;font-weight:600;color:var(--fg);
 }
 .setting-row{
@@ -58,6 +58,16 @@
 }
 .toast::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--green)}
 .toast.show{opacity:1;transform:translate(-50%,0)}
+
+/* Defaults without a sender PC: folded, they matter less once PCs exist */
+.defaults-group summary{cursor:pointer;list-style:none;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.defaults-group summary::-webkit-details-marker{display:none}
+.defaults-group summary::before{content:"";width:6px;height:6px;border-right:1.5px solid var(--fg-lighter);border-bottom:1.5px solid var(--fg-lighter);transform:rotate(-45deg);margin-right:2px;align-self:center;transition:transform .2s var(--ease)}
+.defaults-group[open] summary::before{transform:rotate(45deg)}
+.defaults-group:not([open]) summary{border-bottom:none}
+.summary-hint{font-size:12px;font-weight:400;color:var(--fg-lighter)}
+.profile-tuned{font-size:12px;color:var(--fg-lighter);margin-top:2px}
+.profile-tuned.ok{color:var(--green)}
 
 /* Sender PCs card */
 .group-title-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:8px;padding-bottom:8px}
@@ -124,7 +134,7 @@
     <div class="center-top">
       <div>
         <h1 class="page-title">Settings</h1>
-        <div class="sub">Shared defaults used by Send and Receive</div>
+        <div class="sub">Sender PCs and receiver defaults, shared by Send and Receive</div>
       </div>
       <div class="save-bar">
         <span class="save-hint">Defaults apply after saving</span>
@@ -136,7 +146,7 @@
       <div class="settings-body">
         <div class="callout">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg>
-          <span>          Recommended baseline for most 2-PC setups: Fountain + Balanced + 2 bpc, with low preview quality on the receiver. Switch to Speed only on a dedicated 120/144/240Hz HDMI path.</span>
+          <span>Add each PC that sends to this receiver. On that PC, open Send from this receiver's address, pick it under <strong>This PC</strong> and click <strong>Find best settings</strong> once. After that, files go out directly with the measured settings, without calibrating.</span>
         </div>
 
         <section class="setting-group" id="senderProfiles" aria-labelledby="senderProfilesTitle">
@@ -144,7 +154,7 @@
             <h2 id="senderProfilesTitle">Sender PCs</h2>
             <button class="ui-btn" id="addSenderProfileBtn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>Add sender PC</button>
           </div>
-          <p class="group-hint">Each PC keeps its capture settings and its own calibration. Changes here are saved right away.</p>
+          <p class="group-hint">One entry per sending machine: its capture card, the settings it sends with, and its own calibration. Find best settings (on the Send page of that PC) measures and saves the fastest setup that arrives intact. Changes here are saved right away.</p>
           <div id="senderProfileList" aria-live="polite"><p class="profile-empty">Loading sender PCs...</p></div>
           <form class="profile-form" id="senderProfileForm" hidden>
             <h3 class="profile-form-title" id="senderProfileFormTitle">New sender PC</h3>
@@ -182,12 +192,13 @@
                 </select>
               </div>
               <div class="pf-field">
-                <label for="pfPreview">Preview quality</label>
-                <select class="ui-field" id="pfPreview">
-                  <option value="45" selected>Low</option>
-                  <option value="60">Balanced</option>
-                  <option value="75">High</option>
-                  <option value="90">Max</option>
+                <label for="pfFps">Frame rate</label>
+                <select class="ui-field" id="pfFps">
+                  <option value="" selected>Profile rate</option>
+                  <option value="60">60 fps</option>
+                  <option value="50">50 fps</option>
+                  <option value="30">30 fps</option>
+                  <option value="25">25 fps</option>
                 </select>
               </div>
             </div>
@@ -199,8 +210,75 @@
           </form>
         </section>
 
-        <div class="setting-group">
-          <div class="setting-group-title">Transfer protocol</div>
+        <section class="setting-group" aria-labelledby="receiverTitle">
+          <h2 class="setting-group-title" id="receiverTitle">Receiver</h2>
+          <div class="setting-row">
+            <div class="setting-copy">
+              <div class="setting-head">
+                <div class="setting-label">Preview quality</div>
+                <span class="help-tip" tabindex="0">?
+                  <span class="help-bubble">Receiver preview JPEG quality. This does not change the transfer itself. Lower values are better for stability on weaker receiver PCs.</span>
+                </span>
+              </div>
+              <div class="setting-hint">Receiver only</div>
+            </div>
+            <select class="ui-field setting-select" id="defaultPreviewQuality">
+              <option value="45" selected>Low - recommended</option>
+              <option value="60">Balanced</option>
+              <option value="75">High</option>
+              <option value="90">Max</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div class="setting-copy">
+              <div class="setting-head">
+                <div class="setting-label">Idle preview</div>
+                <span class="help-tip" tabindex="0">?
+                  <span class="help-bubble">Shows the live capture view before a transfer starts. Useful during setup. Turn it off if the receiver PC is weak and you want to minimize background load.</span>
+                </span>
+              </div>
+              <div class="setting-hint">Receiver only</div>
+            </div>
+            <select class="ui-field setting-select" id="idlePreviewEnabled">
+              <option value="1">Enabled</option>
+              <option value="0">Disabled</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div class="setting-copy">
+              <div class="setting-head">
+                <div class="setting-label">Auto device scan</div>
+                <span class="help-tip" tabindex="0">?
+                  <span class="help-bubble">Refreshes the capture-device list automatically when opening Receive. Keep this enabled unless your receiver PC has unstable drivers and you want to rely on cached devices only.</span>
+                </span>
+              </div>
+              <div class="setting-hint">Receiver only</div>
+            </div>
+            <select class="ui-field setting-select" id="autoDeviceScan">
+              <option value="1">Enabled</option>
+              <option value="0">Disabled</option>
+            </select>
+          </div>
+        </section>
+
+        <details class="setting-group defaults-group">
+          <summary class="setting-group-title">Without a sender PC
+            <span class="summary-hint">Used when Receive has no sender PC selected, and by an offline sender</span>
+          </summary>
+          <div class="setting-row">
+            <div class="setting-copy">
+              <div class="setting-head">
+                <div class="setting-label">Default device</div>
+                <span class="help-tip" tabindex="0">?
+                  <span class="help-bubble">Receiver-side capture source. In a 2-PC setup, this should be the HDMI capture card connected to the sender PC.</span>
+                </span>
+              </div>
+              <div class="setting-hint">Applied when opening Receive</div>
+            </div>
+            <select class="ui-field setting-select" id="defaultDevice" disabled>
+              <option value="">Loading devices...</option>
+            </select>
+          </div>
           <div class="setting-row">
             <div class="setting-copy">
               <div class="setting-head">
@@ -249,76 +327,7 @@
               <option value="3">3 bpc - very clean HDMI only</option>
             </select>
           </div>
-        </div>
-
-        <div class="setting-group">
-          <div class="setting-group-title">Capture source</div>
-          <div class="setting-row">
-            <div class="setting-copy">
-              <div class="setting-head">
-                <div class="setting-label">Default device</div>
-                <span class="help-tip" tabindex="0">?
-                  <span class="help-bubble">Receiver-side capture source. In a 2-PC setup, this should be the HDMI capture card connected to the sender PC.</span>
-                </span>
-              </div>
-              <div class="setting-hint">Applied when opening Receive</div>
-            </div>
-            <select class="ui-field setting-select" id="defaultDevice" disabled>
-              <option value="">Loading devices...</option>
-            </select>
-          </div>
-          <div class="setting-row">
-            <div class="setting-copy">
-              <div class="setting-head">
-                <div class="setting-label">Auto device scan</div>
-                <span class="help-tip" tabindex="0">?
-                  <span class="help-bubble">Refreshes the capture-device list automatically when opening Receive. Keep this enabled unless your receiver PC has unstable drivers and you want to rely on cached devices only.</span>
-                </span>
-              </div>
-              <div class="setting-hint">Receiver only</div>
-            </div>
-            <select class="ui-field setting-select" id="autoDeviceScan">
-              <option value="1">Enabled</option>
-              <option value="0">Disabled</option>
-            </select>
-          </div>
-        </div>
-
-        <div class="setting-group">
-          <div class="setting-group-title">Receiver preview</div>
-          <div class="setting-row">
-            <div class="setting-copy">
-              <div class="setting-head">
-                <div class="setting-label">Preview quality</div>
-                <span class="help-tip" tabindex="0">?
-                  <span class="help-bubble">Receiver preview JPEG quality. This does not change the transfer itself. Lower values are better for stability on weaker receiver PCs.</span>
-                </span>
-              </div>
-              <div class="setting-hint">Receiver only</div>
-            </div>
-            <select class="ui-field setting-select" id="defaultPreviewQuality">
-              <option value="45" selected>Low - recommended</option>
-              <option value="60">Balanced</option>
-              <option value="75">High</option>
-              <option value="90">Max</option>
-            </select>
-          </div>
-          <div class="setting-row">
-            <div class="setting-copy">
-              <div class="setting-head">
-                <div class="setting-label">Idle preview</div>
-                <span class="help-tip" tabindex="0">?
-                  <span class="help-bubble">Shows the live capture view before a transfer starts. Useful during setup. Turn it off if the receiver PC is weak and you want to minimize background load.</span>
-                </span>
-              </div>
-              <div class="setting-hint">Receiver only</div>
-            </div>
-            <select class="ui-field setting-select" id="idlePreviewEnabled">
-              <option value="1">Enabled</option>
-              <option value="0">Disabled</option>
-            </select>
-          </div>
-        </div>
+        </details>
       </div>
     </div>
   </main>
@@ -461,7 +470,7 @@
     profile: document.getElementById("pfProfile"),
     mode: document.getElementById("pfMode"),
     bpc: document.getElementById("pfBpc"),
-    preview: document.getElementById("pfPreview"),
+    fps: document.getElementById("pfFps"),
   };
   const HEADERS = {"Content-Type": "application/json"};
   const LABELS = {speed: "Speed", balanced: "Balanced", quality: "Quality", fountain: "Fountain", auto: "Auto-detect", sequential: "Sequential"};
@@ -474,6 +483,7 @@
   let devices = [];
   let editingId = null;
 
+  const fmtRate = (kbps) => !(kbps > 0) ? "--" : kbps >= 1024 ? (kbps / 1024).toFixed(2) + " MB/s" : Math.round(kbps) + " KB/s";
   const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 
   function render() {
@@ -482,10 +492,13 @@
       return;
     }
     list.innerHTML = '<ul class="profile-list">' + profiles.map(p => {
-      const meta = [p.device_name || "Device " + (p.device_index ?? "?"), LABELS[p.profile], LABELS[p.mode], p.bpc + " bpc"].join(" · ");
+      const meta = [p.device_name || "No capture device", LABELS[p.profile], LABELS[p.mode], p.bpc + " bpc", p.fps ? p.fps + " fps" : "profile rate"].join(" · ");
       const name = escapeHtml(p.name);
+      const tuned = p.tuned_at
+        ? `<div class="profile-tuned ok">Best settings measured ${escapeHtml(new Date(p.tuned_at * 1000).toLocaleDateString(undefined, {day: "numeric", month: "short", year: "numeric"}))}: ${escapeHtml(fmtRate(p.tuned_kbps))}</div>`
+        : '<div class="profile-tuned">Not tuned yet: on this PC, open Send from this receiver and click Find best settings.</div>';
       return `<li class="profile-item${p.id === activeId ? " is-active" : ""}">
-        <div class="profile-text"><div class="profile-name">${name}</div><div class="profile-meta">${escapeHtml(meta)}</div></div>
+        <div class="profile-text"><div class="profile-name">${name}</div><div class="profile-meta">${escapeHtml(meta)}</div>${tuned}</div>
         <div class="profile-actions">
           <button class="icon-btn" type="button" data-edit="${p.id}" data-tooltip="Edit" aria-label="Edit ${name}">${ICONS.edit}</button>
           <button class="icon-btn is-danger" type="button" data-delete="${p.id}" data-tooltip="Delete" aria-label="Delete ${name}">${ICONS.trash}</button>
@@ -539,7 +552,9 @@
     fields.profile.value = profile ? profile.profile : "balanced";
     fields.mode.value = profile ? profile.mode : "fountain";
     fields.bpc.value = String(profile ? profile.bpc : 2);
-    fields.preview.value = String(profile ? profile.preview_quality : 45);
+    const fps = profile && profile.fps ? String(profile.fps) : "";
+    if (fps && ![...fields.fps.options].some(o => o.value === fps)) fields.fps.add(new Option(fps + " fps", fps));
+    fields.fps.value = fps;
     fillDeviceOptions(profile);
     formError.hidden = true;
     form.hidden = false;
@@ -564,7 +579,7 @@
       device_name: device ? device.name : (deviceValue === "saved" && current ? current.device_name : null),
       device_index: device ? device.index : (deviceValue === "saved" && current ? current.device_index : null),
       profile: fields.profile.value, mode: fields.mode.value,
-      bpc: +fields.bpc.value, preview_quality: +fields.preview.value,
+      bpc: +fields.bpc.value, fps: fields.fps.value ? +fields.fps.value : null,
     };
     const url = editingId == null ? "/api/sender-profiles" : "/api/sender-profiles/" + editingId;
     try {

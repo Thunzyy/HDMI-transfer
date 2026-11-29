@@ -8,6 +8,7 @@ a broken database logs a warning and never blocks a transfer.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sqlite3
@@ -37,13 +38,25 @@ _SCHEMA = (
     "CREATE UNIQUE INDEX IF NOT EXISTS profiles_name ON profiles (name COLLATE NOCASE)",
     "CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT)",
 )
+# Columns added after the first release: (name, SQL type). Older files get them
+# through ALTER TABLE on open.
+_ADDED_COLUMNS = (
+    ("fps", "INTEGER"),          # sender frame rate; NULL = the profile's rate
+    ("tuned_at", "REAL"),        # when "Find best settings" last chose this setup
+    ("tuned_kbps", "REAL"),      # measured goodput of the chosen setup
+    ("tuning_json", "TEXT"),     # every candidate measured during that run
+)
 _COLUMNS = (
     "id", "name", "device_name", "device_index", "profile", "mode", "bpc",
-    "preview_quality", "created_at", "updated_at",
+    "preview_quality", "created_at", "updated_at", *(name for name, _ in _ADDED_COLUMNS),
 )
-_EDITABLE = ("name", "device_name", "device_index", "profile", "mode", "bpc", "preview_quality")
+_EDITABLE = (
+    "name", "device_name", "device_index", "profile", "mode", "bpc", "preview_quality",
+    "fps", "tuned_at", "tuned_kbps", "tuning_json",
+)
 _DEFAULTS = {"device_name": None, "device_index": None, "profile": "balanced",
-             "mode": "fountain", "bpc": 2, "preview_quality": 45}
+             "mode": "fountain", "bpc": 2, "preview_quality": 45,
+             "fps": None, "tuned_at": None, "tuned_kbps": None, "tuning_json": None}
 _MODES = ("fountain", "sequential", "auto")
 _BPC = (1, 2, 3)
 _PREVIEW_QUALITIES = (45, 60, 75, 90)
@@ -86,12 +99,46 @@ def _validated(data: dict) -> dict:
         raise ProfileError("Unknown preview quality")
     device_name = data.get("device_name")
     device_index = data.get("device_index")
+    fps = data.get("fps")
+    if fps is not None:
+        fps = _int(fps, "frame rate")
+        if not 1 <= fps <= 360:
+            raise ProfileError("Frame rate must be between 1 and 360")
+    tuned_at = _optional_float(data.get("tuned_at"), "tuning date")
+    tuned_kbps = _optional_float(data.get("tuned_kbps"), "tuned speed")
+    tuning_json = data.get("tuning_json")
+    if tuning_json is not None:
+        tuning_json = tuning_json if isinstance(tuning_json, str) else json.dumps(tuning_json)
+        if len(tuning_json) > 20000:
+            raise ProfileError("Tuning results are too large")
     return {
         "name": name,
         "device_name": str(device_name).strip() or None if device_name is not None else None,
         "device_index": None if device_index is None else _int(device_index, "device"),
         "profile": data["profile"], "mode": data["mode"], "bpc": bpc, "preview_quality": preview,
+        "fps": fps, "tuned_at": tuned_at, "tuned_kbps": tuned_kbps, "tuning_json": tuning_json,
     }
+
+
+def _optional_float(value: object, field: str) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ProfileError(f"Invalid {field}")
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise ProfileError(f"Invalid {field}") from None
+    if number != number or number < 0:  # NaN or negative
+        raise ProfileError(f"Invalid {field}")
+    return number
+
+
+def _add_missing_columns(connection) -> None:
+    present = {row[1] for row in connection.execute("PRAGMA table_info(profiles)")}
+    for name, sql_type in _ADDED_COLUMNS:
+        if name not in present:
+            connection.execute(f"ALTER TABLE profiles ADD COLUMN {name} {sql_type}")
 
 
 class ProfileStore:
@@ -112,6 +159,7 @@ class ProfileStore:
                 try:
                     for statement in _SCHEMA:
                         connection.execute(statement)
+                    _add_missing_columns(connection)
                     with connection:
                         return operation(connection)
                 finally:
@@ -124,7 +172,15 @@ class ProfileStore:
 
     @staticmethod
     def _row(row) -> dict | None:
-        return dict(zip(_COLUMNS, row)) if row else None
+        if not row:
+            return None
+        profile = dict(zip(_COLUMNS, row))
+        # Stored as JSON text, served as a list of measured candidates.
+        try:
+            profile["tuning_json"] = json.loads(profile["tuning_json"]) if profile["tuning_json"] else None
+        except ValueError:
+            profile["tuning_json"] = None
+        return profile
 
     @staticmethod
     def _select(connection, profile_id: int):
@@ -163,9 +219,10 @@ class ProfileStore:
         now = time.time()
 
         def operation(connection):
+            columns = (*_EDITABLE, "created_at", "updated_at")
             cursor = connection.execute(
-                "INSERT INTO profiles (name, device_name, device_index, profile, mode, bpc, "
-                "preview_quality, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                f"INSERT INTO profiles ({', '.join(columns)}) "
+                f"VALUES ({', '.join('?' for _ in columns)})",
                 (*(values[k] for k in _EDITABLE), now, now),
             )
             return self._select(connection, cursor.lastrowid)
@@ -184,9 +241,9 @@ class ProfileStore:
         values = _validated(merged)
 
         def operation(connection):
+            assignments = ", ".join(f"{k} = ?" for k in (*_EDITABLE, "updated_at"))
             connection.execute(
-                "UPDATE profiles SET name = ?, device_name = ?, device_index = ?, profile = ?, "
-                "mode = ?, bpc = ?, preview_quality = ?, updated_at = ? WHERE id = ?",
+                f"UPDATE profiles SET {assignments} WHERE id = ?",
                 (*(values[k] for k in _EDITABLE), time.time(), int(profile_id)),
             )
             return self._select(connection, int(profile_id))

@@ -105,8 +105,12 @@ class ReceiverWorker(threading.Thread):
         skip_identity: tuple[str, int, str] | None = None,
         calibrate_only: bool = False,
         on_calibrated: Callable[[int | None, int], None] | None = None,
+        trial: bool = False,
     ) -> None:
         super().__init__(daemon=True)
+        # Trial: a test payload sent by "Find best settings". It is decoded and
+        # verified like a file, then dropped: no output file, no history entry.
+        self._trial = bool(trial)
         # Calibrate only: validate and save the HDMI geometry, report the
         # encoding the sender really uses, then stop without receiving a file.
         self._calibrate_only = bool(calibrate_only)
@@ -216,6 +220,10 @@ class ReceiverWorker(threading.Thread):
         identity = (filename, len(file_content), hashlib.sha256(file_content).hexdigest())
         self.completed_identity = identity
         data["duplicate"] = identity == self._skip_identity
+        data["trial"] = self._trial
+        if self._trial:
+            self._publish("complete", data)
+            return data
         if not data["duplicate"]:
             data["save_path"] = write_output(file_content, filename, self._output_dir)
         data["download_url"] = f"/api/receive/download/{filename}"
@@ -223,7 +231,7 @@ class ReceiverWorker(threading.Thread):
         return data
 
     def _record_history(self, data: dict) -> None:
-        if self._history_store is None or data.get("duplicate"):
+        if self._history_store is None or data.get("duplicate") or data.get("trial"):
             return
         try:
             self._history_store.record_received(data)

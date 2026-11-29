@@ -335,4 +335,71 @@ def test_calibrate_without_file_adopts_the_receiver_encoding(browser, tmp_path):
     wait.until(lambda d: label(d) == "Calibrated (3 bpc)")
     assert browser.find_element(By.ID, "bpcSelect").get_attribute("value") == "3"
     assert " f=0 " in browser.title
-    assert not [e for e in browser.get_log("browser") if e["level"] == "SEVERE"]
+    # The page probes the (fake, closed) receiver address for sender PCs before
+    # the test replaces fetch: that refused connection is expected, nothing else.
+    assert not [e for e in browser.get_log("browser") if e["level"] == "SEVERE"
+                and not (e.get("source") == "network" and "127.0.0.1:59999" in e["message"])]
+
+
+def test_find_best_settings_measures_candidates_and_saves_the_fastest(browser):
+    """Tuning against a fake receiver: 2 bpc is fastest, slower ceilings are skipped."""
+    browser.set_window_size(1920, 1080)
+    browser.get((ROOT / "sender.html").as_uri()
+                + "?debugTitle=1&receiverApi=1&apiBaseUrl=http://127.0.0.1:59999")
+    browser.execute_script("localStorage.clear(); localStorage.setItem('hdmi_transfer_sender_pc_id', '7')")
+    # The fake receiver must exist before the page loads its sender PCs.
+    browser.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": """
+      window.tuning = {starts: [], puts: []};
+      const pc = {id: 7, name: 'Lab PC', profile: 'balanced', mode: 'fountain', bpc: 1,
+                  fps: null, tuned_at: null, tuned_kbps: null, tuning_json: null};
+      const rate = {3: 900, 2: 1000, 1: 500};
+      let rx = {active: false, preflight_required: false, preflight_state: 'inactive'};
+      const reply = (body, ok = true) => ({ok, status: ok ? 200 : 400, json: async () => body});
+      window.fetch = async (url, options = {}) => {
+        const path = new URL(url).pathname;
+        if (path === '/api/sender-profiles') return reply({profiles: [pc], active_profile_id: null});
+        if (path === '/api/sender-profiles/7') {
+          const body = JSON.parse(options.body);
+          window.tuning.puts.push(body);
+          Object.assign(pc, body);
+          return reply(pc);
+        }
+        if (path === '/api/receive/start') {
+          const body = JSON.parse(options.body);
+          window.tuning.starts.push(body);
+          rx = {active: true, preflight_required: true, preflight_state: 'waiting',
+                state: 'preflight_wait', sender_profile_id: 7};
+          setTimeout(() => Object.assign(rx, {preflight_state: 'ok', transfer_bpc: body.bpc}), 400);
+          setTimeout(() => { rx = {active: false, state: 'complete', sha256_ok: true, trial: true,
+            preflight_required: true, preflight_state: 'ok', transfer_bpc: body.bpc,
+            speed_kbps: rate[body.bpc]}; }, 1500);
+          return reply({status: 'started'});
+        }
+        if (path === '/api/receive/status') return reply(rx);
+        return reply({}, false);
+      };
+      document.addEventListener('DOMContentLoaded', () => {
+        document.documentElement.requestFullscreen = () => Promise.resolve();
+      });
+    """})
+    browser.refresh()
+    wait = WebDriverWait(browser, 90)
+    wait.until(lambda d: d.execute_script(
+        "return !document.getElementById('senderPcBlock').hidden"
+        " && document.getElementById('senderPcSelect').value === '7'"))
+    click_ready(browser, "tuneBtn")
+    wait.until(lambda d: d.execute_script("return window.tuning.puts.length") == 1)
+
+    starts = browser.execute_script("return window.tuning.starts")
+    put = browser.execute_script("return window.tuning.puts[0]")
+    assert all(s["trial"] is True and s["profile_id"] == 7 for s in starts)
+    assert starts[0]["bpc"] == 3  # highest ceiling first
+    assert (put["bpc"], put["tuned_kbps"], put["mode"]) == (2, 1000, "fountain")
+    assert put["fps"] == starts[0]["fps"] if "fps" in starts[0] else put["fps"] > 0
+    measured = [r for r in put["tuning_json"] if r["ok"]]
+    skipped = [r for r in put["tuning_json"] if r.get("skipped")]
+    assert {r["bpc"] for r in measured} <= {2, 3} and skipped
+    wait.until(lambda d: d.execute_script("return document.getElementById('tuneBtn').textContent")
+               == "Find best settings")
+    assert browser.execute_script("return document.getElementById('bpcSelect').value") == "2"
+    assert "Tuned" in browser.execute_script("return document.getElementById('senderPcInfo').textContent")

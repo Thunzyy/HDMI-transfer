@@ -59,7 +59,7 @@ def test_settings_html_exposes_default_bpc_and_fountain_defaults() -> None:
     assert defaults["defaultBpc"] == "2"
     assert "const defaultBpc = document.getElementById(\"defaultBpc\");" in text
     assert "defaultBpc: Number(defaultBpc.value)," in text
-    assert 'Shared defaults used by Send and Receive' in text
+    assert 'Sender PCs and receiver defaults, shared by Send and Receive' in text
     assert '<span class="help-tip" tabindex="0">?' in text
 
 
