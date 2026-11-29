@@ -80,7 +80,12 @@ def test_sender_html_defaults_to_offline_two_pc_mode() -> None:
     assert "Mode: Local 1-PC test." in text
     assert "Receiver API is enabled for preflight and auto-stop coordination on this machine." in text
     assert "function isReceiverApiEnabled()" in text
-    assert "return runtimeOptions.receiverApi || runtimeOptions.apiBaseUrl.length > 0;" in text
+    assert (
+        "return runtimeOptions.receiverApi || runtimeOptions.apiBaseUrl.length > 0\n"
+        "      || runtimeOptions.senderPc !== null;"
+    ) in text
+    # Without a chosen sender PC ("This PC"), nothing turns the receiver API on.
+    assert "senderPc: null," in text
     assert "? await waitForReceiverPreflight(runId)" in text
     assert ": await waitForOfflineCalibration(runId)" in text
     assert 'throw new Error("Receiver API disabled for offline sender mode");' in text
@@ -94,3 +99,12 @@ def test_sender_html_contains_dense_preflight_filler() -> None:
     assert "PREFLIGHT_FILLER_BYTES" in text
     assert "applyPreflightVisualFiller" in text
     assert "applyNegotiatedTransferBpc" in text
+
+
+def test_sender_pages_opt_out_of_browser_translation() -> None:
+    # Chrome's translate bubble on a non-English PC covers part of the pattern.
+    root = Path(__file__).resolve().parents[1]
+    for page in (root / "sender.html", root / "src" / "web" / "static" / "sender-page.html"):
+        text = page.read_text(encoding="utf-8")
+        assert '<html lang="en" translate="no">' in text, page
+        assert '<meta name="google" content="notranslate"/>' in text, page

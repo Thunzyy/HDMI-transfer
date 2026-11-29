@@ -1,7 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" translate="no">
 <head>
 <meta charset="utf-8"/>
+<!-- A translation prompt drawn over the pattern corrupts the signal. -->
+<meta name="google" content="notranslate"/>
 <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
 <title>HDMI Transfer · Sender</title>
 <style>
@@ -144,14 +146,22 @@ button:disabled,select:disabled{cursor:not-allowed}
   border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface-100);
 }
 .calibration-controls p{flex:1;margin:0;font-size:13px;line-height:1.5;color:var(--fg-light)}
-#recalibrateBtn{
+#recalibrateBtn,#tuneBtn{
   height:30px;padding:0 12px;border-radius:var(--radius);
   background:var(--surface-200);border:1px solid var(--border-strong);
   color:var(--fg);font:inherit;font-size:13px;font-weight:500;
   transition:background-color .2s var(--ease),border-color .2s var(--ease);
 }
-#recalibrateBtn:hover:not(:disabled){background:var(--surface-300);border-color:var(--border-stronger)}
-#recalibrateBtn:disabled{opacity:.45}
+#recalibrateBtn:hover:not(:disabled),#tuneBtn:hover:not(:disabled){background:var(--surface-300);border-color:var(--border-stronger)}
+#recalibrateBtn:disabled,#tuneBtn:disabled{opacity:.45}
+.sender-pc{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface-100)}
+.sender-pc[hidden]{display:none}
+.sender-pc .side-label{margin-bottom:0}
+#tuneBtn{width:100%}
+.tune-results{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--fg-lighter);font-variant-numeric:tabular-nums}
+.tune-results li{display:flex;justify-content:space-between;gap:8px}
+.tune-results li.best{color:var(--green)}
+.tune-results li.fail{color:var(--fg-lighter)}
 
 /* Settings sidebar */
 .side-label{font-size:12px;font-weight:600;color:var(--fg-light);margin-bottom:6px}
@@ -363,6 +373,18 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
 
 <!-- Right: settings sidebar -->
 <div id="side">
+  <div class="sender-pc" id="senderPcBlock" hidden>
+    <div class="side-head">
+      <label class="side-label" for="senderPcSelect">This PC</label>
+      <span class="help-tip" tabindex="0">?
+        <span class="help-bubble">The sender PC this page runs on, as saved on the receiver. Its tuned settings are applied here, and Start arms the receiver for it: no Calibrate or Enter needed.</span>
+      </span>
+    </div>
+    <select class="side-select" id="senderPcSelect"><option value="">Not set (offline sender)</option></select>
+    <div class="side-note" id="senderPcInfo"></div>
+    <button id="tuneBtn" type="button" disabled>Find best settings</button>
+    <ul class="tune-results" id="tuneResults" aria-live="polite"></ul>
+  </div>
   <div class="callout">
     Recommended for most 2-PC setups: Fountain + Balanced + 2 bpc. Switch to Speed only on a dedicated 120/144/240Hz HDMI path.
   </div>
@@ -728,6 +750,9 @@ const zipArchive = (() => {
     receiverApi: false,
     apiBaseUrl: "",
     debugTitle: false,
+    // Sender PC chosen on this page ("This PC"), when it was opened from the
+    // receiver. Turns on the receiver API: Start arms the receiver itself.
+    senderPc: null,
   };
 
   function recalcDerived() {
@@ -789,7 +814,67 @@ const zipArchive = (() => {
     return (crc ^ 0xFFFFFFFF) >>> 0;
   }
   async function computeSHA256(uint8Array) {
-    return new Uint8Array(await crypto.subtle.digest('SHA-256', uint8Array));
+    // crypto.subtle exists only in secure contexts. A sender page opened from
+    // the receiver over the LAN (http://<receiver>:5000/sender) is not one.
+    if (globalThis.crypto && crypto.subtle) {
+      return new Uint8Array(await crypto.subtle.digest('SHA-256', uint8Array));
+    }
+    return sha256Portable(uint8Array);
+  }
+
+  // FIPS 180-4 SHA-256, used only where crypto.subtle is unavailable.
+  const SHA256_K = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ]);
+
+  function sha256Portable(bytes) {
+    const h = new Uint32Array([
+      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ]);
+    const w = new Uint32Array(64);
+    const length = bytes.length;
+    const tailLength = ((length + 9 + 63) & ~63) - (length & ~63);
+    const tail = new Uint8Array(tailLength);
+    tail.set(bytes.subarray(length & ~63));
+    tail[length & 63] = 0x80;
+    const tailView = new DataView(tail.buffer);
+    tailView.setUint32(tailLength - 8, Math.floor(length / 0x20000000));
+    tailView.setUint32(tailLength - 4, (length * 8) >>> 0);
+    const block = (data, offset) => {
+      for (let i = 0; i < 16; i++) {
+        const j = offset + i * 4;
+        w[i] = (data[j] << 24) | (data[j + 1] << 16) | (data[j + 2] << 8) | data[j + 3];
+      }
+      for (let i = 16; i < 64; i++) {
+        const a = w[i - 15], b = w[i - 2];
+        const s0 = ((a >>> 7) | (a << 25)) ^ ((a >>> 18) | (a << 14)) ^ (a >>> 3);
+        const s1 = ((b >>> 17) | (b << 15)) ^ ((b >>> 19) | (b << 13)) ^ (b >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+      }
+      let a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], k = h[7];
+      for (let i = 0; i < 64; i++) {
+        const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+        const t1 = (k + S1 + ((e & f) ^ (~e & g)) + SHA256_K[i] + w[i]) | 0;
+        const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+        const t2 = (S0 + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+        k = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += k;
+    };
+    const fullBlocks = length & ~63;
+    for (let offset = 0; offset < fullBlocks; offset += 64) block(bytes, offset);
+    for (let offset = 0; offset < tailLength; offset += 64) block(tail, offset);
+    const out = new Uint8Array(32);
+    const outView = new DataView(out.buffer);
+    for (let i = 0; i < 8; i++) outView.setUint32(i * 4, h[i]);
+    return out;
   }
 
   // ── DOM ────────────────────────────────
@@ -838,6 +923,11 @@ const zipArchive = (() => {
   const modeCallout = document.getElementById("modeCallout");
   const advToggle = document.getElementById("advToggle");
   const advBody = document.getElementById("advBody");
+  const senderPcBlock = document.getElementById("senderPcBlock");
+  const senderPcSelect = document.getElementById("senderPcSelect");
+  const senderPcInfo = document.getElementById("senderPcInfo");
+  const tuneBtn = document.getElementById("tuneBtn");
+  const tuneResults = document.getElementById("tuneResults");
 
   const statusLabel = document.getElementById("statusLabel");
   const headerFrames = document.getElementById("headerFrames");
@@ -855,6 +945,10 @@ const zipArchive = (() => {
   const receiverStatusRequests = new Set();
   const FOUNTAIN_RECEIVER_WAIT_POLL_MS = 300;
   const FOUNTAIN_RECEIVER_WAIT_MIN_MS = 30000;
+  const TRIAL_PREFLIGHT_TIMEOUT_MS = 12000;
+  const TRIAL_MIN_WAIT_MS = 15000;
+  const RECEIVER_OPENING_GRACE_MS = 20000;
+  const SENDER_PC_KEY = "hdmi_transfer_sender_pc_id";
 
   // ── State ──────────────────────────────
   const state = {
@@ -881,6 +975,9 @@ const zipArchive = (() => {
     preflightRequestedBpc: PREFLIGHT_BITS_PER_CHANNEL,
     preflightNegotiatedBpc: PREFLIGHT_BITS_PER_CHANNEL,
     receiverDrivenFountainStop: false,
+    trial: false,
+    tuning: false,
+    runDone: null,
   };
 
   // ── Config ─────────────────────────────
@@ -1054,7 +1151,8 @@ const zipArchive = (() => {
   }
 
   function isReceiverApiEnabled() {
-    return runtimeOptions.receiverApi || runtimeOptions.apiBaseUrl.length > 0;
+    return runtimeOptions.receiverApi || runtimeOptions.apiBaseUrl.length > 0
+      || runtimeOptions.senderPc !== null;
   }
 
   function updateDebugTitle() {
@@ -1100,6 +1198,12 @@ const zipArchive = (() => {
 
   function updateModeCallout() {
     if (!modeCallout) return;
+    if (runtimeOptions.senderPc) {
+      modeCallout.className = "callout mode-callout";
+      modeCallout.textContent =
+        `Connected to the receiver as ${runtimeOptions.senderPc.name}. Start arms the receiver and sends: no Calibrate or Enter needed.`;
+      return;
+    }
     if (isReceiverApiEnabled()) {
       modeCallout.className = "callout mode-callout warn";
       modeCallout.textContent =
@@ -1165,6 +1269,8 @@ const zipArchive = (() => {
       sequentialRedundancyInput,
     ].forEach(el => el.disabled = !enabled);
     fountainRedundancyInput.disabled = !enabled || !config.fountainAutoStop;
+    senderPcSelect.disabled = !enabled || state.tuning;
+    refreshTuneButton();
   }
 
   function refreshProtocolControls() {
@@ -1243,6 +1349,11 @@ const zipArchive = (() => {
   }
 
   function updateCalibrationHint() {
+    if (runtimeOptions.senderPc) {
+      calibrationHint.textContent =
+        "Connected: Start arms the receiver, which checks the signal by itself before the file.";
+      return;
+    }
     calibrationHint.textContent = isReceiverApiEnabled()
       ? "Calibration is confirmed automatically by the receiver before sending."
       : calibrationMemory.confirmed(config)
@@ -1286,7 +1397,9 @@ const zipArchive = (() => {
     if (!await waitForFullscreenSettle(runId) || !state.running || state.runId !== runId) {
       return { ok: false, reason: "stopped" };
     }
-    const deadline = performance.now() + PREFLIGHT_TIMEOUT_MS;
+    let deadline = performance.now() + (state.trial ? TRIAL_PREFLIGHT_TIMEOUT_MS : PREFLIGHT_TIMEOUT_MS);
+    // A card that never opens must still end in a timeout.
+    const openingGraceUntil = performance.now() + RECEIVER_OPENING_GRACE_MS;
     let candidateDeadline = performance.now() + PREFLIGHT_TRANSFER_CANDIDATE_TIMEOUT_MS;
     let candidateBpc = config.bpc;
     while (state.running && state.runId === runId && state.phase === "preflight") {
@@ -1302,12 +1415,20 @@ const zipArchive = (() => {
         if (status.preflight_required !== true) {
           return { ok: false, reason: "calibration_disabled" };
         }
+        if (status.state === "opening" && performance.now() < openingGraceUntil) {
+          // The receiver is still opening its capture card (seconds with
+          // DirectShow): it sees no frame yet, so nothing can have failed.
+          const now = performance.now();
+          candidateDeadline = now + PREFLIGHT_TRANSFER_CANDIDATE_TIMEOUT_MS;
+          deadline = Math.max(deadline, now + (state.trial ? TRIAL_PREFLIGHT_TIMEOUT_MS : PREFLIGHT_TIMEOUT_MS));
+        }
       } catch {
         // Continue the calibration pattern until the bounded deadline.
       }
       if (!state.running || state.runId !== runId) return { ok: false, reason: "stopped" };
       if (performance.now() >= deadline) return { ok: false, reason: "path_timeout" };
-      if (performance.now() >= candidateDeadline && candidateBpc > PREFLIGHT_BITS_PER_CHANNEL) {
+      // A trial measures one encoding: falling back would measure another one.
+      if (!state.trial && performance.now() >= candidateDeadline && candidateBpc > PREFLIGHT_BITS_PER_CHANNEL) {
         candidateBpc -= 1;
         state.preflightRenderBpc = candidateBpc;
         candidateDeadline = performance.now() + PREFLIGHT_TRANSFER_CANDIDATE_TIMEOUT_MS;
@@ -1334,6 +1455,9 @@ const zipArchive = (() => {
     const baseMs = state.fountainTargetFrames > 0
       ? Math.ceil((state.fountainTargetFrames / fps) * 1000)
       : 5000;
+    // A trial still running after a few times its ideal duration is a failed
+    // candidate: do not wait for it like for a real file.
+    if (state.trial) return Math.max(TRIAL_MIN_WAIT_MS, baseMs * 6);
     return Math.max(FOUNTAIN_RECEIVER_WAIT_MIN_MS, baseMs * 20);
   }
 
@@ -1724,9 +1848,13 @@ const zipArchive = (() => {
   // stop once the receiver has validated it (Calibrate button).
   async function startSending(options = {}) {
     const calibrateOnly = options.calibrateOnly === true;
-    if ((!calibrateOnly && !state.chunks.length) || !validateConfig() || state.running) return;
+    if ((!calibrateOnly && !state.chunks.length) || !validateConfig() || state.running) {
+      return { started: false };
+    }
     state.running = true; state.seed = 1; state.frame = 0;
     state.calibrateOnly = calibrateOnly;
+    state.trial = options.trial === true;
+    const runDone = new Promise((resolve) => { state.runDone = resolve; });
     const runId = ++state.runId;
     state.fullscreenSettleUntil = 0;
     recalibrateBtn.disabled = true;
@@ -1756,18 +1884,31 @@ const zipArchive = (() => {
       const receiverConnected = isReceiverApiEnabled();
       if (receiverConnected) {
         try {
-          const initialStatus = await getReceiverStatus();
+          let initialStatus = await getReceiverStatus();
           if (!state.running || state.runId !== runId) return;
+          if (runtimeOptions.senderPc
+              && (state.trial || calibrateOnly || !receiverReadyForNewTransfer(initialStatus))) {
+            statusLabel.textContent = "Arming receiver";
+            initialStatus = await armReceiver(runId, { trial: state.trial, calibrateOnly });
+            if (!state.running || state.runId !== runId) return;
+          }
           if (!initialStatus.active || initialStatus.preflight_required !== true
               || initialStatus.preflight_state === "ok") {
+            if (runtimeOptions.senderPc) {
+              stopSending({ saveHistory: false, statusText: "Receiver not ready",
+                warningText: "The receiver did not start for this PC. Check that it runs and that its capture card is connected." });
+              return;
+            }
             stopSending({ saveHistory: false, statusText: "Start reception first",
               warningText: "Start or restart reception before sending this file, so calibration belongs to a fresh transfer." });
             return;
           }
-        } catch {
+        } catch (error) {
           if (state.running && state.runId === runId) {
             stopSending({ saveHistory: false, statusText: "Receiver unavailable",
-              warningText: "The receiver did not respond. Check its address and start reception before retrying." });
+              warningText: runtimeOptions.senderPc && error && error.message
+                ? `The receiver did not start: ${error.message}`
+                : "The receiver did not respond. Check its address and start reception before retrying." });
           }
           return;
         }
@@ -1837,6 +1978,41 @@ const zipArchive = (() => {
     }).catch(() => {}).finally(() => {
       if (state.running && state.runId === runId) setTimeout(begin, 120);
     });
+    return runDone;
+  }
+
+  function receiverReadyForNewTransfer(status) {
+    return status.active === true && status.preflight_required === true
+      && status.preflight_state !== "ok"
+      && Number(status.sender_profile_id) === Number(runtimeOptions.senderPc.id);
+  }
+
+  // Start (or restart) reception on the receiver for this sender PC, then wait
+  // until its worker runs and waits for the calibration pattern.
+  async function armReceiver(runId, { trial = false, calibrateOnly = false } = {}) {
+    const response = await fetch(resolveReceiverApiUrl("/api/receive/start"), {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        profile_id: runtimeOptions.senderPc.id,
+        profile: PROFILES[config.profileName] ? config.profileName : runtimeOptions.senderPc.profile,
+        mode: config.protocol, bpc: config.bpc, preflight: true,
+        trial, calibrate_only: calibrateOnly,
+      }),
+    });
+    if (!response.ok) {
+      let message = `HTTP ${response.status}`;
+      try { message = (await response.json()).error || message; } catch {}
+      throw new Error(message);
+    }
+    const deadline = performance.now() + 10000;
+    while (state.running && state.runId === runId && performance.now() < deadline) {
+      const status = await getReceiverStatus();
+      if (status.active && status.preflight_required === true && status.preflight_state !== "ok") {
+        return status;
+      }
+      await sleep(150);
+    }
+    return getReceiverStatus();
   }
 
   function stopSending(options = {}) {
@@ -1855,7 +2031,8 @@ const zipArchive = (() => {
     updateCalibrationHint();
     if (state.raf) cancelAnimationFrame(state.raf);
     state.raf = null;
-    if (document.fullscreenElement) document.exitFullscreen();
+    // Tuning runs several trials in a row: stay fullscreen between them.
+    if (document.fullscreenElement && !state.tuning) document.exitFullscreen();
     drawValues(new Uint8Array(config.rows * config.cols * 3));
     canvasWrap.classList.remove("active");
     hud.classList.remove("active");
@@ -1886,7 +2063,11 @@ const zipArchive = (() => {
       configWarningEl.textContent = "";
     }
     updateDebugTitle();
-    if (shouldSaveHistory) {
+    const runDone = state.runDone;
+    state.runDone = null;
+    state.trial = false;
+    if (runDone) runDone({ started: true, statusText, warningText });
+    if (shouldSaveHistory && !state.tuning) {
       saveHistory({
         type: "sent", filename: state.fileName, size: state.fileSize,
         duration: elapsed, speed: elapsed > 0 ? state.fileSize / elapsed : 0,
@@ -2129,6 +2310,332 @@ const zipArchive = (() => {
     saveSettings();
   });
 
+
+  // ── Sender PC ("This PC") and tuning ───
+  // Only when this page was opened from the receiver (same origin): the
+  // receiver keeps one settings set per sender PC, and the HTTP link is the
+  // feedback channel HDMI lacks, so tuning can measure each candidate.
+  let senderPcs = [];
+  let applyingSenderPc = false;
+  let senderPcSaveTimer = null;
+
+  function senderPcById(id) {
+    return senderPcs.find((pc) => String(pc.id) === String(id)) || null;
+  }
+
+  function fmtRate(kbps) {
+    if (!Number.isFinite(kbps) || kbps <= 0) return "--";
+    return kbps >= 1024 ? `${(kbps / 1024).toFixed(2)} MB/s` : `${Math.round(kbps)} KB/s`;
+  }
+
+  function describeSenderPc(pc) {
+    if (!pc) {
+      return "Pick this PC to use its saved settings and send without calibrating.";
+    }
+    const fps = pc.fps ? `${pc.fps} fps` : "profile fps";
+    if (!pc.tuned_at) {
+      return `${pc.bpc} bpc · ${fps}. Not tuned yet: Find best settings measures each encoding on this HDMI link (about a minute).`;
+    }
+    const when = new Date(pc.tuned_at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+    return `Tuned ${when}: ${pc.bpc} bpc · ${fps} · ${fmtRate(pc.tuned_kbps)}.`;
+  }
+
+  function renderTuneResults(results, bestKey) {
+    tuneResults.innerHTML = "";
+    (results || []).forEach((r) => {
+      const li = document.createElement("li");
+      const key = `${r.bpc}/${r.fps}`;
+      li.className = r.ok ? (key === bestKey ? "best" : "") : "fail";
+      const name = document.createElement("span");
+      name.textContent = `${r.bpc} bpc · ${r.fps} fps`;
+      const value = document.createElement("span");
+      value.textContent = r.ok ? fmtRate(r.kbps) : (r.skipped ? "skipped" : (r.reason || "failed"));
+      li.append(name, value);
+      tuneResults.appendChild(li);
+    });
+  }
+
+  function refreshSenderPcUi() {
+    const pc = runtimeOptions.senderPc;
+    senderPcInfo.textContent = describeSenderPc(pc);
+    if (!state.tuning) {
+      const best = pc && pc.tuned_at ? `${pc.bpc}/${pc.fps}` : "";
+      renderTuneResults(pc && Array.isArray(pc.tuning_json) ? pc.tuning_json : [], best);
+    }
+    refreshTuneButton();
+    updateModeCallout();
+    updateCalibrationHint();
+  }
+
+  function refreshTuneButton() {
+    if (!tuneBtn) return;
+    tuneBtn.textContent = state.tuning ? "Stop tuning" : "Find best settings";
+    tuneBtn.disabled = state.tuning ? false : (!runtimeOptions.senderPc || state.running);
+  }
+
+  function setControl(el, value) {
+    if (el.value === String(value)) return;
+    el.value = String(value);
+    el.dispatchEvent(new Event("change"));
+  }
+
+  function applySenderPcSettings(pc, overrides = {}) {
+    const settings = { ...pc, ...overrides };
+    applyingSenderPc = true;
+    try {
+      if (PROFILES[settings.profile]) setControl(profileSelect, settings.profile);
+      setControl(protocolSelect, settings.mode === "sequential" ? "sequential" : "fountain");
+      setControl(bpcSelect, settings.bpc);
+      if (settings.fps) {
+        setControl(fpsModeSelect, "manual");
+        setControl(manualFpsInput, settings.fps);
+      } else {
+        setControl(fpsModeSelect, "profile");
+      }
+    } finally {
+      applyingSenderPc = false;
+    }
+  }
+
+  function selectSenderPc(pc) {
+    runtimeOptions.senderPc = pc;
+    try {
+      if (pc) localStorage.setItem(SENDER_PC_KEY, String(pc.id));
+      else localStorage.removeItem(SENDER_PC_KEY);
+    } catch {}
+    senderPcSelect.value = pc ? String(pc.id) : "";
+    if (pc) applySenderPcSettings(pc);
+    refreshSenderPcUi();
+  }
+
+  async function senderPcRequest(path, options = {}) {
+    const response = await fetch(resolveReceiverApiUrl(path), {
+      cache: "no-store", headers: { "Content-Type": "application/json" }, ...options,
+    });
+    let body = {};
+    try { body = await response.json(); } catch {}
+    if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+    return body;
+  }
+
+  function fillSenderPcOptions() {
+    senderPcSelect.innerHTML = "";
+    senderPcSelect.add(new Option("Not set (offline sender)", ""));
+    senderPcs.forEach((pc) => senderPcSelect.add(new Option(pc.name, String(pc.id))));
+    senderPcSelect.add(new Option("Add this PC...", "__new"));
+  }
+
+  async function loadSenderPcs() {
+    if (!/^https?:$/.test(window.location.protocol) && !runtimeOptions.apiBaseUrl) return;
+    let body;
+    try {
+      body = await senderPcRequest("/api/sender-profiles");
+    } catch {
+      return; // Not served by a receiver: the page stays an offline sender.
+    }
+    if (!Array.isArray(body.profiles)) return;
+    senderPcs = body.profiles;
+    fillSenderPcOptions();
+    senderPcBlock.hidden = false;
+    let savedId = null;
+    try { savedId = localStorage.getItem(SENDER_PC_KEY); } catch {}
+    selectSenderPc(senderPcById(savedId));
+  }
+
+  async function addThisPc() {
+    const name = (window.prompt("Name of this PC, as the receiver will list it:", "") || "").trim();
+    if (!name) {
+      senderPcSelect.value = runtimeOptions.senderPc ? String(runtimeOptions.senderPc.id) : "";
+      return;
+    }
+    try {
+      // The receiver's capture card that sees this PC: the first one that is a
+      // capture card, or the card of the receiver's current sender PC.
+      const devices = await senderPcRequest("/api/devices?cached_only=1").catch(() => []);
+      const card = (Array.isArray(devices) ? devices : []).find((d) => d.prefer_dshow)
+        || (Array.isArray(devices) ? devices[0] : null);
+      const created = await senderPcRequest("/api/sender-profiles", {
+        method: "POST",
+        body: JSON.stringify({
+          name, device_name: card ? card.name : null, device_index: card ? card.index : null,
+          profile: PROFILES[config.profileName] ? config.profileName : "balanced",
+          mode: config.protocol, bpc: config.bpc,
+        }),
+      });
+      senderPcs.push(created);
+      fillSenderPcOptions();
+      selectSenderPc(created);
+    } catch (error) {
+      senderPcSelect.value = runtimeOptions.senderPc ? String(runtimeOptions.senderPc.id) : "";
+      senderPcInfo.textContent = `Could not add this PC: ${error.message}`;
+    }
+  }
+
+  // Manual changes on this page are this PC's new settings on the receiver.
+  function scheduleSenderPcSave() {
+    const pc = runtimeOptions.senderPc;
+    if (!pc || applyingSenderPc || state.tuning || state.running) return;
+    window.clearTimeout(senderPcSaveTimer);
+    senderPcSaveTimer = window.setTimeout(async () => {
+      const changes = {
+        mode: config.protocol, bpc: config.bpc,
+        fps: config.fpsMode === "manual" ? config.manualFps : null,
+      };
+      if (PROFILES[config.profileName]) changes.profile = config.profileName;
+      try {
+        const updated = await senderPcRequest(`/api/sender-profiles/${pc.id}`, {
+          method: "PUT", body: JSON.stringify(changes),
+        });
+        senderPcs = senderPcs.map((item) => (item.id === updated.id ? updated : item));
+        if (runtimeOptions.senderPc && runtimeOptions.senderPc.id === updated.id) {
+          runtimeOptions.senderPc = updated;
+          refreshSenderPcUi();
+        }
+      } catch {}
+    }, 400);
+  }
+
+  function tuningCandidates() {
+    const profile = PROFILES[config.profileName] || PROFILES.balanced;
+    const top = Math.max(10, Math.min(config.detectedHz || 60, profile.targetFps));
+    const rates = [...new Set([top, Math.round(top / 2)])].filter((fps) => fps >= 10);
+    const candidates = [];
+    [3, 2, 1].forEach((bpc) => rates.forEach((fps) => candidates.push({
+      bpc, fps, ceilingKbps: (bytesPerFrameForBpc(bpc) * fps) / 1024,
+    })));
+    return candidates.sort((a, b) => b.ceilingKbps - a.ceilingKbps);
+  }
+
+  function randomPayload(size) {
+    const bytes = new Uint8Array(size);
+    for (let offset = 0; offset < size; offset += 65536) {
+      crypto.getRandomValues(bytes.subarray(offset, Math.min(size, offset + 65536)));
+    }
+    return bytes;
+  }
+
+  function clearLoadedFile() {
+    state.rawBytes = null; state.sha256Hash = null; state.fileName = null; state.fileSize = 0;
+    state.chunks = []; state.K = 0;
+    fileNameEl.textContent = "--"; fileSizeEl.textContent = "--"; fileChunksEl.textContent = "--";
+    dropZone.classList.remove("loaded");
+    startBtn.disabled = true;
+  }
+
+  async function runTrial(candidate) {
+    applySenderPcSettings(runtimeOptions.senderPc, { mode: "fountain", bpc: candidate.bpc, fps: candidate.fps });
+    // About three seconds of frames at the ideal rate: long enough to measure,
+    // short enough to keep the whole sweep near a minute.
+    const size = Math.max(256 * 1024, Math.min(4 * 1024 * 1024,
+      Math.round(bytesPerFrameForBpc(candidate.bpc) * candidate.fps * 3)));
+    await applyLoadedBytes(randomPayload(size), `tuning-${candidate.bpc}bpc-${candidate.fps}fps.bin`);
+    const outcome = await startSending({ trial: true });
+    if (!state.tuning) return { ...candidate, ok: false, reason: "stopped" };
+    let status = {};
+    try { status = await getReceiverStatus(); } catch {}
+    const negotiated = Number(status.transfer_bpc);
+    if (status.state === "complete" && status.sha256_ok === true && status.trial === true) {
+      if (Number.isFinite(negotiated) && negotiated !== candidate.bpc) {
+        return { ...candidate, ok: false, reason: `ran at ${negotiated} bpc` };
+      }
+      return { ...candidate, ok: true, kbps: Math.round(Number(status.speed_kbps) * 10) / 10 };
+    }
+    const reason = outcome && outcome.statusText === "Calibration failed" ? "no signal lock" : "not decoded";
+    return { ...candidate, ok: false, reason };
+  }
+
+  async function findBestSettings() {
+    const pc = runtimeOptions.senderPc;
+    if (!pc || state.running || state.tuning) return;
+    state.tuning = true;
+    const previous = state.rawBytes ? { raw: state.rawBytes, name: state.fileName } : null;
+    const previousAutoStop = config.fountainAutoStop;
+    config.fountainAutoStop = true;
+    refreshTuneButton();
+    senderPcSelect.disabled = true;
+    const results = [];
+    let best = null;
+    let tuningError = null;
+    try {
+      if (!hasFullscreenViewport() && document.documentElement.requestFullscreen) {
+        senderPcInfo.textContent = "Entering fullscreen...";
+        await document.documentElement.requestFullscreen().catch(() => {});
+        // Let the browser's fullscreen notice clear before the first pattern.
+        if (document.fullscreenElement) await sleep(PREFLIGHT_FULLSCREEN_SETTLE_MS);
+      }
+      for (const candidate of tuningCandidates()) {
+        if (!state.tuning) break;
+        if (best && candidate.ceilingKbps <= best.kbps) {
+          results.push({ bpc: candidate.bpc, fps: candidate.fps, ok: false, skipped: true });
+          continue;
+        }
+        senderPcInfo.textContent = `Testing ${candidate.bpc} bpc at ${candidate.fps} fps...`;
+        renderTuneResults([...results, { bpc: candidate.bpc, fps: candidate.fps, ok: false, reason: "testing" }], "");
+        const { ceilingKbps, ...result } = await runTrial(candidate);
+        results.push(result);
+        if (result.ok && (!best || result.kbps > best.kbps)) best = result;
+        renderTuneResults(results, best ? `${best.bpc}/${best.fps}` : "");
+      }
+    } catch (error) {
+      console.error("Find best settings failed", error);
+      tuningError = error;
+    } finally {
+      const cancelled = !state.tuning;
+      state.tuning = false;
+      config.fountainAutoStop = previousAutoStop;
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      if (previous) await applyLoadedBytes(previous.raw, previous.name);
+      else clearLoadedFile();
+      await finishTuning(pc, results, best, cancelled, tuningError);
+    }
+  }
+
+  async function finishTuning(pc, results, best, cancelled, error = null) {
+    if (cancelled || !best) {
+      applySenderPcSettings(runtimeOptions.senderPc || pc);
+      refreshSenderPcUi();
+      renderTuneResults(results, "");
+      senderPcInfo.textContent = error
+        ? `Tuning failed: ${error.message || error}. The saved settings did not change.`
+        : cancelled
+        ? "Tuning stopped. The saved settings did not change."
+        : "No setting delivered an intact test file. Check the HDMI link and the receiver, then try again.";
+      setSettingsEnabled(true);
+      return;
+    }
+    try {
+      const updated = await senderPcRequest(`/api/sender-profiles/${pc.id}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          mode: "fountain", bpc: best.bpc, fps: best.fps,
+          tuned_at: Date.now() / 1000, tuned_kbps: best.kbps, tuning_json: results,
+        }),
+      });
+      senderPcs = senderPcs.map((item) => (item.id === updated.id ? updated : item));
+      runtimeOptions.senderPc = updated;
+      applySenderPcSettings(updated);
+      refreshSenderPcUi();
+    } catch (error) {
+      senderPcInfo.textContent = `Best: ${best.bpc} bpc at ${best.fps} fps, but saving failed: ${error.message}`;
+    }
+    setSettingsEnabled(true);
+  }
+
+  senderPcSelect.addEventListener("change", () => {
+    if (senderPcSelect.value === "__new") { addThisPc(); return; }
+    selectSenderPc(senderPcById(senderPcSelect.value));
+  });
+  tuneBtn.addEventListener("click", () => {
+    if (state.tuning) {
+      state.tuning = false;
+      if (state.running) stopSending({ saveHistory: false, statusText: "Tuning stopped" });
+      return;
+    }
+    findBestSettings();
+  });
+  [bpcSelect, protocolSelect, profileSelect, fpsModeSelect, manualFpsInput]
+    .forEach((el) => el.addEventListener("change", scheduleSenderPcSave));
+
   // ── Init ───────────────────────────────
   loadSettings();
   const urlOptions = applyUrlParams();
@@ -2153,6 +2660,8 @@ const zipArchive = (() => {
   validateConfig();
   updateDerivedStats(); updateChips();
   updateDebugTitle();
+
+  loadSenderPcs();
 
   detectRefreshRate().then((hz) => {
     config.detectedHz = hz;

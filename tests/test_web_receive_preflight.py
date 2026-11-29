@@ -236,3 +236,45 @@ def test_api_calibrate_only_forces_fresh_calibration_and_saves_bpc(monkeypatch, 
     assert app._profile_store.get(profile["id"])["bpc"] == 3
     captured["on_calibrated"](None, 1)
     assert app._profile_store.get(profile["id"])["bpc"] == 3
+
+
+def test_api_start_with_only_a_sender_pc_resolves_its_device_and_settings(monkeypatch, tmp_path):
+    monkeypatch.setenv("HDMI_TRANSFER_STATE_DIR", str(tmp_path))
+    app = server.create_app(output_dir=str(tmp_path), runtime=False)
+    app._device_registry = _FakeRegistry({
+        "index": 0, "name": "Elgato 4K X", "backend": int(cv2.CAP_DSHOW), "dshow_index": 0,
+    })
+    app._capture_manager = _FakeCaptureManager()
+    profile = app._profile_store.create({
+        "name": "Sentito", "device_name": "Elgato 4K X", "device_index": 0, "bpc": 3,
+    })
+    captured = {}
+
+    class FakeWorker:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr("hdmi_transfer.adapters.receive_worker.ReceiverWorker", FakeWorker)
+    response = app.test_client().post("/api/receive/start", json={
+        "profile_id": profile["id"], "bpc": 2, "trial": True,
+    })
+
+    assert response.status_code == 200
+    assert captured["device"] == 0
+    assert captured["profile"].bits_per_channel == 2  # explicit value wins over the saved one
+    assert captured["mode"] == "fountain"
+    assert captured["trial"] is True
+    assert captured["require_preflight"] is True
+
+
+def test_api_start_for_a_sender_pc_without_a_device_is_refused(monkeypatch, tmp_path):
+    monkeypatch.setenv("HDMI_TRANSFER_STATE_DIR", str(tmp_path))
+    app = server.create_app(output_dir=str(tmp_path), runtime=False)
+    app._device_registry = _FakeRegistry({"index": 0, "name": "Elgato 4K X", "backend": 700})
+    app._detect_and_cache = lambda: []
+    profile = app._profile_store.create({"name": "No card"})
+    response = app.test_client().post("/api/receive/start", json={"profile_id": profile["id"]})
+    assert response.status_code == 409

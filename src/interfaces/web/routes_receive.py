@@ -54,6 +54,7 @@ def start_receiver_worker(
     profile_id: int | None = None,
     skip_identity: tuple[str, int, str] | None = None,
     calibrate_only: bool = False,
+    trial: bool = False,
 ):
     """Start one receiver worker. Used by ``/api/receive/start`` and auto receive.
 
@@ -164,6 +165,7 @@ def start_receiver_worker(
         sender_profile_id=profile_id,
         fallback_profile_ids=fallback_profile_ids,
         skip_identity=skip_identity,
+        trial=trial,
     )
     app._receiver_worker = worker
     worker.start()
@@ -238,15 +240,32 @@ def register_receive_routes(app: Flask) -> None:
             profile_id = int(profile_id) if profile_id is not None else None
         except (TypeError, ValueError):
             return jsonify({"error": "Invalid profile_id"}), 400
-        if profile_id is not None and app._profile_store.get(profile_id) is None:
+        sender_profile = app._profile_store.get(profile_id) if profile_id is not None else None
+        if profile_id is not None and sender_profile is None:
             return jsonify({"error": "Unknown sender PC"}), 404
+        settings = dict(data)
+        if sender_profile is not None and "device" not in settings:
+            # A sender page knows its sender PC, not the receiver's device list:
+            # the receiver resolves the capture card and fills missing settings.
+            registry = app._device_registry
+            devices = registry.list_devices() if registry is not None else []
+            device = resolve_profile_device(devices, sender_profile)
+            if device is None:
+                devices = app._detect_and_cache()
+                device = resolve_profile_device(devices, sender_profile)
+            if device is None:
+                return jsonify({"error": f"No capture device for {sender_profile['name']}"}), 409
+            settings["device"] = device
+            for key in ("profile", "mode", "bpc"):
+                settings.setdefault(key, sender_profile[key])
         with app._receiver_control_lock:
             try:
                 start_receiver_worker(
-                    app, data,
+                    app, settings,
                     force_recalibration=bool(data.get("force_recalibration", False)),
                     profile_id=profile_id,
                     calibrate_only=bool(data.get("calibrate_only", False)),
+                    trial=bool(data.get("trial", False)),
                 )
             except ValueError as exc:
                 return jsonify({"error": str(exc)}), 400

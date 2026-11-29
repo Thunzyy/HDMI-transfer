@@ -32,6 +32,9 @@
 .btn-detect{width:100%;border-style:dashed;background:transparent;box-shadow:none;color:var(--fg-light);height:28px;font-size:12.5px}
 .btn-detect:hover:not(:disabled){border-style:solid;color:var(--fg)}
 .config-link{align-self:flex-start;font-size:12px;color:var(--fg-light);text-decoration:underline;text-decoration-color:var(--border-stronger);text-underline-offset:3px}
+.config-hint{font-size:12px;line-height:1.45;color:var(--fg-lighter)}
+.config-hint.ok{color:var(--green)}
+.config-hint:empty{display:none}
 .config-link:hover{color:var(--fg);text-decoration-color:var(--fg-lighter)}
 .capture-title{margin-top:2px;padding-top:12px;border-top:1px solid var(--border)}
 
@@ -228,6 +231,7 @@ body.right-collapsed #panel{display:none}
         <select class="ui-field config-select" id="senderProfileSelect">
           <option value="">No sender PC</option>
         </select>
+        <div class="config-hint" id="senderProfileTuned" role="status"></div>
         <a class="config-link" href="/settings#senderProfiles">Manage sender PCs</a>
       </div>
       <div class="config-section-title capture-title">Capture</div>
@@ -1208,7 +1212,9 @@ body.right-collapsed #panel{display:none}
   function showComplete(d) {
     const protocol = getDisplayProtocol(d);
     setLink("idle");
-    if (d.duplicate) {
+    if (d.trial) {
+      log("info", "Test transfer for Find best settings: " + fmtBytes(d.size) + " decoded, not saved.");
+    } else if (d.duplicate) {
       log("info", "Same file as the last one (" + d.filename + "), not saved again. The sender is probably still looping.");
     } else {
       log("success", "Complete: " + d.filename + " (" + fmtBytes(d.size) + ")");
@@ -1248,8 +1254,10 @@ body.right-collapsed #panel{display:none}
     metricDuration.textContent = d.duration_s.toFixed(2) + "s";
     metricSpeed.textContent = d.speed_mbps.toFixed(2) + " Mbps";
     metricEta.textContent = fmtEtaDhm(0);
-    downloadBtn.href = d.download_url; downloadBtn.download = d.filename;
-    downloadArea.classList.add("visible");
+    if (!d.trial) {
+      downloadBtn.href = d.download_url; downloadBtn.download = d.filename;
+      downloadArea.classList.add("visible");
+    }
     previewIdle.classList.remove("hidden");
     previewIdle.textContent = "Transfer complete";
     // The receiver records this transfer (duration, speed, checksum) in its SQLite history.
@@ -1329,9 +1337,29 @@ body.right-collapsed #panel{display:none}
     senderProfileSelect.add(new Option("No sender PC", ""));
     senderProfiles.forEach(p => senderProfileSelect.add(new Option(p.name, String(p.id))));
     senderProfileSelect.value = activeProfileId == null ? "" : String(activeProfileId);
+    renderTunedHint();
+  }
+
+  // What "Find best settings" measured for the selected PC, if it ran.
+  function renderTunedHint() {
+    const hint = document.getElementById("senderProfileTuned");
+    const p = activeProfile();
+    if (!hint) return;
+    if (!p) { hint.textContent = ""; hint.className = "config-hint"; return; }
+    const fps = p.fps ? p.fps + " fps" : "profile rate";
+    if (p.tuned_at) {
+      const kbps = Number(p.tuned_kbps || 0);
+      const rate = kbps >= 1024 ? (kbps / 1024).toFixed(2) + " MB/s" : Math.round(kbps) + " KB/s";
+      hint.textContent = "Tuned: " + p.bpc + " bpc · " + fps + " · " + rate;
+      hint.className = "config-hint ok";
+    } else {
+      hint.textContent = "Not tuned yet. On " + p.name + ", open Send from this receiver and click Find best settings.";
+      hint.className = "config-hint";
+    }
   }
 
   function applyActiveProfile() {
+    renderTunedHint();
     const p = activeProfile();
     if (!p) return;
     applyingProfile = true;

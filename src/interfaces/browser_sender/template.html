@@ -1,7 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" translate="no">
 <head>
 <meta charset="utf-8"/>
+<!-- A translation prompt drawn over the pattern corrupts the signal. -->
+<meta name="google" content="notranslate"/>
 <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
 <title>HDMI Transfer · Sender</title>
 <style>
@@ -144,14 +146,22 @@ button:disabled,select:disabled{cursor:not-allowed}
   border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface-100);
 }
 .calibration-controls p{flex:1;margin:0;font-size:13px;line-height:1.5;color:var(--fg-light)}
-#recalibrateBtn{
+#recalibrateBtn,#tuneBtn{
   height:30px;padding:0 12px;border-radius:var(--radius);
   background:var(--surface-200);border:1px solid var(--border-strong);
   color:var(--fg);font:inherit;font-size:13px;font-weight:500;
   transition:background-color .2s var(--ease),border-color .2s var(--ease);
 }
-#recalibrateBtn:hover:not(:disabled){background:var(--surface-300);border-color:var(--border-stronger)}
-#recalibrateBtn:disabled{opacity:.45}
+#recalibrateBtn:hover:not(:disabled),#tuneBtn:hover:not(:disabled){background:var(--surface-300);border-color:var(--border-stronger)}
+#recalibrateBtn:disabled,#tuneBtn:disabled{opacity:.45}
+.sender-pc{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface-100)}
+.sender-pc[hidden]{display:none}
+.sender-pc .side-label{margin-bottom:0}
+#tuneBtn{width:100%}
+.tune-results{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--fg-lighter);font-variant-numeric:tabular-nums}
+.tune-results li{display:flex;justify-content:space-between;gap:8px}
+.tune-results li.best{color:var(--green)}
+.tune-results li.fail{color:var(--fg-lighter)}
 
 /* Settings sidebar */
 .side-label{font-size:12px;font-weight:600;color:var(--fg-light);margin-bottom:6px}
@@ -363,6 +373,18 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
 
 <!-- Right: settings sidebar -->
 <div id="side">
+  <div class="sender-pc" id="senderPcBlock" hidden>
+    <div class="side-head">
+      <label class="side-label" for="senderPcSelect">This PC</label>
+      <span class="help-tip" tabindex="0">?
+        <span class="help-bubble">The sender PC this page runs on, as saved on the receiver. Its tuned settings are applied here, and Start arms the receiver for it: no Calibrate or Enter needed.</span>
+      </span>
+    </div>
+    <select class="side-select" id="senderPcSelect"><option value="">Not set (offline sender)</option></select>
+    <div class="side-note" id="senderPcInfo"></div>
+    <button id="tuneBtn" type="button" disabled>Find best settings</button>
+    <ul class="tune-results" id="tuneResults" aria-live="polite"></ul>
+  </div>
   <div class="callout">
     Recommended for most 2-PC setups: Fountain + Balanced + 2 bpc. Switch to Speed only on a dedicated 120/144/240Hz HDMI path.
   </div>

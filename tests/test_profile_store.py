@@ -102,3 +102,42 @@ def test_corrupt_database_does_not_raise(tmp_path):
     assert broken.list() == []
     assert broken.get_auto_receive() is False
     assert broken.get_active_id() is None
+
+
+def test_frame_rate_and_tuning_result_roundtrip(store):
+    created = store.create({"name": "Sentito"})
+    assert created["fps"] is None and created["tuned_at"] is None
+    tuning = [{"bpc": 3, "fps": 60, "ok": True, "kbps": 1800.5}, {"bpc": 2, "fps": 60, "ok": False}]
+    updated = store.update(created["id"], {
+        "bpc": 3, "fps": 60, "tuned_at": 1795000000.0, "tuned_kbps": 1800.5, "tuning_json": tuning,
+    })
+    assert (updated["bpc"], updated["fps"], updated["tuned_kbps"]) == (3, 60, 1800.5)
+    assert updated["tuning_json"] == tuning
+    # A later edit of another field keeps the tuning result.
+    assert store.update(created["id"], {"name": "Sentito 2"})["tuning_json"] == tuning
+
+
+@pytest.mark.parametrize("value", [0, 361, "fast", True])
+def test_invalid_frame_rate_rejected(store, value):
+    with pytest.raises(ProfileError):
+        store.create({"name": "PC", "fps": value})
+
+
+def test_old_database_gets_new_columns(tmp_path):
+    import sqlite3
+    path = tmp_path / "profiles.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.execute(
+        "CREATE TABLE profiles (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, "
+        "device_name TEXT, device_index INTEGER, profile TEXT NOT NULL, mode TEXT NOT NULL, "
+        "bpc INTEGER NOT NULL, preview_quality INTEGER NOT NULL, created_at REAL NOT NULL, "
+        "updated_at REAL NOT NULL)")
+    connection.execute(
+        "INSERT INTO profiles (name, profile, mode, bpc, preview_quality, created_at, updated_at) "
+        "VALUES ('Old PC', 'balanced', 'fountain', 2, 45, 1, 1)")
+    connection.commit()
+    connection.close()
+    store = ProfileStore(path)
+    [old] = store.list()
+    assert old["name"] == "Old PC" and old["fps"] is None
+    assert store.update(old["id"], {"fps": 30})["fps"] == 30
