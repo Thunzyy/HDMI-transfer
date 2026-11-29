@@ -181,18 +181,31 @@ def _shorten(text: str, width: int) -> str:
     return text if len(text) <= width else "…" + text[-(width - 1):]
 
 
-def info_lines(url: str, received: str, colour: bool = True, width: int = 36) -> list[str]:
+Link = tuple[str, str]
+
+_LABEL = 10
+
+
+def info_width(links: Sequence[Link]) -> int:
+    """Width of the details column: wide enough for every address, within limits."""
+    longest = max((len(url) for _label, url in links), default=0)
+    return max(36, min(48, _LABEL + longest))
+
+
+def info_lines(
+    links: Sequence[Link], received: str, colour: bool = True, width: int = 36
+) -> list[str]:
     def row(label: str, value: str) -> str:
         return (
-            _paint(f"{label:<10}", MUTED, enabled=colour)
-            + _paint(_shorten(value, width - 10), WHITE, enabled=colour)
+            _paint(f"{label:<{_LABEL}}", MUTED, enabled=colour)
+            + _paint(_shorten(value, width - _LABEL), WHITE, enabled=colour)
         )
 
     return [
         _paint("T R A N S F E R", LIGHT, True, enabled=colour),
         _paint("files over an HDMI video signal", MUTED, enabled=colour),
         "",
-        row("Web UI", url),
+        *(row(label, url) for label, url in links),
         row("Received", received),
         row("Version", __version__),
         "",
@@ -213,15 +226,21 @@ def _boxed(rows: Sequence[str], width: int, title: str, colour: bool) -> list[st
     return out
 
 
-def render(url: str, received: str, columns: int = 100, colour: bool = True) -> str:
-    """Return the banner laid out for a terminal ``columns`` wide."""
+def render(
+    links: Sequence[Link], received: str, columns: int = 100, colour: bool = True
+) -> str:
+    """Return the banner laid out for a terminal ``columns`` wide.
+
+    ``links`` are ``(label, url)`` pairs, such as the local and network addresses.
+    """
     logo = logo_lines(colour)
     title = title_lines(colour)
-    info = info_lines(url, received, colour)
+    width = info_width(links)
+    info = info_lines(links, received, colour, width)
     right = [*title, "", *info]
     title_text = f"HDMI Transfer v{__version__}"
 
-    side_width = LOGO_WIDTH + 3 + 36 + 4
+    side_width = LOGO_WIDTH + 3 + width + 4
     if columns >= side_width:
         pad_top = max((len(logo) - len(right)) // 2, 0)
         right = [""] * pad_top + right
@@ -235,9 +254,9 @@ def render(url: str, received: str, columns: int = 100, colour: bool = True) -> 
 
     if columns >= LOGO_WIDTH + 4:
         indent = " " * ((columns - LOGO_WIDTH) // 2)
-        text_indent = " " * max((columns - 36) // 2, 0)
+        text_indent = " " * max((columns - width) // 2, 0)
         lines = [indent + line for line in logo]
-        lines += [""] + [text_indent + line for line in [*title, "", *info]]
+        lines += [""] + [text_indent + line if line else "" for line in [*title, "", *info]]
         return "\n".join(lines)
 
     return "\n".join([_paint(title_text, LIGHT, True, enabled=colour), *info[1:]])
@@ -259,7 +278,7 @@ def _enable_windows_ansi(stream: TextIO) -> None:
         pass
 
 
-def show(url: str, received: str, stream: TextIO | None = None) -> bool:
+def show(links: Sequence[Link], received: str, stream: TextIO | None = None) -> bool:
     """Print the banner; return False when it was turned off."""
     stream = stream if stream is not None else sys.stdout
     if os.environ.get("HDMI_NO_BANNER") or os.environ.get("WERKZEUG_RUN_MAIN"):
@@ -272,7 +291,7 @@ def show(url: str, received: str, stream: TextIO | None = None) -> bool:
     if colour:
         _enable_windows_ansi(stream)
     try:
-        stream.write("\n" + render(url, received, columns, colour) + "\n\n")
+        stream.write("\n" + render(links, received, columns, colour) + "\n\n")
         stream.flush()
     except UnicodeEncodeError:
         return False

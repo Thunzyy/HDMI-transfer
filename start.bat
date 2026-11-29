@@ -7,7 +7,7 @@ if errorlevel 1 (
 )
 pushd "%~dp0"
 if errorlevel 1 exit /b 1
-uv sync --locked --extra web
+uv sync --locked --extra web --quiet
 if errorlevel 1 (
   popd
   exit /b 1
