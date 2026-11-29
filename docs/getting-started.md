@@ -71,6 +71,8 @@ Open [http://localhost:5000](http://localhost:5000). The launchers run from the 
 
 The server listens on `127.0.0.1` by default. Received files are stored in `received_files/` relative to the launch directory. Keep the terminal open; press `Ctrl+C` to stop the server.
 
+On an interactive terminal the server first plays the animated logo for about three seconds. Pass `--no-splash` or set `HDMI_NO_SPLASH=1` to skip it; it never plays when the output is redirected or in Docker.
+
 To change the port:
 
 ```powershell
