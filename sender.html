@@ -217,6 +217,13 @@ button:disabled,select:disabled{cursor:not-allowed}
   opacity:0;pointer-events:none;transition:opacity .12s var(--ease);
 }
 .help-tip:hover .help-bubble,.help-tip:focus-visible .help-bubble{opacity:1}
+/* The sidebar scrolls, so it clips anything that leaves it: a bubble opening to
+   the left of a "?" was cut off. In the sidebar the bubble spans the field's
+   width, just under its label. */
+#side > div,#side .side-row{position:relative}
+#side .side-head,#side .side-key{position:static}
+#side .help-tip{position:static}
+#side .help-bubble{left:0;right:0;top:24px;width:auto;transform:none}
 .callout{
   padding:10px 12px;border-radius:var(--radius-lg);
   background:var(--surface-100);border:1px solid var(--border);
