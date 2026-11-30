@@ -9,7 +9,7 @@
 <style>
 #center{flex:1;display:flex;flex-direction:column;overflow:hidden;min-width:0}
 
-.topbar{padding:20px 24px 14px;border-bottom:1px solid var(--border)}
+.topbar{padding:20px 24px 14px}
 .title-row{display:flex;align-items:flex-start;justify-content:space-between;gap:18px}
 .title-copy{min-width:0}
 .title-copy .sub{font-size:13px;color:var(--fg-lighter);margin-top:2px;line-height:1.5}
@@ -310,8 +310,8 @@ thead th.actions-col{text-align:right}
 
     <div class="bulk-bar" id="bulkBar" role="region" aria-label="Selected items" hidden>
       <span class="bulk-count" id="bulkCount" aria-live="polite"></span>
-      <button class="ui-btn" id="bulkClearBtn" type="button">Clear selection</button>
-      <button class="ui-btn ui-btn-danger" id="bulkDeleteBtn" type="button">Delete selected</button>
+      <button class="ui-btn" id="bulkDownloadBtn" type="button">Download</button>
+      <button class="ui-btn ui-btn-danger" id="bulkDeleteBtn" type="button">Delete</button>
     </div>
 
     <div class="table-wrap" id="tableWrap">
