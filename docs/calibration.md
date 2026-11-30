@@ -25,6 +25,17 @@ API requests stop the sender with an error, without sending the file.
 
 ## Subsequent transfers
 
+With a sender PC selected and a geometry already saved for it, the receiver
+starts on that geometry at once: no calibration pattern, the sender's first
+frames are data. Each data frame still carries its own CRC and the file its
+SHA-256, so a stale geometry costs time, never a wrong file. If a picture keeps
+arriving but nothing decodes for 20 seconds, the receiver goes back to waiting
+for the calibration pattern, and a connected sender shows it, then resumes.
+**Calibrate** (receiver or sender) always runs a fresh calibration.
+
+Without a sender PC, or for an offline sender's first confirmation, the steps
+below still apply.
+
 On the same capture setup, the receiver first tries its saved sampling geometry.
 Three new, distinct calibration frames verify that it still works. The expensive
 geometry search runs only if those parameters fail.

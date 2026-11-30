@@ -450,3 +450,57 @@ def test_waiting_without_a_saved_calibration_asks_for_the_pattern(tmp_path):
             heartbeat.append(data)
     assert heartbeat and heartbeat[0]["calibration_saved"] is False
     assert heartbeat[0]["message"] == "Waiting for the sender's calibration pattern..."
+
+
+def _saved_for_sender(tmp_path, sender_profile_id=5, sampling=(2, 3, 1.0, 1.0)):
+    seed = worker(tmp_path, sender_profile_id=sender_profile_id, mode="fountain")
+    store_key = seed._profile_calibration_key(PROFILE, (160, 160, 3), sender_profile_id)
+    seed._calibration_store.save(store_key, sampling, sender_profile=sender_profile_id)
+    return sampling
+
+
+def test_saved_calibration_starts_directly_without_the_pattern(tmp_path):
+    sampling = _saved_for_sender(tmp_path)
+    receiver = worker(tmp_path, sender_profile_id=5, mode="fountain")
+    blank = np.zeros((160, 160, 3), dtype=np.uint8)
+    assert receiver._start_on_saved_calibration(FiniteCapture(receiver, [blank]))
+    state = receiver.get_runtime_state()
+    assert (state["preflight_state"], state["calibration_state"], state["direct_ready"]) == ("ok", "reused", True)
+    assert state["transfer_bpc"] == PROFILE.bits_per_channel
+    assert receiver._sampling == sampling
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"force_recalibration": True},   # Calibrate clicked
+    {"calibrate_only": True},
+    {"sender_profile_id": None},     # no sender PC: nothing to be sure of
+    {"mode": "sequential"},
+])
+def test_direct_start_is_refused_when_it_must_calibrate(tmp_path, kwargs):
+    _saved_for_sender(tmp_path)
+    options = {"sender_profile_id": 5, "mode": "fountain", **kwargs}
+    receiver = worker(tmp_path, **options)
+    blank = np.zeros((160, 160, 3), dtype=np.uint8)
+    assert not receiver._start_on_saved_calibration(FiniteCapture(receiver, [blank]))
+
+
+def test_direct_start_needs_a_saved_geometry_for_this_sender_pc(tmp_path):
+    _saved_for_sender(tmp_path, sender_profile_id=5)
+    receiver = worker(tmp_path, sender_profile_id=6, mode="fountain")
+    blank = np.zeros((160, 160, 3), dtype=np.uint8)
+    assert not receiver._start_on_saved_calibration(FiniteCapture(receiver, [blank]))
+
+
+def test_stale_saved_calibration_goes_back_to_the_pattern(tmp_path, monkeypatch):
+    _saved_for_sender(tmp_path)
+    receiver = worker(tmp_path, sender_profile_id=5, mode="fountain")
+    receiver._direct_start = True
+    called = []
+    monkeypatch.setattr(receiver, "_wait_for_preflight", lambda cap: called.append(cap) or False)
+    clock = iter(2000.0 + 0.5 * i for i in range(10000))
+    monkeypatch.setattr("hdmi_transfer.adapters.receive_worker.time.time", lambda: next(clock))
+    noise = np.random.default_rng(1).integers(0, 255, (160, 160, 3), dtype=np.uint8)
+    receiver._run_fountain(FiniteCapture(receiver, [noise] * 200))
+    assert called, "a picture that never decodes must lead back to calibration"
+    assert receiver._force_recalibration is True
+    assert receiver.get_runtime_state()["direct_ready"] is False

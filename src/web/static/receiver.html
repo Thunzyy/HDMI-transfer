@@ -327,7 +327,7 @@ body.right-collapsed #panel{display:none}
       </div>
     </div>
     <div id="statusMsg" role="status" aria-live="polite"></div>
-    <div id="calibrationStatus" class="sub" role="status" aria-live="polite">Calibration is saved for this capture setup and checked before each file.</div>
+    <div id="calibrationStatus" class="sub" role="status" aria-live="polite">With a saved calibration, files are received at once. Calibrate again only after changing the cable, resolution or PC.</div>
     <div class="center-body">
       <div id="preview">
         <div class="preview-badges">
@@ -1039,7 +1039,9 @@ body.right-collapsed #panel{display:none}
             ? "Saved calibration ready, no recalibration needed. Waiting for the sender PC."
             : "Waiting for the sender PC's calibration pattern.",
           calibrating: "Calibrating the current HDMI signal...",
-          reused: "Saved calibration verified. Ready for the file.",
+          reused: d.direct_ready
+            ? "Saved calibration in use. Ready for the file, no pattern needed."
+            : "Saved calibration verified. Ready for the file.",
           saved: "Calibration saved. Ready for the file.",
           validated: "Signal verified. Calibration could not be saved.",
         };

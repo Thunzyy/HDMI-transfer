@@ -348,7 +348,7 @@ def test_find_best_settings_measures_candidates_and_saves_the_fastest(browser):
                 + "?debugTitle=1&receiverApi=1&apiBaseUrl=http://127.0.0.1:59999")
     browser.execute_script("localStorage.clear(); localStorage.setItem('hdmi_transfer_sender_pc_id', '7')")
     # The fake receiver must exist before the page loads its sender PCs.
-    browser.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": """
+    injected = browser.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": """
       window.tuning = {starts: [], puts: []};
       const pc = {id: 7, name: 'Lab PC', profile: 'balanced', mode: 'fountain', bpc: 1,
                   fps: null, tuned_at: null, tuned_kbps: null, tuning_json: null};
@@ -404,3 +404,51 @@ def test_find_best_settings_measures_candidates_and_saves_the_fastest(browser):
     assert browser.execute_script("return document.getElementById('bpcSelect').value") == "2"
     summary = browser.execute_script("return document.getElementById('senderPcInfo').textContent")
     assert summary.startswith("2 bpc") and summary.endswith("1000 KB/s")
+    browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)
+
+
+def test_saved_calibration_sends_data_at_once_without_the_pattern(browser, tmp_path):
+    """Receiver ready on its saved calibration: the first frame out is data."""
+    browser.set_window_size(1920, 1080)
+    browser.get((ROOT / "sender.html").as_uri()
+                + "?debugTitle=1&fountainAutoStop=0&receiverApi=1&apiBaseUrl=http://127.0.0.1:59999")
+    browser.execute_script("localStorage.clear(); localStorage.setItem('hdmi_transfer_sender_pc_id', '7')")
+    injected = browser.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": """
+      window.starts = 0; window.titles = [];
+      const pc = {id: 7, name: 'Lab PC', profile: 'balanced', mode: 'fountain', bpc: 2, fps: 60,
+                  tuned_at: 1, tuned_kbps: 1000, tuning_json: []};
+      let rx = {active: false, preflight_required: false, preflight_state: 'inactive'};
+      const reply = (body) => ({ok: true, status: 200, json: async () => body});
+      window.fetch = async (url, options = {}) => {
+        const path = new URL(url).pathname;
+        if (path === '/api/sender-profiles') return reply({profiles: [pc], active_profile_id: 7});
+        if (path === '/api/receive/start') {
+          window.starts += 1;
+          rx = {active: true, preflight_required: true, preflight_state: 'ok', state: 'waiting',
+                direct_ready: true, transfer_bpc: 2, sender_profile_id: 7, calibration_state: 'reused'};
+          return reply({status: 'started'});
+        }
+        if (path === '/api/receive/status') return reply(rx);
+        return reply({});
+      };
+      document.addEventListener('DOMContentLoaded', () => {
+        document.documentElement.requestFullscreen = () => Promise.resolve();
+        new MutationObserver(() => window.titles.push(document.title))
+          .observe(document.querySelector('title'), {childList: true});
+      });
+    """})
+    browser.refresh()
+    wait = WebDriverWait(browser, 30)
+    wait.until(lambda d: d.execute_script("return document.getElementById('senderPcSelect').value") == "7")
+    payload = tmp_path / "direct.bin"
+    payload.write_bytes(bytes(range(256)) * 400)
+    browser.find_element(By.ID, "fileInput").send_keys(str(payload))
+    wait.until(lambda d: d.find_element(By.ID, "startBtn").is_enabled())
+    click_ready(browser, "startBtn")
+    wait.until(lambda d: label(d) == "Transmitting")
+    assert browser.execute_script("return window.starts") == 1
+    titles = browser.execute_script("return window.titles")
+    # pf counts calibration frames drawn: none may go out before the data.
+    assert titles and all(t.endswith(" pf=0") for t in titles), titles
+    stop(browser)
+    browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)
