@@ -188,7 +188,13 @@
   const manualFpsInput = document.getElementById("manualFpsInput");
   const manualRow = document.getElementById("manualRow");
   const detectedHzEl = document.getElementById("detectedHz");
-  const derivedStatsEl = document.getElementById("derivedStats");
+  const statMonitor = document.getElementById("statMonitor");
+  const statGrid = document.getElementById("statGrid");
+  const statFrame = document.getElementById("statFrame");
+  const statRate = document.getElementById("statRate");
+  const statTargetRow = document.getElementById("statTargetRow");
+  const statTargetLabel = document.getElementById("statTargetLabel");
+  const statTarget = document.getElementById("statTarget");
   const configWarningEl = document.getElementById("configWarning");
   const modeCallout = document.getElementById("modeCallout");
   const advToggle = document.getElementById("advToggle");
@@ -201,7 +207,6 @@
   const tuneDetails = document.getElementById("tuneDetails");
   const newPcForm = document.getElementById("newPcForm");
   const newPcName = document.getElementById("newPcName");
-  const calibrationControls = document.querySelector(".calibration-controls");
 
   const statusLabel = document.getElementById("statusLabel");
   const headerFrames = document.getElementById("headerFrames");
@@ -450,31 +455,26 @@
     return (b / 1048576).toFixed(2) + " MB";
   }
 
+  // The monitor rate sits in the Signal rows; the note below them only
+  // appears when that rate limits what the chosen settings ask for.
   function updateRefreshRateHint() {
     const detected = Number(config.detectedHz || 0);
     const target = Number(getEffectiveFps() || 0);
-    if (detected > 0) {
-      if (config.profileName === "speed" && detected < 120) {
-        detectedHzEl.textContent =
-          `Monitor: ${detected} Hz detected. Speed is capped here; use a dedicated 120Hz+ HDMI path for gains.`;
-        return;
-      }
-      if (target > detected) {
-        detectedHzEl.textContent =
-          `Monitor: ${detected} Hz detected. Effective sender FPS is capped by this path.`;
-        return;
-      }
-      detectedHzEl.textContent = `Monitor: ${detected} Hz detected`;
-      return;
+    statMonitor.textContent = detected > 0 ? `${detected} Hz` : "measuring...";
+    let hint = "";
+    if (detected > 0 && config.profileName === "speed" && detected < 120) {
+      hint = `Speed needs a 120 Hz or faster output; this one runs at ${detected} Hz.`;
+    } else if (detected > 0 && target > detected) {
+      hint = `Frames are capped at ${detected} fps by this output.`;
     }
-    detectedHzEl.textContent = "Detecting refresh rate...";
+    detectedHzEl.textContent = hint;
+    detectedHzEl.hidden = !hint;
   }
 
   function updateModeCallout() {
     if (!modeCallout) return;
     // With a profile, the profile block says it all; calibration is automatic.
     modeCallout.hidden = runtimeOptions.senderPc !== null;
-    if (calibrationControls) calibrationControls.hidden = runtimeOptions.senderPc !== null;
     if (runtimeOptions.senderPc) return;
     if (isReceiverApiEnabled()) {
       modeCallout.className = "callout mode-callout warn";
@@ -497,21 +497,24 @@
 
   function updateDerivedStats() {
     const fps = getEffectiveFps();
-    const kbps = getDisplayedThroughputKbps().toFixed(1);
-    let extra = "";
+    const kbps = getDisplayedThroughputKbps();
+    statGrid.textContent = `${config.cols} × ${config.rows}`;
+    statFrame.textContent = fmtSize(config.payloadSize);
+    statRate.textContent = kbps >= 1024 ? `${(kbps / 1024).toFixed(2)} MB/s` : `${Math.round(kbps)} KB/s`;
+    let targetLabel = "";
+    let targetValue = "";
     if (config.protocol === "fountain" && state.K > 0) {
-      if (config.fountainAutoStop && state.fountainTargetFrames > 0) {
-        const target = state.fountainTargetFrames;
-        extra = `<br>Target droplets: ${target} (${config.fountainRedundancy.toFixed(2)}x K)`;
-      } else {
-        extra = "<br>Target droplets: manual stop (loop)";
-      }
+      targetLabel = "Droplets";
+      targetValue = config.fountainAutoStop && state.fountainTargetFrames > 0
+        ? `${state.fountainTargetFrames} (${config.fountainRedundancy.toFixed(2)}× K)`
+        : "until stopped";
     } else if (config.protocol === "sequential" && config.sequentialRedundancy > 1) {
-      extra = `<br>Frame repeat: ${config.sequentialRedundancy}x`;
+      targetLabel = "Repeat";
+      targetValue = `${config.sequentialRedundancy}×`;
     }
-    derivedStatsEl.innerHTML =
-      `${config.cols}x${config.rows} blocks &middot; ${config.payloadSize} B/frame<br>` +
-      `~${kbps} KB/s throughput${extra}`;
+    statTargetRow.hidden = !targetLabel;
+    statTargetLabel.textContent = targetLabel;
+    statTarget.textContent = targetValue;
     hudFps.textContent = fps;
     headerFps.textContent = fps;
     updateRefreshRateHint();
@@ -623,7 +626,7 @@
   function updateCalibrationHint() {
     if (runtimeOptions.senderPc) {
       calibrationHint.textContent =
-        "Connected: Start arms the receiver, which checks the signal by itself before the file.";
+        "Calibration runs by itself before each file. Calibrate checks the signal now and saves the encoding to this profile.";
       return;
     }
     calibrationHint.textContent = isReceiverApiEnabled()

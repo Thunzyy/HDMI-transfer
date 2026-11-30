@@ -232,12 +232,20 @@ button:disabled,select:disabled{cursor:not-allowed}
 .callout.mode-callout{background:var(--green-dim);border-color:var(--green-line)}
 .callout.mode-callout.warn{background:var(--yellow-dim);border-color:var(--yellow-line)}
 
-.side-stats{display:flex;flex-direction:column;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface-100);overflow:hidden}
-.ss{display:flex;justify-content:space-between;align-items:baseline;padding:7px 12px}
-.ss + .ss{border-top:1px solid var(--border-muted)}
-.ss-label{font-size:12.5px;color:var(--fg-lighter)}
-.ss-val{font-size:13px;font-weight:600;color:var(--fg);font-variant-numeric:tabular-nums;font-family:var(--font-mono)}
-.ss-val.dim{color:var(--fg-light);font-weight:400;font-family:var(--font-ui)}
+/* Signal and Session: same label/value rows as the receiver's status panel */
+.side-section{border-top:1px solid var(--border);padding-top:14px}
+.side-section-title{
+  display:flex;justify-content:space-between;align-items:baseline;gap:8px;
+  margin:0 0 6px;font-size:12px;font-weight:600;color:var(--fg-light);
+}
+.m-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:4px 0}
+.m-row[hidden]{display:none}
+.m-label{font-size:12.5px;color:var(--fg-lighter);flex-shrink:0}
+.m-value{font-size:12px;font-weight:500;color:var(--fg);font-family:var(--font-mono);font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.session-status{font-size:12px;font-weight:500;color:var(--fg)}
+.session-status.dim{color:var(--fg-lighter)}
+.side-note.hint{margin:6px 0 0;color:var(--yellow)}
+.side-note.hint[hidden]{display:none}
 
 .adv-toggle{
   display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px 0 6px;margin-left:-6px;border-radius:var(--radius);
@@ -523,23 +531,25 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
     </div>
   </div>
 
-  <div class="side-sep"></div>
-
-  <div class="side-note ok" id="detectedHz">Detecting refresh rate...</div>
-  <div class="side-note" id="derivedStats"></div>
+  <section class="side-section" aria-labelledby="signalTitle">
+    <h2 class="side-section-title" id="signalTitle">Signal</h2>
+    <div class="m-row"><span class="m-label">Monitor</span><span class="m-value" id="statMonitor">--</span></div>
+    <div class="m-row"><span class="m-label">Grid</span><span class="m-value" id="statGrid">--</span></div>
+    <div class="m-row"><span class="m-label">Per frame</span><span class="m-value" id="statFrame">--</span></div>
+    <div class="m-row"><span class="m-label">Max rate</span><span class="m-value" id="statRate">--</span></div>
+    <div class="m-row" id="statTargetRow" hidden><span class="m-label" id="statTargetLabel">Target</span><span class="m-value" id="statTarget">--</span></div>
+    <p class="side-note hint" id="detectedHz" hidden></p>
+  </section>
 
   <div style="flex:1"></div>
 
-  <div>
-    <div class="side-label">Session</div>
-    <div class="side-stats">
-      <div class="ss"><span class="ss-label">Status</span><span class="ss-val dim" id="statusLabel">Idle</span></div>
-      <div class="ss"><span class="ss-label">Frames</span><span class="ss-val" id="headerFrames">0</span></div>
-      <div class="ss"><span class="ss-label">Chunks</span><span class="ss-val" id="headerK">--</span></div>
-      <div class="ss"><span class="ss-label">Elapsed</span><span class="ss-val" id="headerTime">00:00</span></div>
-      <div class="ss"><span class="ss-label">FPS</span><span class="ss-val dim" id="headerFps">--</span></div>
-    </div>
-  </div>
+  <section class="side-section" aria-labelledby="sessionTitle">
+    <h2 class="side-section-title" id="sessionTitle">Session <span class="session-status dim" id="statusLabel">Idle</span></h2>
+    <div class="m-row"><span class="m-label">Frames</span><span class="m-value" id="headerFrames">0</span></div>
+    <div class="m-row"><span class="m-label">Chunks</span><span class="m-value" id="headerK">--</span></div>
+    <div class="m-row"><span class="m-label">Elapsed</span><span class="m-value" id="headerTime">00:00</span></div>
+    <div class="m-row"><span class="m-label">FPS</span><span class="m-value" id="headerFps">--</span></div>
+  </section>
 </div>
 
 <!-- Canvas (fullscreen only) -->
