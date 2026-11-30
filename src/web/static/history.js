@@ -46,11 +46,14 @@
     rangeFilter: document.getElementById("rangeFilter"),
     sortSelect: document.getElementById("sortSelect"),
     statVisible: document.getElementById("statVisible"),
-    statVisibleSub: document.getElementById("statVisibleSub"),
+    statTotalLbl: document.getElementById("statTotalLbl"),
     statReceived: document.getElementById("statReceived"),
-    statReceivedSub: document.getElementById("statReceivedSub"),
     statSent: document.getElementById("statSent"),
-    statSentSub: document.getElementById("statSentSub"),
+    selectAll: document.getElementById("selectAll"),
+    bulkBar: document.getElementById("bulkBar"),
+    bulkCount: document.getElementById("bulkCount"),
+    bulkDownloadBtn: document.getElementById("bulkDownloadBtn"),
+    bulkDeleteBtn: document.getElementById("bulkDeleteBtn"),
     filterTags: document.getElementById("filterTags"),
     confirmModal: document.getElementById("confirmModal"),
     confirmModalTitle: document.getElementById("confirmModalTitle"),
@@ -314,14 +317,11 @@
   }
 
   function updateStats() {
-    const received = viewItems.filter((item) => item.type === "received");
-    const sent = viewItems.filter((item) => item.type === "sent");
+    const filtered = viewItems.length !== mergedItems.length;
     els.statVisible.textContent = String(viewItems.length);
-    els.statVisibleSub.textContent = viewItems.length + " of " + mergedItems.length + " total items";
-    els.statReceived.textContent = String(received.length);
-    els.statReceivedSub.textContent = received.filter((item) => item.fileExists !== false).length + " files currently available on receiver";
-    els.statSent.textContent = String(sent.length);
-    els.statSentSub.textContent = viewItems.filter((item) => originKey(item) === "history").length + " recorded entries";
+    els.statTotalLbl.textContent = filtered ? "of " + mergedItems.length : "total";
+    els.statReceived.textContent = String(viewItems.filter((item) => item.type === "received").length);
+    els.statSent.textContent = String(viewItems.filter((item) => item.type === "sent").length);
   }
 
   function setTag(key, value) {
@@ -346,13 +346,11 @@
     setTag("range", prefs.range !== "all" ? "Period: " + els.rangeFilter.selectedOptions[0].textContent : "");
   }
 
+  // Only says something when filters hide items: the counters above say the rest.
   function renderResultsText() {
-    const text = viewItems.length === mergedItems.length
-      ? "Showing <strong>" + viewItems.length + "</strong> items."
+    els.resultsCopy.innerHTML = viewItems.length === mergedItems.length
+      ? ""
       : "Showing <strong>" + viewItems.length + "</strong> of <strong>" + mergedItems.length + "</strong> items.";
-    const localCount = viewItems.filter((item) => originKey(item) === "history").length;
-    const diskCount = viewItems.filter((item) => originKey(item) === "disk").length;
-    els.resultsCopy.innerHTML = text + " History log: <strong>" + localCount + "</strong> &middot; Receiver disk: <strong>" + diskCount + "</strong>.";
   }
 
   function renderEmptyState() {
@@ -363,6 +361,65 @@
     }
     els.emptyTitle.textContent = "No results for current filters";
     els.emptySub.textContent = "Adjust the search, filters or period selection. The history exists, but nothing matches the current view.";
+  }
+
+  // Selection survives re-renders and filtering; keys identify an item, not a row index.
+  const selected = new Set();
+
+  function itemKey(item) {
+    if (Number.isInteger(item.historyId)) return "h" + item.historyId;
+    if (Number.isInteger(item.localIndex)) return "l" + item.localIndex + ":" + (item.timestamp || 0);
+    return "f" + (item.filename || "") + ":" + (item.timestamp || 0);
+  }
+
+  function canDownloadItem(item) {
+    return item.type === "received" && Boolean(item.filename) && item.fileExists !== false;
+  }
+
+  // One download per file, spaced out: browsers drop clicks that arrive together
+  // (Chrome asks once to allow several downloads from this page).
+  async function downloadSelected() {
+    // Two history rows can point to the same file on disk: fetch it once.
+    const seen = new Set();
+    const items = selectedItems().filter(canDownloadItem)
+      .filter((item) => !seen.has(item.filename) && seen.add(item.filename));
+    els.bulkDownloadBtn.disabled = true;
+    for (const [i, item] of items.entries()) {
+      const link = document.createElement("a");
+      link.href = "/api/receive/download/" + encodeURIComponent(item.filename);
+      link.download = item.filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      if (i < items.length - 1) await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+    els.bulkDownloadBtn.disabled = false;
+    setNotice(items.length + " download" + (items.length === 1 ? "" : "s") + " started.");
+  }
+
+  function selectedItems() {
+    return viewItems.filter((item) => selected.has(itemKey(item)));
+  }
+
+  function renderSelection() {
+    const visibleKeys = new Set(viewItems.map(itemKey));
+    for (const key of [...selected]) if (!visibleKeys.has(key)) selected.delete(key);
+    const count = selected.size;
+    els.selectAll.checked = count > 0 && count === viewItems.length;
+    els.selectAll.indeterminate = count > 0 && count < viewItems.length;
+    els.selectAll.disabled = viewItems.length === 0;
+    els.bulkBar.hidden = count === 0;
+    els.bulkCount.innerHTML = "<strong>" + count + "</strong> selected";
+    const downloads = selectedItems().filter(canDownloadItem).length;
+    els.bulkDownloadBtn.disabled = downloads === 0;
+    els.bulkDownloadBtn.textContent = downloads && downloads !== count ? "Download " + downloads : "Download";
+    els.bulkDownloadBtn.title = downloads === count ? "" : "Only files still on the receiver disk can be downloaded";
+    for (const row of els.tbody.rows) {
+      const isSelected = selected.has(row.dataset.key);
+      row.classList.toggle("is-selected", isSelected);
+      const box = row.querySelector("input[data-select]");
+      if (box) box.checked = isSelected;
+    }
   }
 
   function renderRows() {
@@ -392,7 +449,9 @@
       actionButtons.push(`<button class="icon-btn is-danger" data-action="delete" data-index="${index}" type="button" data-tooltip="${escapeHtml(deleteLabel)}" aria-label="${escapeHtml(deleteLabel)}: ${fileLabel}">${canDeleteFile ? ICONS.trash : ICONS.remove}</button>`);
 
       const row = document.createElement("tr");
+      row.dataset.key = itemKey(item);
       row.innerHTML = `
+        <td class="select-col"><input type="checkbox" data-select aria-label="Select ${fileLabel}"/></td>
         <td class="mono">${escapeHtml(dateText)}</td>
         <td>
           <div class="type-cell"><span class="type-dot ${typeClass}" aria-hidden="true"></span>${escapeHtml(typeLabel(item.type))}</div>
@@ -434,20 +493,20 @@
     renderFilterTags();
     renderResultsText();
     renderEmptyState();
-    els.countLabel.textContent = mergedItems.length === 0
-      ? "No transfers recorded yet"
-      : mergedItems.length + " total history item" + (mergedItems.length === 1 ? "" : "s");
+    els.countLabel.textContent = mergedItems.length === 0 ? "No transfers recorded yet" : "";
 
     if (viewItems.length === 0) {
       els.table.style.display = "none";
       els.emptyState.style.display = "";
       els.tbody.innerHTML = "";
+      renderSelection();
       return;
     }
 
     els.table.style.display = "";
     els.emptyState.style.display = "none";
     renderRows();
+    renderSelection();
   }
 
   function applyControlChange() {
@@ -535,6 +594,64 @@
     setHistory(getHistory().filter((item) => !(item && item.type === "received")));
   }
 
+  // Deletes one item (file on disk, server history row, browser log entry).
+  // Returns an error message, or "" when it worked. Does not refresh the list.
+  async function removeItem(item) {
+    const canDeleteFile = item.type === "received" && Boolean(item.filename) && item.fileExists !== false;
+    if (canDeleteFile) {
+      const response = await fetch("/api/receive/file/" + encodeURIComponent(item.filename), { method: "DELETE" });
+      if (!response.ok && response.status !== 404) {
+        const data = await parseJsonSafe(response);
+        return data.error || "Unable to delete the receiver file.";
+      }
+    }
+    if (Number.isInteger(item.historyId)) {
+      const response = await fetch("/api/history/" + item.historyId, { method: "DELETE" });
+      if (!response.ok && response.status !== 404) return "Unable to remove the history entry.";
+    }
+    if (Number.isInteger(item.localIndex)) {
+      const localItems = getHistory();
+      const localIndex = findLocalHistoryIndex(item, localItems);
+      if (localIndex >= 0) {
+        localItems.splice(localIndex, 1);
+        setHistory(localItems);
+      }
+    }
+    return "";
+  }
+
+  async function deleteSelected() {
+    const items = selectedItems();
+    if (!items.length) return;
+    const files = items.filter((item) => item.type === "received" && Boolean(item.filename) && item.fileExists !== false).length;
+    const entries = items.length - files;
+    const parts = [];
+    if (files) parts.push(files + " file" + (files === 1 ? "" : "s") + " from the receiver disk");
+    if (entries) parts.push(entries + " history entr" + (entries === 1 ? "y" : "ies"));
+    const confirmed = await showConfirmModal({
+      title: "Delete " + items.length + " item" + (items.length === 1 ? "" : "s"),
+      message: "Delete " + parts.join(" and ") + "? This cannot be undone.",
+      confirmLabel: "Delete " + items.length,
+    });
+    if (!confirmed) return;
+    els.bulkDeleteBtn.disabled = true;
+    // Local log entries are removed by matching, so later indexes stay valid
+    // when an earlier one goes: newest local entries first keeps it simple.
+    const ordered = [...items].sort((a, b) => (b.localIndex ?? -1) - (a.localIndex ?? -1));
+    let failed = 0;
+    let lastError = "";
+    for (const item of ordered) {
+      const error = await removeItem(item);
+      if (error) { failed += 1; lastError = error; } else { selected.delete(itemKey(item)); }
+    }
+    els.bulkDeleteBtn.disabled = false;
+    await refreshServerFiles({ silent: true });
+    const done = items.length - failed;
+    setNotice(failed
+      ? done + " deleted, " + failed + " failed: " + lastError
+      : done + " item" + (done === 1 ? "" : "s") + " deleted.", failed > 0);
+  }
+
   async function deleteEntry(index) {
     const item = viewItems[index];
     if (!item) return;
@@ -553,31 +670,12 @@
     });
     if (!confirmed) return;
 
-    if (canDeleteFile) {
-      const response = await fetch("/api/receive/file/" + encodeURIComponent(item.filename), { method: "DELETE" });
-      if (!response.ok && response.status !== 404) {
-        const data = await parseJsonSafe(response);
-        setNotice(data.error || "Unable to delete the receiver file.", true);
-        return;
-      }
+    const error = await removeItem(item);
+    if (error) {
+      setNotice(error, true);
+      return;
     }
-
-    if (hasHistoryEntry) {
-      const response = await fetch("/api/history/" + item.historyId, { method: "DELETE" });
-      if (!response.ok && response.status !== 404) {
-        setNotice("Unable to remove the history entry.", true);
-        return;
-      }
-    }
-
-    if (hasLocalEntry) {
-      const localItems = getHistory();
-      const localIndex = findLocalHistoryIndex(item, localItems);
-      if (localIndex >= 0) {
-        localItems.splice(localIndex, 1);
-        setHistory(localItems);
-      }
-    }
+    selected.delete(itemKey(item));
 
     if (canDeleteFile) {
       await refreshServerFiles({ silent: true });
@@ -637,6 +735,21 @@
     syncControls();
     render();
   });
+
+  els.tbody.addEventListener("change", (event) => {
+    const box = event.target.closest("input[data-select]");
+    if (!box) return;
+    const key = box.closest("tr").dataset.key;
+    if (box.checked) selected.add(key); else selected.delete(key);
+    renderSelection();
+  });
+  els.selectAll.addEventListener("change", () => {
+    if (els.selectAll.checked) viewItems.forEach((item) => selected.add(itemKey(item)));
+    else selected.clear();
+    renderSelection();
+  });
+  els.bulkDownloadBtn.addEventListener("click", downloadSelected);
+  els.bulkDeleteBtn.addEventListener("click", deleteSelected);
 
   els.tbody.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-action]");

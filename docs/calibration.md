@@ -25,6 +25,17 @@ API requests stop the sender with an error, without sending the file.
 
 ## Subsequent transfers
 
+With a sender PC selected and a geometry already saved for it, the receiver
+starts on that geometry at once: no calibration pattern, the sender's first
+frames are data. Each data frame still carries its own CRC and the file its
+SHA-256, so a stale geometry costs time, never a wrong file. If a picture keeps
+arriving but nothing decodes for 20 seconds, the receiver goes back to waiting
+for the calibration pattern, and a connected sender shows it, then resumes.
+**Calibrate** (receiver or sender) always runs a fresh calibration.
+
+Without a sender PC, or for an offline sender's first confirmation, the steps
+below still apply.
+
 On the same capture setup, the receiver first tries its saved sampling geometry.
 Three new, distinct calibration frames verify that it still works. The expensive
 geometry search runs only if those parameters fail.
@@ -54,9 +65,14 @@ refresh rate or guarantee a particular transfer speed.
 
 ## Changed setup or failed verification
 
-- **Receiver: Recalibrate** restarts reception while ignoring the cached hint.
-- **Sender: Recalibrate** forgets the offline confirmation and requires Enter
-  again after the receiver confirms readiness.
+- **Calibrate without a file**: click **Calibrate** on the receiver, then
+  **Calibrate** on the sender. The sender shows the pattern with no file
+  selected. The receiver ignores the cached hint, validates three fresh frames,
+  saves the geometry, stores the encoding the sender really uses (bpc) in the
+  selected sender PC profile, and stops. Offline, press Enter on the sender once
+  the receiver shows *Calibrated*; with the receiver API the sender stops by
+  itself. The next **Start** (or auto receive) reuses this calibration at once.
+- **Sender: Calibrate** also forgets the previous offline confirmation.
 - The receiver cache separates device identity, opened source, capture backend,
   video profile, encoding and incoming image dimensions. A changed configuration
   uses another entry. A corrupt or unwritable cache does not prevent calibration.
@@ -79,9 +95,67 @@ Use `--recalibrate` on either command to force a fresh setup. For compatibility
 with older senders or specialist diagnostics, `--no-calibration` bypasses that
 phase explicitly. Video-file reception keeps its existing playback path.
 
+## Find best settings (tuning)
+
+Each sender PC can measure its own best settings once, so later files go out
+directly with them:
+
+1. In Settings, add the PC under **Sender PCs** with its capture card.
+2. On that PC, open **Send** from the receiver's address
+   (`http://<receiver>:5000/sender`, shown in the receiver's startup banner) and
+   pick the PC under **This PC**. The page is now connected to the receiver.
+3. Click **Find best settings**. The page goes fullscreen and sends a short
+   random test file once per candidate: 3, 2 and 1 bpc, at the display rate and
+   half of it, fastest ceiling first. The receiver decodes each one, checks its
+   SHA-256 and reports the measured speed. The test files are neither saved nor
+   added to the history.
+4. The fastest candidate that arrived intact becomes the PC's settings (encoding,
+   frame rate, Fountain), with the date, the speed and every result. Candidates
+   whose ceiling cannot beat the best measured speed are skipped, so a sweep
+   takes about a minute.
+
+After that, **Start** on that PC is enough: the page arms the receiver for this
+PC (no Start, Calibrate or Enter on the receiver), the receiver reuses the
+saved geometry, and the file goes out with the tuned settings. Tuning needs the
+HTTP link: a `sender.html` file opened offline cannot tune, because HDMI alone
+carries nothing back.
+
+Measured on SENTITOPC → Elgato 4K X → PCFIXE (Balanced, 1080p60): 3 bpc reached
+1.14 MB/s and 2 bpc 1.25 MB/s, so 2 bpc at 60 fps was kept. A 6 MiB file then
+arrived intact in 4.7 s at 1.30 MB/s with no manual step. These are single
+measurements on one chain, not a benchmark.
+
+A sender page opened from another machine over plain HTTP is not a secure
+browser context, so `crypto.subtle` is missing there: the page hashes files with
+its own SHA-256 implementation in that case. The sender pages also opt out of
+browser translation, whose prompt would cover part of the pattern.
+
+## Sender PC profiles and auto receive
+
+When several PCs send to the same receiver (for example a work PC and a
+personal PC), create one **sender PC** per machine in Settings. A sender PC
+keeps its capture device, profile, mode, encoding, frame rate and tuning
+result, and its own calibration. The settings under **Without a sender PC**
+only apply when no sender PC is selected. Pick it in the Receive sidebar; changing a setting there saves
+it to that PC.
+
+When a transfer starts, the receiver tries the selected PC's saved geometry
+first, then the geometry of the other sender PCs on the same capture card and
+profile. If one of them matches the live signal, the receiver switches to that
+PC and says so in the log. If none matches, it calibrates as usual. A saved
+geometry is still only a hint: three fresh calibration frames must confirm it.
+
+**Auto receive** (switch in the Receive sidebar) keeps the receiver armed for
+the selected PC, with or without the page open, and re-arms it after each
+file. Stop or Reset pauses it. After 3 receptions in a row that end without a
+file, it pauses and shows why. Turn the switch off and on to resume. While it
+is on, the web server holds the capture card, so turn it off before using
+`hdmi-recv`.
+
 ## Storage
 
 - Receiver geometry: `~/.hdmi-transfer/calibration.json` (versioned, up to 64 entries).
+- Sender PCs, the selected PC and the auto receive switch: `~/.hdmi-transfer/profiles.sqlite3`.
 - CLI preferences and sender confirmation: `~/.hdmi-transfer/settings.json`.
 - Browser preferences and offline confirmation: local browser storage. Clearing
   that storage or using another browser requires confirmation again.

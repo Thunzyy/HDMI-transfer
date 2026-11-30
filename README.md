@@ -129,7 +129,7 @@ See [calibration and saved setups](docs/calibration.md) for automatic confirmati
 | Goal | Setup |
 | --- | --- |
 | Two PCs with no shared network | Local `sender.html` + local web receiver |
-| Load the sender from the receiver on a trusted LAN | Start the server with `--host 0.0.0.0`, then open `http://RECEIVER_IP:5000/sender` |
+| Load the sender from the receiver on a trusted LAN | Start the server, then open the `Sender` address it prints (`http://RECEIVER_IP:5000/sender`) |
 | Test on one PC with an HDMI capture card | `/sender/test` — explicit local test mode |
 | Automate sending or receiving | [CLI commands](docs/getting-started.md#command-line-usage) |
 

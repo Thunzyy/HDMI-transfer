@@ -69,7 +69,9 @@ uv run --no-sync hdmi-web
 
 Open [http://localhost:5000](http://localhost:5000). The launchers run from the project directory, synchronize `.venv` with `uv.lock`, and forward arguments to the server. They stop if installation fails. The first launch may download Python and dependencies; later launches reuse the environment.
 
-The server listens on `127.0.0.1` by default. Received files are stored in `received_files/` relative to the launch directory. Keep the terminal open; press `Ctrl+C` to stop the server.
+The server listens on every network interface by default, so other computers on the LAN can open it; pass `--host 127.0.0.1` to keep it on this computer. Received files are stored in `received_files/` relative to the launch directory. Keep the terminal open; press `Ctrl+C` to stop the server.
+
+On an interactive terminal the server first prints the HDMI Transfer logo with its local and network addresses and the folder for received files. Pass `--no-banner` or set `HDMI_NO_BANNER=1` to print only the addresses; the banner is left out when the output is redirected, as in Docker. Pass `--debug` to see Flask's request log again.
 
 To change the port:
 
@@ -104,19 +106,13 @@ Run this on both computers for the corresponding files. A browser-only test does
 
 ## Two PCs on a trusted LAN
 
-To load the sender from the receiver's server:
+To load the sender from the receiver's server, start it as usual with `.\start.bat` (or `sh start.sh`). The banner lists the addresses:
 
-```powershell
-.\start.bat --host 0.0.0.0
-```
+- `Local`: `http://localhost:5000/`, on the receiver.
+- `Network`: `http://RECEIVER_IP:5000/`, from another computer.
+- `Sender`: `http://RECEIVER_IP:5000/sender`, to open on the sender PC.
 
-On POSIX systems, use `sh start.sh --host 0.0.0.0`.
-
-- Receiver: `http://localhost:5000/`.
-- Sender PC: `http://RECEIVER_IP:5000/sender`.
-- On Windows, use `ipconfig` to find the receiver's IPv4 address.
-
-`0.0.0.0` is the listening address, not the address to enter in a remote browser. If needed, allow the port through the firewall's private-network profile. The server exposes reception, history and downloads; do not publish it directly to the Internet.
+If the banner shows no `Network` line, use `ipconfig` on Windows to find the receiver's IPv4 address. On first launch Windows may ask whether Python may accept connections; allow it on private networks, or allow the port through the firewall's private-network profile. The server exposes reception, history and downloads; do not publish it directly to the Internet.
 
 The LAN serves the interface. The file is encoded in the browser and carried over HDMI. To avoid a shared LAN entirely, use the local HTML file described above.
 
