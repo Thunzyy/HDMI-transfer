@@ -46,11 +46,9 @@
     rangeFilter: document.getElementById("rangeFilter"),
     sortSelect: document.getElementById("sortSelect"),
     statVisible: document.getElementById("statVisible"),
-    statVisibleSub: document.getElementById("statVisibleSub"),
+    statTotalLbl: document.getElementById("statTotalLbl"),
     statReceived: document.getElementById("statReceived"),
-    statReceivedSub: document.getElementById("statReceivedSub"),
     statSent: document.getElementById("statSent"),
-    statSentSub: document.getElementById("statSentSub"),
     filterTags: document.getElementById("filterTags"),
     confirmModal: document.getElementById("confirmModal"),
     confirmModalTitle: document.getElementById("confirmModalTitle"),
@@ -314,14 +312,11 @@
   }
 
   function updateStats() {
-    const received = viewItems.filter((item) => item.type === "received");
-    const sent = viewItems.filter((item) => item.type === "sent");
+    const filtered = viewItems.length !== mergedItems.length;
     els.statVisible.textContent = String(viewItems.length);
-    els.statVisibleSub.textContent = viewItems.length + " of " + mergedItems.length + " total items";
-    els.statReceived.textContent = String(received.length);
-    els.statReceivedSub.textContent = received.filter((item) => item.fileExists !== false).length + " files currently available on receiver";
-    els.statSent.textContent = String(sent.length);
-    els.statSentSub.textContent = viewItems.filter((item) => originKey(item) === "history").length + " recorded entries";
+    els.statTotalLbl.textContent = filtered ? "of " + mergedItems.length : "total";
+    els.statReceived.textContent = String(viewItems.filter((item) => item.type === "received").length);
+    els.statSent.textContent = String(viewItems.filter((item) => item.type === "sent").length);
   }
 
   function setTag(key, value) {
@@ -346,13 +341,11 @@
     setTag("range", prefs.range !== "all" ? "Period: " + els.rangeFilter.selectedOptions[0].textContent : "");
   }
 
+  // Only says something when filters hide items: the counters above say the rest.
   function renderResultsText() {
-    const text = viewItems.length === mergedItems.length
-      ? "Showing <strong>" + viewItems.length + "</strong> items."
+    els.resultsCopy.innerHTML = viewItems.length === mergedItems.length
+      ? ""
       : "Showing <strong>" + viewItems.length + "</strong> of <strong>" + mergedItems.length + "</strong> items.";
-    const localCount = viewItems.filter((item) => originKey(item) === "history").length;
-    const diskCount = viewItems.filter((item) => originKey(item) === "disk").length;
-    els.resultsCopy.innerHTML = text + " History log: <strong>" + localCount + "</strong> &middot; Receiver disk: <strong>" + diskCount + "</strong>.";
   }
 
   function renderEmptyState() {
@@ -434,9 +427,7 @@
     renderFilterTags();
     renderResultsText();
     renderEmptyState();
-    els.countLabel.textContent = mergedItems.length === 0
-      ? "No transfers recorded yet"
-      : mergedItems.length + " total history item" + (mergedItems.length === 1 ? "" : "s");
+    els.countLabel.textContent = mergedItems.length === 0 ? "No transfers recorded yet" : "";
 
     if (viewItems.length === 0) {
       els.table.style.display = "none";
