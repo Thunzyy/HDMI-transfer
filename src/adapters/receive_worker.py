@@ -16,15 +16,19 @@ Events published::
 from __future__ import annotations
 
 import contextlib
+import hashlib
 from dataclasses import replace
+import logging
 import queue
 import threading
 import time
+from typing import Callable
 
 import cv2
 
 from hdmi_transfer.application.preflight import is_calibration_frame_valid, is_preflight_start_result
 from hdmi_transfer.adapters.calibration_store import CalibrationStore, calibration_key
+from hdmi_transfer.adapters.history_store import HistoryStore
 from hdmi_transfer.application.receive_geometry import (
     build_geometry_candidates,
     decode_with_sampling_fallbacks,
@@ -40,10 +44,16 @@ from hdmi_transfer.core.file_handling.writer import write_output
 from hdmi_transfer.core.protocols import get_protocol
 from hdmi_transfer.receiver.capture.source import CaptureSource
 
+log = logging.getLogger(__name__)
+
 
 _LOW_SIGNAL_DETECTED_AFTER_S = 1.0
 _RUNTIME_FALLBACK_LOW_SIGNAL_AFTER_S = 2.5
 _RUNTIME_FALLBACK_NO_PROGRESS_AFTER_S = 6.0
+# Direct start on a saved calibration: if a picture keeps arriving but no
+# frame decodes for this long, the saved geometry is stale. Go back to
+# waiting for the calibration pattern.
+_DIRECT_START_STALE_AFTER_S = 20.0
 
 
 class _CaptureFallbackRequested(RuntimeError):
@@ -93,8 +103,33 @@ class ReceiverWorker(threading.Thread):
         force_recalibration: bool = False,
         device_identity: str | None = None,
         calibration_store: CalibrationStore | None = None,
+        history_store: HistoryStore | None = None,
+        sender_profile_id: int | None = None,
+        fallback_profile_ids: list[int] | None = None,
+        skip_identity: tuple[str, int, str] | None = None,
+        calibrate_only: bool = False,
+        on_calibrated: Callable[[int | None, int], None] | None = None,
+        trial: bool = False,
     ) -> None:
         super().__init__(daemon=True)
+        # Trial: a test payload sent by "Find best settings". It is decoded and
+        # verified like a file, then dropped: no output file, no history entry.
+        self._trial = bool(trial)
+        # True while receiving on a saved geometry without a calibration pattern.
+        self._direct_start = False
+        # Calibrate only: validate and save the HDMI geometry, report the
+        # encoding the sender really uses, then stop without receiving a file.
+        self._calibrate_only = bool(calibrate_only)
+        self._on_calibrated = on_calibrated
+        # (filename, size, sha256) of the file auto receive got last: the same file
+        # again (a sender still looping) is not rewritten nor added to the history.
+        self._skip_identity = tuple(skip_identity) if skip_identity else None
+        self.completed_identity: tuple[str, int, str] | None = None
+        self._sender_profile_id = sender_profile_id
+        self._fallback_profile_ids = [
+            int(pid) for pid in (fallback_profile_ids or []) if pid != sender_profile_id
+        ]
+        self.stop_reason: str | None = None
         self._device = device
         self._profile = profile
         self._mode = mode
@@ -118,13 +153,14 @@ class ReceiverWorker(threading.Thread):
         self._active_device = device
         self._active_backend = backend
         self._fallback_targets: list[tuple[int | str, int | None]] = []
-        self._require_preflight = bool(require_preflight)
+        self._require_preflight = bool(require_preflight) or self._calibrate_only
         self._force_recalibration = bool(force_recalibration)
         self._awaiting_payload = False
         self._calibration_protocol = None
         self._calibration_capture_shape: tuple[int, int] | None = None
         self._device_identity = device_identity or str(device)
         self._calibration_store = calibration_store or CalibrationStore()
+        self._history_store = history_store
         self._stop_event = threading.Event()
         self._subscribers: list[queue.Queue] = []
         self._lock = threading.Lock()
@@ -142,6 +178,9 @@ class ReceiverWorker(threading.Thread):
             "calibration_samples": 0,
             "active_device": self._active_device,
             "active_backend": self._active_backend,
+            "sender_profile_id": self._sender_profile_id,
+            "matched_profile_id": None,
+            "direct_ready": False,
         }
         # Latest frame for MJPEG preview stream
         self._preview_frame: bytes | None = None
@@ -172,6 +211,8 @@ class ReceiverWorker(threading.Thread):
 
     def _publish(self, event_type: str, data: dict) -> None:
         self._mirror_runtime_state(event_type, data)
+        if event_type == "complete":
+            self._record_history(data)
         event = {"type": event_type, "data": data}
         with self._lock:
             for q in self._subscribers:
@@ -180,11 +221,39 @@ class ReceiverWorker(threading.Thread):
                 except queue.Full:
                     pass
 
-    def stop(self) -> None:
+    def _finish_file(self, data: dict, file_content: bytes) -> dict:
+        """Save a completed file (unless it repeats the last one) and publish ``complete``."""
+        filename = str(data["filename"])
+        identity = (filename, len(file_content), hashlib.sha256(file_content).hexdigest())
+        self.completed_identity = identity
+        data["duplicate"] = identity == self._skip_identity
+        data["trial"] = self._trial
+        if self._trial:
+            self._publish("complete", data)
+            return data
+        if not data["duplicate"]:
+            data["save_path"] = write_output(file_content, filename, self._output_dir)
+        data["download_url"] = f"/api/receive/download/{filename}"
+        self._publish("complete", data)
+        return data
+
+    def _record_history(self, data: dict) -> None:
+        if self._history_store is None or data.get("duplicate") or data.get("trial"):
+            return
+        try:
+            self._history_store.record_received(data)
+        except Exception:  # History is best effort; never lose the complete event.
+            log.exception("Unable to record transfer history")
+
+    def stop(self, reason: str = "user") -> None:
+        """Stop the worker. ``reason`` is "user", "supervisor" or "replaced"."""
+        if self.stop_reason is None:
+            self.stop_reason = reason
         self._stop_event.set()
         with self._preview_condition:
             self._preview_condition.notify_all()
-        self.join(timeout=5.0)
+        if self.ident is not None:
+            self.join(timeout=5.0)
 
     # -- preview ---------------------------------------------------------
 
@@ -302,14 +371,8 @@ class ReceiverWorker(threading.Thread):
                 })
 
                 with cap:
-                    if self._require_preflight and not self._wait_for_preflight(cap):
+                    if not self._receive_from(cap):
                         return
-                    dispatch = {
-                        "fountain": self._run_fountain,
-                        "sequential": self._run_sequential,
-                    }
-                    handler = dispatch.get(self._mode, self._run_auto)
-                    handler(cap)
 
                 if keep_alive and self._on_cap_return is not None:
                     raw = cap.detach()
@@ -338,6 +401,85 @@ class ReceiverWorker(threading.Thread):
                 with self._preview_condition:
                     self._preview_condition.notify_all()
 
+    def _receive_from(self, cap) -> bool:
+        """Calibrate, then receive a file (or stop, in calibrate-only mode).
+
+        Returns False when calibration was interrupted before it succeeded.
+        """
+        if self._require_preflight and not self._start_on_saved_calibration(cap) \
+                and not self._wait_for_preflight(cap):
+            return False
+        if self._calibrate_only:
+            self._finish_calibration()
+            return True
+        dispatch = {
+            "fountain": self._run_fountain,
+            "sequential": self._run_sequential,
+        }
+        dispatch.get(self._mode, self._run_auto)(cap)
+        return True
+
+    def _start_on_saved_calibration(self, cap) -> bool:
+        """Skip the calibration pattern when this sender PC has a saved geometry.
+
+        The sender can then send data frames at once. Every data frame still
+        carries its own CRC and the file its SHA-256, so a stale geometry only
+        costs time: the fountain loop searches other geometries, and after a
+        long silence it goes back to the calibration pattern.
+        """
+        if (self._force_recalibration or self._calibrate_only or self._sender_profile_id is None
+                or self._mode != "fountain"):
+            return False
+        raw_frame = None
+        while raw_frame is None and not self._stop_event.is_set():
+            ret, frame = cap.read()
+            if ret and frame is not None:
+                raw_frame = frame
+            else:
+                time.sleep(0.001)
+        if raw_frame is None:
+            return False
+        self._maybe_publish_preview(raw_frame)
+        key = self._profile_calibration_key(self._profile, raw_frame.shape, self._sender_profile_id)
+        sampling = self._calibration_store.load(key)
+        if sampling is None:
+            return False
+        bpc = int(self._profile.bits_per_channel)
+        self._sampling = sampling
+        self._calibration_capture_shape = raw_frame.shape[:2]
+        # An offline sender may still show its pattern for a moment: skip it.
+        self._awaiting_payload = True
+        self._calibration_protocol = get_protocol("sequential", profile=self._profile)
+        self._direct_start = True
+        self._publish("status", {
+            "state": "preflight_ok",
+            "message": f"Saved calibration used ({bpc} bpc). Ready for the file.",
+            "preflight_required": True, "preflight_state": "ok", "preflight_stage": "done",
+            "requested_transfer_bpc": bpc, "transfer_bpc": bpc,
+            "calibration_state": "reused", "calibration_reused": True,
+            "calibration_samples": 0, "direct_ready": True,
+        })
+        return True
+
+    def _finish_calibration(self) -> None:
+        bpc = int(self._profile.bits_per_channel)
+        state = self.get_runtime_state()
+        profile_id = state.get("matched_profile_id") or self._sender_profile_id
+        if self._on_calibrated is not None:
+            try:
+                self._on_calibrated(profile_id, bpc)
+            except Exception:
+                log.exception("Saving the calibrated encoding failed")
+        self._publish("calibrated", {
+            "transfer_bpc": bpc,
+            "sender_profile_id": profile_id,
+            "calibration_state": state.get("calibration_state"),
+        })
+        self._publish("stopped", {
+            "state": "calibrated",
+            "message": f"Calibration complete ({bpc} bpc). Ready to receive.",
+        })
+
     # -- fountain mode ---------------------------------------------------
 
     def _wait_for_preflight(self, cap: CaptureSource) -> bool:
@@ -355,6 +497,7 @@ class ReceiverWorker(threading.Thread):
         geometry_candidates = self._build_geometry_candidates(self._profile)
         geometry_cursor = 0
         hints: dict[str, tuple[int, int, float, float] | None] = {}
+        other_hints: dict[str, list[tuple[int, str, tuple[int, int, float, float]]]] = {}
         current: dict[str, tuple[int, int, float, float]] = {}
         stable_match = None
         unique_frames: set[int] = set()
@@ -365,7 +508,7 @@ class ReceiverWorker(threading.Thread):
         last_waiting_emit = 0.0
         self._sampling = (0, 0, 1.0, 1.0)
         self._publish("status", {
-            "state": "preflight_wait", "message": "Waiting for calibration signal...",
+            "state": "preflight_wait", "message": "Waiting for the sender...",
             "preflight_required": True, "preflight_state": "waiting",
             "preflight_stage": "transfer", "requested_transfer_bpc": selected_bpc,
             "transfer_bpc": None, "calibration_state": "checking",
@@ -384,8 +527,16 @@ class ReceiverWorker(threading.Thread):
             )
             if now - last_waiting_emit >= 1.0:
                 last_waiting_emit = now
+                # A saved geometry is reused as is: fresh frames only confirm it,
+                # nothing is recalibrated. Say so instead of "checking".
+                calibration_saved = any(hint is not None for hint in hints.values())
                 self._publish("status", {
-                    "state": "preflight_wait", "message": "Checking calibration signal...",
+                    "state": "preflight_wait",
+                    "message": (
+                        "Saved calibration ready. Waiting for the sender..."
+                        if calibration_saved else "Waiting for the sender's calibration pattern..."
+                    ),
+                    "calibration_saved": calibration_saved,
                     "frames_captured": frames_captured,
                     "preflight_state": "waiting", "preflight_stage": "transfer",
                     "low_signal_streak": low_signal_streak,
@@ -395,34 +546,51 @@ class ReceiverWorker(threading.Thread):
             frame = self._ensure_size(raw_frame)
             matched = False
             for bpc, profile, protocol in probe_candidates:
-                key = calibration_key(
-                    device_identity=self._device_identity, open_device=self._active_device,
-                    backend=self._active_backend, profile=profile,
-                    capture_shape=raw_frame.shape,
-                )
+                key = self._profile_calibration_key(profile, raw_frame.shape, self._sender_profile_id)
                 if key not in hints:
                     hints[key] = None if self._force_recalibration else self._calibration_store.load(key)
                     current[key] = hints[key] or (0, 0, 1.0, 1.0)
+                    other_hints[key] = [] if self._force_recalibration else [
+                        (pid, other_key, hint)
+                        for pid in self._fallback_profile_ids
+                        for other_key in [self._profile_calibration_key(profile, raw_frame.shape, pid)]
+                        for hint in [self._calibration_store.load(other_key)]
+                        if hint is not None
+                    ]
                 self._sampling = current[key]
 
                 def decode_calibration(sampled):
                     decoded = protocol.decode_frame(sampled)
                     return decoded if is_calibration_frame_valid(sampled, profile, decoded) else None
 
-                result, geometry_cursor, sampling = self._decode_with_sampling_fallbacks(
-                    frame, profile, decode_calibration, geometry_candidates, geometry_cursor,
-                )
+                # Another sender PC's saved geometry is tried before any image search.
+                result, sampling, match_pid, match_key = None, None, self._sender_profile_id, key
+                if other_hints[key]:
+                    for pid, other_key, hint in [(match_pid, key, current[key])] + other_hints[key]:
+                        candidate = decode_calibration(self._sample_grid(frame, profile, hint))
+                        if is_preflight_start_result(candidate) and candidate.frame_index is not None:
+                            result, sampling, match_pid, match_key = candidate, hint, pid, other_key
+                            break
+                if result is None:
+                    match_pid, match_key = self._sender_profile_id, key
+                    result, geometry_cursor, sampling = self._decode_with_sampling_fallbacks(
+                        frame, profile, decode_calibration, geometry_candidates, geometry_cursor,
+                    )
                 if not is_preflight_start_result(result) or result.frame_index is None:
                     continue
                 sampling = sampling or self._sampling
-                current[key] = sampling
-                match = (key, sampling)
+                if match_key == key:
+                    current[key] = sampling
+                match = (match_key, sampling)
                 if stable_match != match:
                     unique_frames.clear()
                     stable_match = match
                 unique_frames.add(result.frame_index)
                 matched = True
-                reused = hints[key] is not None and sampling == hints[key]
+                matched_hint = hints[key] if match_key == key else next(
+                    hint for pid, other_key, hint in other_hints[key] if other_key == match_key
+                )
+                reused = matched_hint is not None and sampling == matched_hint
                 self._set_runtime_state(
                     calibration_state="checking" if reused else "calibrating",
                     calibration_reused=False, calibration_samples=len(unique_frames),
@@ -434,8 +602,11 @@ class ReceiverWorker(threading.Thread):
                 self._awaiting_payload = True
                 self._calibration_protocol = protocol
                 self._calibration_capture_shape = raw_frame.shape[:2]
-                saved = self._calibration_store.save(key, sampling)
+                saved = self._calibration_store.save(match_key, sampling, sender_profile=match_pid)
                 calibration_state = "reused" if reused else ("saved" if saved else "validated")
+                matched_profile_id = match_pid if match_pid != self._sender_profile_id else None
+                if matched_profile_id is not None:
+                    self._set_runtime_state(matched_profile_id=matched_profile_id)
                 self._publish("status", {
                     "state": "preflight_ok",
                     "message": self._preflight_detected_message(
@@ -447,7 +618,7 @@ class ReceiverWorker(threading.Thread):
                     "transfer_bpc": bpc, "calibration_state": calibration_state,
                     "calibration_reused": reused, "calibration_samples": len(unique_frames),
                     "low_signal_streak": 0, "low_signal_duration_s": 0.0,
-                    "low_signal_detected": False,
+                    "low_signal_detected": False, "matched_profile_id": matched_profile_id,
                 })
                 return True
             if not matched:
@@ -473,11 +644,13 @@ class ReceiverWorker(threading.Thread):
         started_at = time.time()
         geometry_candidates = self._build_geometry_candidates(self._profile)
         geometry_cursor = 0
+        picture_since: float | None = None  # first undecoded non-blank frame
 
         self._publish("status", {
             "state": "waiting",
             "message": "Waiting for fountain droplets...",
             "protocol": "fountain",
+            "direct_ready": self._direct_start,
         })
 
         while not self._stop_event.is_set():
@@ -522,6 +695,17 @@ class ReceiverWorker(threading.Thread):
             )
 
             if result is None or not result.is_valid or result.data is None:
+                if self._direct_start and not session.has_progress:
+                    if low_signal_streak:
+                        picture_since = None
+                    elif picture_since is None:
+                        picture_since = now
+                    elif now - picture_since >= _DIRECT_START_STALE_AFTER_S:
+                        if not self._recalibrate_after_stale_start(cap):
+                            return
+                        picture_since = None
+                        started_at = time.time()
+                        continue
                 self._maybe_request_runtime_fallback(
                     protocol_name="fountain",
                     frames_captured=frames_captured,
@@ -548,18 +732,28 @@ class ReceiverWorker(threading.Thread):
                     self._publish("progress", data)
                     continue
 
-                file_content = bytes(data.pop("file_content"))
-                filename = str(data["filename"])
-                save_path = write_output(file_content, filename, self._output_dir)
-                data["save_path"] = save_path
-                data["download_url"] = f"/api/receive/download/{filename}"
-                self._publish("complete", data)
+                self._finish_file(data, bytes(data.pop("file_content")))
                 return
 
         self._publish("stopped", {
             "message": "Stopped by user",
             "frames_captured": frames_captured,
         })
+
+    def _recalibrate_after_stale_start(self, cap) -> bool:
+        """The saved geometry decoded nothing: wait for a calibration pattern."""
+        log.info("Saved calibration decoded nothing for %.0f s; waiting for the pattern",
+                 _DIRECT_START_STALE_AFTER_S)
+        self._direct_start = False
+        self._force_recalibration = True
+        self._awaiting_payload = False
+        self._publish("status", {
+            "state": "preflight_wait",
+            "message": "Nothing decoded with the saved calibration. Calibrating again...",
+            "preflight_required": True, "preflight_state": "waiting",
+            "calibration_state": "calibrating", "direct_ready": False,
+        })
+        return self._wait_for_preflight(cap)
 
     # -- sequential mode -------------------------------------------------
 
@@ -630,12 +824,7 @@ class ReceiverWorker(threading.Thread):
                     self._publish(event.kind, data)
                     continue
 
-                file_content = bytes(data.pop("file_content"))
-                filename = str(data["filename"])
-                save_path = write_output(file_content, filename, self._output_dir)
-                data["save_path"] = save_path
-                data["download_url"] = f"/api/receive/download/{filename}"
-                self._publish("complete", data)
+                self._finish_file(data, bytes(data.pop("file_content")))
                 return
 
         self._publish("stopped", {
@@ -766,6 +955,13 @@ class ReceiverWorker(threading.Thread):
             return False
         sampled = sample_grid(frame, self._profile, self._sampling)
         return is_preflight_start_result(self._calibration_protocol.decode_frame(sampled))
+
+    def _profile_calibration_key(self, profile: ResolutionProfile, capture_shape, sender_profile) -> str:
+        return calibration_key(
+            device_identity=self._device_identity, open_device=self._active_device,
+            backend=self._active_backend, profile=profile, capture_shape=capture_shape,
+            sender_profile=sender_profile,
+        )
 
     def _ensure_size(self, frame):
         if (self._calibration_capture_shape is not None
@@ -989,10 +1185,12 @@ class ReceiverWorker(threading.Thread):
                 "state": "error",
                 "message": data.get("message", "Error"),
             })
+        elif event_type == "calibrated":
+            updates.update({"state": "calibrated", "transfer_bpc": data.get("transfer_bpc")})
         elif event_type == "stopped":
             updates.update(data)
             updates.update({
-                "state": "stopped",
+                "state": data.get("state", "stopped"),
                 "message": data.get("message", "Stopped"),
             })
         self._set_runtime_state(**updates)

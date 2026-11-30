@@ -11,6 +11,7 @@ import pytest
 from selenium import webdriver
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
+from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 
 from hdmi_transfer.application.preflight import build_calibration_payload, is_preflight_start_result
@@ -32,7 +33,7 @@ def browser():
         yield driver
 
 
-def prepare(browser, tmp_path, *, connected=False):
+def prepare(browser, tmp_path, *, connected=False, with_file=True):
     browser.set_window_size(1920, 1080)
     query = "?debugTitle=1&fountainAutoStop=0"
     if connected:
@@ -49,6 +50,8 @@ def prepare(browser, tmp_path, *, connected=False):
         return {ok:true, json:async () => window.receiverState};
       };
     """)
+    if not with_file:
+        return WebDriverWait(browser, 12)
     payload = tmp_path / "test.txt"
     payload.write_bytes(b"Calibration before data. " * 1000)
     browser.find_element(By.ID, "fileInput").send_keys(str(payload))
@@ -58,6 +61,25 @@ def prepare(browser, tmp_path, *, connected=False):
 
 def label(browser):
     return browser.execute_script("return document.getElementById('statusLabel').textContent")
+
+
+def resize(browser, width, height):
+    """Resize and wait until the page has laid out at the new size.
+
+    Headless Chrome applies a window resize asynchronously; clicking before the
+    relayout lands can hit a control that is momentarily not interactable.
+    """
+    before = browser.execute_script("return [window.innerWidth, window.innerHeight]")
+    browser.set_window_size(width, height)
+    wait = WebDriverWait(browser, 10)
+    wait.until(lambda d: d.execute_script("return [window.innerWidth, window.innerHeight]") != before
+               or d.get_window_size() == {"width": width, "height": height})
+    wait.until(lambda d: d.execute_script(
+        "return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))"))
+
+
+def click_ready(browser, element_id):
+    WebDriverWait(browser, 10).until(EC.element_to_be_clickable((By.ID, element_id))).click()
 
 
 def stop(browser):
@@ -102,17 +124,22 @@ def test_offline_first_confirmation_saved_recheck_and_forced_calibration(browser
     # A confirmed setup proceeds without a second Enter press.
     wait.until(lambda d: label(d) == "Transmitting")
     stop(browser)
-    browser.set_window_size(1600, 900)
-    browser.find_element(By.ID, "startBtn").click()
+    resize(browser, 1600, 900)
+    click_ready(browser, "startBtn")
     wait.until(lambda d: label(d) == "Receiver ready? Press Enter")
     assert " f=0 " in browser.title
     stop(browser)
-    browser.set_window_size(1920, 1080)
-    browser.find_element(By.ID, "recalibrateBtn").click()
+    resize(browser, 1920, 1080)
+    # Calibrate shows the pattern right away, without sending the file.
+    click_ready(browser, "recalibrateBtn")
     assert browser.execute_script("return localStorage.getItem('hdmi_transfer_calibration_v1')") is None
-    browser.find_element(By.ID, "startBtn").click()
     wait.until(lambda d: label(d) == "Receiver ready? Press Enter")
     assert " f=0 " in browser.title
+    browser.find_element(By.TAG_NAME, "body").send_keys(Keys.ENTER)
+    wait.until(lambda d: label(d) == "Calibrated (2 bpc)")
+    assert browser.execute_script("return localStorage.getItem('hdmi_transfer_calibration_v1')")
+    browser.find_element(By.ID, "startBtn").click()
+    wait.until(lambda d: label(d) == "Transmitting")
     stop(browser)
     assert not [e for e in browser.get_log("browser") if e["level"] == "SEVERE"]
 
@@ -295,3 +322,133 @@ def test_cancel_during_fullscreen_settle_does_not_confirm_new_run(browser, tmp_p
     browser.execute_script("window.receiverState = {active:true, preflight_required:true, preflight_state:'ok', transfer_bpc:2}")
     wait.until(lambda d: label(d) == "Transmitting")
     stop(browser)
+
+
+def test_calibrate_without_file_adopts_the_receiver_encoding(browser, tmp_path):
+    wait = prepare(browser, tmp_path, connected=True, with_file=False)
+    assert not browser.find_element(By.ID, "startBtn").is_enabled()
+    click_ready(browser, "recalibrateBtn")
+    wait.until(lambda d: "[PREFLIGHT]" in d.title)
+    # A calibrate-only receiver stops as soon as it has validated the pattern.
+    browser.execute_script(
+        "window.receiverState = {active:false, preflight_required:true, preflight_state:'ok', transfer_bpc:3}")
+    wait.until(lambda d: label(d) == "Calibrated (3 bpc)")
+    assert browser.find_element(By.ID, "bpcSelect").get_attribute("value") == "3"
+    assert " f=0 " in browser.title
+    # The page probes the (fake, closed) receiver address for sender PCs before
+    # the test replaces fetch: that refused connection is expected, nothing else.
+    assert not [e for e in browser.get_log("browser") if e["level"] == "SEVERE"
+                and not (e.get("source") == "network" and "127.0.0.1:59999" in e["message"])]
+
+
+def test_find_best_settings_measures_candidates_and_saves_the_fastest(browser):
+    """Tuning against a fake receiver: 2 bpc is fastest, slower ceilings are skipped."""
+    browser.set_window_size(1920, 1080)
+    browser.get((ROOT / "sender.html").as_uri()
+                + "?debugTitle=1&receiverApi=1&apiBaseUrl=http://127.0.0.1:59999")
+    browser.execute_script("localStorage.clear(); localStorage.setItem('hdmi_transfer_sender_pc_id', '7')")
+    # The fake receiver must exist before the page loads its sender PCs.
+    injected = browser.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": """
+      window.tuning = {starts: [], puts: []};
+      const pc = {id: 7, name: 'Lab PC', profile: 'balanced', mode: 'fountain', bpc: 1,
+                  fps: null, tuned_at: null, tuned_kbps: null, tuning_json: null};
+      const rate = {3: 900, 2: 1000, 1: 500};
+      let rx = {active: false, preflight_required: false, preflight_state: 'inactive'};
+      const reply = (body, ok = true) => ({ok, status: ok ? 200 : 400, json: async () => body});
+      window.fetch = async (url, options = {}) => {
+        const path = new URL(url).pathname;
+        if (path === '/api/sender-profiles') return reply({profiles: [pc], active_profile_id: null});
+        if (path === '/api/sender-profiles/7') {
+          const body = JSON.parse(options.body);
+          window.tuning.puts.push(body);
+          Object.assign(pc, body);
+          return reply(pc);
+        }
+        if (path === '/api/receive/start') {
+          const body = JSON.parse(options.body);
+          window.tuning.starts.push(body);
+          rx = {active: true, preflight_required: true, preflight_state: 'waiting',
+                state: 'preflight_wait', sender_profile_id: 7};
+          setTimeout(() => Object.assign(rx, {preflight_state: 'ok', transfer_bpc: body.bpc}), 400);
+          setTimeout(() => { rx = {active: false, state: 'complete', sha256_ok: true, trial: true,
+            preflight_required: true, preflight_state: 'ok', transfer_bpc: body.bpc,
+            speed_kbps: rate[body.bpc]}; }, 1500);
+          return reply({status: 'started'});
+        }
+        if (path === '/api/receive/status') return reply(rx);
+        return reply({}, false);
+      };
+      document.addEventListener('DOMContentLoaded', () => {
+        document.documentElement.requestFullscreen = () => Promise.resolve();
+      });
+    """})
+    browser.refresh()
+    wait = WebDriverWait(browser, 90)
+    wait.until(lambda d: d.execute_script(
+        "return !document.getElementById('senderPcBlock').hidden"
+        " && document.getElementById('senderPcSelect').value === '7'"))
+    click_ready(browser, "tuneBtn")
+    wait.until(lambda d: d.execute_script("return window.tuning.puts.length") == 1)
+
+    starts = browser.execute_script("return window.tuning.starts")
+    put = browser.execute_script("return window.tuning.puts[0]")
+    assert all(s["trial"] is True and s["profile_id"] == 7 for s in starts)
+    assert starts[0]["bpc"] == 3  # highest ceiling first
+    assert (put["bpc"], put["tuned_kbps"], put["mode"]) == (2, 1000, "fountain")
+    assert put["fps"] == starts[0]["fps"] if "fps" in starts[0] else put["fps"] > 0
+    measured = [r for r in put["tuning_json"] if r["ok"]]
+    skipped = [r for r in put["tuning_json"] if r.get("skipped")]
+    assert {r["bpc"] for r in measured} <= {2, 3} and skipped
+    wait.until(lambda d: d.execute_script("return document.getElementById('tuneBtn').textContent")
+               == "Find best settings")
+    assert browser.execute_script("return document.getElementById('bpcSelect').value") == "2"
+    summary = browser.execute_script("return document.getElementById('senderPcInfo').textContent")
+    assert summary.startswith("2 bpc") and summary.endswith("1000 KB/s")
+    browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)
+
+
+def test_saved_calibration_sends_data_at_once_without_the_pattern(browser, tmp_path):
+    """Receiver ready on its saved calibration: the first frame out is data."""
+    browser.set_window_size(1920, 1080)
+    browser.get((ROOT / "sender.html").as_uri()
+                + "?debugTitle=1&fountainAutoStop=0&receiverApi=1&apiBaseUrl=http://127.0.0.1:59999")
+    browser.execute_script("localStorage.clear(); localStorage.setItem('hdmi_transfer_sender_pc_id', '7')")
+    injected = browser.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": """
+      window.starts = 0; window.titles = [];
+      const pc = {id: 7, name: 'Lab PC', profile: 'balanced', mode: 'fountain', bpc: 2, fps: 60,
+                  tuned_at: 1, tuned_kbps: 1000, tuning_json: []};
+      let rx = {active: false, preflight_required: false, preflight_state: 'inactive'};
+      const reply = (body) => ({ok: true, status: 200, json: async () => body});
+      window.fetch = async (url, options = {}) => {
+        const path = new URL(url).pathname;
+        if (path === '/api/sender-profiles') return reply({profiles: [pc], active_profile_id: 7});
+        if (path === '/api/receive/start') {
+          window.starts += 1;
+          rx = {active: true, preflight_required: true, preflight_state: 'ok', state: 'waiting',
+                direct_ready: true, transfer_bpc: 2, sender_profile_id: 7, calibration_state: 'reused'};
+          return reply({status: 'started'});
+        }
+        if (path === '/api/receive/status') return reply(rx);
+        return reply({});
+      };
+      document.addEventListener('DOMContentLoaded', () => {
+        document.documentElement.requestFullscreen = () => Promise.resolve();
+        new MutationObserver(() => window.titles.push(document.title))
+          .observe(document.querySelector('title'), {childList: true});
+      });
+    """})
+    browser.refresh()
+    wait = WebDriverWait(browser, 30)
+    wait.until(lambda d: d.execute_script("return document.getElementById('senderPcSelect').value") == "7")
+    payload = tmp_path / "direct.bin"
+    payload.write_bytes(bytes(range(256)) * 400)
+    browser.find_element(By.ID, "fileInput").send_keys(str(payload))
+    wait.until(lambda d: d.find_element(By.ID, "startBtn").is_enabled())
+    click_ready(browser, "startBtn")
+    wait.until(lambda d: label(d) == "Transmitting")
+    assert browser.execute_script("return window.starts") == 1
+    titles = browser.execute_script("return window.titles")
+    # pf counts calibration frames drawn: none may go out before the data.
+    assert titles and all(t.endswith(" pf=0") for t in titles), titles
+    stop(browser)
+    browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)

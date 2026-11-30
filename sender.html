@@ -1,237 +1,280 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" translate="no">
 <head>
 <meta charset="utf-8"/>
+<!-- A translation prompt drawn over the pattern corrupts the signal. -->
+<meta name="google" content="notranslate"/>
 <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
-<title>HDMI Transfer — Sender</title>
+<title>HDMI Transfer · Sender</title>
 <style>
+/* Standalone copy of the receiver UI tokens (src/web/static/shared.css):
+   this file runs offline on the sender PC and cannot load a shared sheet. */
 :root {
-  --bg:#16181e; --bg2:#0f1117;
-  --accent:#7c8aff; --accent-dim:rgba(124,138,255,0.1);
-  --accent-border:rgba(255,255,255,0.1);
-  --green:#4ade80; --yellow:#fbbf24; --red:#f87171;
-  --text:#e4e4e7; --dim:rgba(228,228,231,0.5);
-  --bright:#ffffff; --muted:#a1a1aa;
-  --font-ui:'Inter','SF Pro Display',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
-  --font-mono:'SF Mono','Cascadia Code','Fira Code','Consolas',monospace;
+  color-scheme:dark;
+  --surface-0:#121212; --surface-75:#171717; --surface-100:#1c1c1c; --surface-200:#232323; --surface-300:#2a2a2a;
+  --border-muted:#242424; --border:#2e2e2e; --border-strong:#3a3a3a; --border-stronger:#4a4a4a;
+  --fg:#ededed; --fg-light:#b4b4b4; --fg-lighter:#8f8f8f; --fg-muted:#5c5c5c;
+  --accent:#7c8aff; --accent-hover:#929eff; --accent-fg:#0b0d1c;
+  --accent-dim:rgba(124,138,255,0.10); --accent-line:rgba(124,138,255,0.35);
+  --green:#3ecf8e; --green-dim:rgba(62,207,142,0.10); --green-line:rgba(62,207,142,0.32);
+  --yellow:#f5b13d; --yellow-dim:rgba(245,177,61,0.10); --yellow-line:rgba(245,177,61,0.32);
+  --red:#f2685a; --red-dim:rgba(242,104,90,0.10); --red-line:rgba(242,104,90,0.38);
+  --bg:var(--surface-75); --bg2:var(--surface-0); --accent-border:var(--border);
+  --text:var(--fg); --dim:var(--fg-lighter); --bright:#fafafa; --muted:var(--fg-lighter);
+  --radius-sm:4px; --radius:6px; --radius-lg:8px;
+  --font-ui:'Inter','Segoe UI Variable Text','Segoe UI',-apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+  --font-mono:'Cascadia Mono','SF Mono','JetBrains Mono',Consolas,monospace;
+  --ease:cubic-bezier(0.22,1,0.36,1);
 }
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{
   width:100%;height:100vh;overflow:hidden;
-  background:var(--bg2);color:var(--text);
-  font-family:var(--font-ui);
-  font-size:14px;
+  background:var(--surface-0);color:var(--fg);
+  font-family:var(--font-ui);font-size:14px;-webkit-font-smoothing:antialiased;
 }
 body{display:flex}
-::selection{background:var(--accent);color:var(--bg2)}
+::selection{background:var(--accent);color:var(--accent-fg)}
+button,select,label,summary{cursor:pointer}
+button:disabled,select:disabled{cursor:not-allowed}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
-/* ── Two-panel layout ──────────────────── */
-#main{
-  flex:1;display:flex;flex-direction:column;
-  padding:28px 32px;gap:20px;overflow-y:auto;
-}
-.brand{display:flex;align-items:center;gap:12px}
-.brand-logo{width:32px;height:32px;display:block;flex-shrink:0}
-.brand-title{color:#fff;font-size:15px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase}
+/* Layout: work area left, settings right */
+#main{flex:1;display:flex;flex-direction:column;padding:24px 28px;gap:16px;overflow-y:auto;min-width:0}
+.brand{display:flex;align-items:center;gap:10px}
+.embedded .brand{display:none}
+.brand-logo{width:28px;height:28px;display:block;flex-shrink:0}
+.brand-title{color:var(--fg);font-size:15px;font-weight:600;letter-spacing:-0.01em}
 #side{
-  width:280px;flex-shrink:0;
-  border-left:1px solid var(--accent-border);
-  background:var(--bg);padding:20px;
-  display:flex;flex-direction:column;gap:16px;
-  overflow-y:auto;
+  width:296px;flex-shrink:0;border-left:1px solid var(--border);
+  background:var(--surface-75);padding:18px;
+  display:flex;flex-direction:column;gap:16px;overflow-y:auto;
 }
 
-/* ── Drop zone ─────────────────────────── */
+/* Drop zone (Supabase dashed dropzone) */
 #dropZone{
-  flex:1;min-height:160px;
-  border:2px dashed rgba(255,255,255,0.2);border-radius:10px;
-  display:flex;flex-direction:column;align-items:center;justify-content:center;
-  cursor:pointer;transition:all .2s;position:relative;gap:8px;
+  flex:1;min-height:180px;position:relative;
+  border:1px dashed var(--border-stronger);border-radius:var(--radius-lg);background:var(--surface-100);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
+  cursor:pointer;transition:border-color .2s var(--ease),background-color .2s var(--ease);
 }
-#dropZone:hover{border-color:rgba(255,255,255,0.3);background:rgba(255,255,255,0.025)}
-#dropZone.dragover{border-color:var(--accent);background:rgba(192,197,206,0.06)}
-#dropZone.loaded{
-  border-style:solid;border-color:rgba(255,255,255,0.1);
-  cursor:default;justify-content:flex-start;
-  padding:24px;
-}
+#dropZone:hover{border-color:var(--fg-lighter);background:#1f1f1f}
+#dropZone.dragover{border-color:var(--accent);border-style:solid;background:var(--accent-dim)}
+#dropZone.loaded{border-style:solid;border-color:var(--border);cursor:default;justify-content:flex-start;padding:20px}
 #dropZone input[type="file"]{position:absolute;inset:0;opacity:0;cursor:pointer}
 #dropZone.loaded input[type="file"]{cursor:default}
+#dropZone:focus-within{border-color:var(--accent)}
 
-/* Empty state */
-.dz-empty{display:flex;flex-direction:column;align-items:center;gap:8px}
+.dz-empty{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;padding:0 16px}
 .dz-icon{
-  width:48px;height:48px;border-radius:12px;
-  background:rgba(255,255,255,0.04);
-  display:flex;align-items:center;justify-content:center;
-  margin-bottom:4px;
+  width:44px;height:44px;border-radius:var(--radius-lg);
+  background:var(--surface-200);border:1px solid var(--border-strong);
+  display:flex;align-items:center;justify-content:center;margin-bottom:6px;
 }
-.dz-icon svg{width:24px;height:24px;stroke:var(--accent);fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
-.dz-title{color:var(--bright);font-size:16px;font-weight:600}
-.dz-hint{color:var(--muted);font-size:12px}
+.dz-icon svg{width:20px;height:20px;stroke:var(--fg-light);fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.dz-title{color:var(--fg);font-size:15px;font-weight:600}
+.dz-hint{color:var(--fg-lighter);font-size:13px}
 
-/* Loaded state */
-.dz-loaded{display:none;width:100%;gap:16px}
+.dz-loaded{display:none;width:100%;gap:14px}
 #dropZone.loaded .dz-empty{display:none}
 #dropZone.loaded .dz-loaded{display:flex;flex-direction:column}
 .file-card{
   display:flex;align-items:center;gap:14px;
-  background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.12);
-  border-radius:8px;padding:16px 18px;
+  background:var(--surface-200);border:1px solid var(--border-strong);border-radius:var(--radius-lg);padding:14px 16px;
 }
 .file-icon{
-  width:40px;height:40px;border-radius:8px;
-  background:var(--accent-dim);
+  width:38px;height:38px;border-radius:var(--radius);background:var(--accent-dim);border:1px solid var(--accent-line);
   display:flex;align-items:center;justify-content:center;flex-shrink:0;
 }
-.file-icon svg{width:18px;height:18px;stroke:var(--accent);fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
-.file-name{font-size:15px;font-weight:600;color:var(--bright);word-break:break-all}
-.file-meta{font-size:12px;color:var(--muted);margin-top:3px;display:flex;gap:12px;font-family:var(--font-mono)}
+.file-icon svg{width:18px;height:18px;stroke:var(--accent);fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.file-name{font-size:14px;font-weight:600;color:var(--fg);overflow-wrap:anywhere}
+.file-meta{font-size:12px;color:var(--fg-lighter);margin-top:3px;display:flex;gap:12px;font-family:var(--font-mono)}
 .file-meta span{display:flex;align-items:center;gap:4px}
 .change-btn{
-  margin-left:auto;flex-shrink:0;
-  background:none;border:1px solid rgba(255,255,255,0.15);
-  border-radius:5px;padding:7px 14px;
-  color:var(--text);font-family:inherit;font-size:12px;
-  cursor:pointer;transition:all .15s;position:relative;
+  position:relative;flex-shrink:0;margin-left:auto;
+  display:inline-flex;align-items:center;height:30px;padding:0 12px;border-radius:var(--radius);
+  background:var(--surface-200);border:1px solid var(--border-strong);
+  color:var(--fg);font-family:inherit;font-size:13px;font-weight:500;
+  box-shadow:0 1px 0 rgba(255,255,255,0.03) inset,0 1px 2px rgba(0,0,0,0.3);
+  transition:background-color .2s var(--ease),border-color .2s var(--ease);
 }
-.change-btn:hover{border-color:rgba(255,255,255,0.3);color:var(--bright)}
+.change-btn:hover{background:var(--surface-300);border-color:var(--border-stronger)}
+.change-btn:focus-within{outline:2px solid var(--accent);outline-offset:2px}
 .change-btn input[type="file"]{position:absolute;inset:0;opacity:0;cursor:pointer}
 .change-group{margin-left:auto;display:flex;gap:8px;flex-shrink:0}
 .change-group .change-btn{margin-left:0}
-.dz-empty .change-btn{margin:8px 0 0;z-index:1}
+.dz-empty .change-btn{margin:10px 0 0;z-index:1}
 
-/* Info chips row */
-.info-row{
-  display:flex;gap:8px;flex-wrap:wrap;
-}
+.info-row{display:flex;gap:6px;flex-wrap:wrap}
 .chip{
-  display:flex;align-items:center;gap:6px;
-  padding:7px 14px;border-radius:5px;
-  background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.12);
-  font-size:12px;color:var(--text);
+  display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:999px;
+  background:var(--surface-200);border:1px solid var(--border-strong);
+  font-size:12px;color:var(--fg-lighter);
 }
-.chip .cv{color:var(--bright);font-weight:600;font-family:var(--font-mono)}
+.chip .cv{color:var(--fg);font-weight:500;font-family:var(--font-mono)}
 
-/* ── Start bar ─────────────────────────── */
-#startBar{display:flex;gap:10px;flex-shrink:0}
+/* Start bar: the one primary action of the screen */
+#startBar{display:flex;gap:8px;flex-shrink:0}
 #startBtn{
-  flex:1;height:48px;border-radius:8px;
-  background:var(--accent);border:1px solid var(--accent);
-  color:#fff;font-family:inherit;font-size:14px;font-weight:700;
-  text-transform:uppercase;letter-spacing:1.5px;
-  cursor:pointer;transition:all .15s;
+  flex:1;height:44px;border-radius:var(--radius);
+  background:var(--accent);border:1px solid transparent;color:var(--accent-fg);
+  font-family:inherit;font-size:14px;font-weight:600;
+  box-shadow:0 1px 0 rgba(255,255,255,0.18) inset,0 1px 2px rgba(0,0,0,0.35);
   display:flex;align-items:center;justify-content:center;gap:8px;
+  transition:background-color .2s var(--ease),transform .2s var(--ease);
 }
-#startBtn:hover{background:#6b7bff;border-color:#6b7bff}
-#startBtn:disabled{opacity:.3;cursor:not-allowed}
-#startBtn:disabled:hover{background:var(--accent);border-color:var(--accent)}
+#startBtn:hover:not(:disabled){background:var(--accent-hover)}
+#startBtn:active:not(:disabled){transform:scale(0.985)}
+/* Disabled reads as neutral, not as a faded primary */
+#startBtn:disabled{background:var(--surface-200);border-color:var(--border-strong);color:var(--fg-lighter);box-shadow:none}
 #stopBtn{
-  width:48px;height:48px;border-radius:8px;flex-shrink:0;
-  background:transparent;border:1px solid rgba(248,113,113,0.4);
-  color:var(--red);cursor:pointer;transition:all .15s;
+  width:44px;height:44px;border-radius:var(--radius);flex-shrink:0;
+  background:transparent;border:1px solid var(--red-line);color:var(--red);
   display:flex;align-items:center;justify-content:center;
+  transition:background-color .15s var(--ease),border-color .15s var(--ease);
 }
-#stopBtn:hover{background:rgba(184,84,84,0.08);border-color:var(--red)}
-#stopBtn:disabled{opacity:.2;cursor:not-allowed}
+#stopBtn:hover:not(:disabled){background:var(--red-dim);border-color:var(--red)}
+#stopBtn:disabled{opacity:.35}
 #stopBtn svg{width:14px;height:14px;fill:currentColor}
-.shortcut-hint{
-  text-align:center;font-size:11px;color:var(--muted);
-  letter-spacing:.5px;margin-top:6px;
+.shortcut-hint{text-align:center;font-size:12px;color:var(--fg-lighter);margin-top:-6px}
+.shortcut-hint kbd{
+  display:inline-flex;align-items:center;height:18px;padding:0 5px;border-radius:var(--radius-sm);
+  background:var(--surface-200);border:1px solid var(--border-strong);
+  font-family:var(--font-mono);font-size:11px;color:var(--fg-light);
 }
-.calibration-controls{display:flex;align-items:center;gap:12px;margin-top:8px}
-.calibration-controls p{flex:1;margin:0;font-size:12px;line-height:1.5;color:var(--muted)}
-#recalibrateBtn{padding:8px 12px;border:1px solid var(--accent-border);border-radius:5px;background:transparent;color:var(--text);font:inherit;cursor:pointer}
-#recalibrateBtn:disabled{opacity:.4;cursor:not-allowed}
-#recalibrateBtn:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.calibration-controls{
+  display:flex;align-items:center;gap:12px;padding:12px 14px;
+  border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface-100);
+}
+.calibration-controls p{flex:1;margin:0;font-size:13px;line-height:1.5;color:var(--fg-light)}
+#recalibrateBtn,.side-btn{
+  height:30px;padding:0 12px;border-radius:var(--radius);
+  background:var(--surface-200);border:1px solid var(--border-strong);
+  color:var(--fg);font:inherit;font-size:13px;font-weight:500;
+  transition:background-color .2s var(--ease),border-color .2s var(--ease);
+}
+#recalibrateBtn:hover:not(:disabled),.side-btn:hover:not(:disabled){background:var(--surface-300);border-color:var(--border-stronger)}
+#recalibrateBtn:disabled,.side-btn:disabled{opacity:.45}
+.side-btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg,#0b0d1c)}
+.side-btn.primary:hover:not(:disabled){background:var(--accent);filter:brightness(1.08)}
+.pc-new{display:flex;flex-direction:column;gap:8px}
+.pc-new[hidden]{display:none}
+.pc-new-actions{display:flex;justify-content:flex-end;gap:6px}
+.tune-details summary{cursor:pointer;font-size:12px;color:var(--fg-lighter);padding:2px 0}
+.tune-details summary:hover{color:var(--fg-light)}
+.tune-details[hidden]{display:none}
+.tune-details .tune-results{margin-top:6px}
+.mode-callout[hidden],.calibration-controls[hidden]{display:none}
+.sender-pc{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface-100)}
+.sender-pc[hidden]{display:none}
+.sender-pc .side-label{margin-bottom:0}
+#tuneBtn{width:100%}
+.tune-results{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--fg-lighter);font-variant-numeric:tabular-nums}
+.tune-results li{display:flex;justify-content:space-between;gap:8px}
+.tune-results li.best{color:var(--green)}
+.tune-results li.fail{color:var(--fg-lighter)}
 
-/* ── Sidebar sections ──────────────────── */
-.side-label{
-  font-size:11px;font-weight:700;text-transform:uppercase;
-  letter-spacing:1.5px;color:var(--accent);margin-bottom:8px;
-}
-.side-head{
-  display:flex;align-items:center;justify-content:flex-start;gap:6px;
-  width:fit-content;max-width:100%;margin-bottom:8px;
-}
+/* Settings sidebar */
+.side-label{font-size:12px;font-weight:600;color:var(--fg-light);margin-bottom:6px}
+.side-head{display:flex;align-items:center;gap:6px;width:fit-content;max-width:100%;margin-bottom:6px}
 .side-head .side-label{margin-bottom:0}
-.side-row{
-  display:flex;align-items:center;justify-content:space-between;
-  margin-bottom:6px;
-}
+.side-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
 .side-row:last-child{margin-bottom:0}
-.side-key{font-size:12px;color:var(--text)}
+.side-key{font-size:12.5px;color:var(--fg-light);display:inline-flex;align-items:center;gap:6px}
+.side-select,.side-input{
+  height:30px;border-radius:var(--radius);
+  background:var(--surface-0);border:1px solid var(--border-strong);
+  color:var(--fg);font-family:inherit;font-size:12.5px;
+  transition:border-color .15s var(--ease),box-shadow .15s var(--ease);
+}
 .side-select{
-  height:30px;padding:0 24px 0 10px;
-  background:rgba(0,0,0,0.25);border:1px solid rgba(255,255,255,0.12);
-  border-radius:5px;color:var(--text);font-family:inherit;font-size:12px;
-  outline:none;cursor:pointer;appearance:none;
-  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='%239ca3af'%3E%3Cpath d='M7 10l5 5 5-5z'/%3E%3C/svg%3E");
-  background-repeat:no-repeat;background-position:right 6px center;
-  transition:border-color .15s;
+  padding:0 28px 0 10px;appearance:none;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238f8f8f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 15 5 5 5-5'/%3E%3Cpath d='m7 9 5-5 5 5'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 8px center;background-size:14px 14px;
 }
-.side-select:focus{border-color:rgba(255,255,255,0.15)}
-.side-select:disabled{opacity:.3;cursor:not-allowed}
-.side-input{
-  height:30px;width:56px;padding:0 8px;
-  background:rgba(0,0,0,0.25);border:1px solid rgba(255,255,255,0.12);
-  border-radius:5px;color:var(--text);font-family:var(--font-mono);font-size:12px;
-  outline:none;
-}
-.side-sep{height:1px;background:var(--accent-border);margin:4px 0}
-.side-note{font-size:11px;color:var(--muted);line-height:1.6}
-.side-note.ok{color:var(--green);opacity:1}
-.side-note.warn{color:var(--red);opacity:1}
+.side-select option{background:var(--surface-100);color:var(--fg)}
+.side-input{width:64px;padding:0 8px;font-family:var(--font-mono)}
+.side-select:hover:not(:disabled),.side-input:hover{border-color:var(--border-stronger)}
+.side-select:focus,.side-select:focus-visible,.side-input:focus,.side-input:focus-visible{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-dim)}
+.side-select:disabled{opacity:.5}
+.side-sep{height:1px;background:var(--border);margin:2px 0}
+.side-note{font-size:12px;color:var(--fg-lighter);line-height:1.6}
+.side-note.ok{color:var(--green)}
+.side-note.warn{color:var(--red)}
 .help-tip{
   position:relative;display:inline-flex;align-items:center;justify-content:center;
-  width:18px;height:18px;border-radius:999px;flex-shrink:0;
-  border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.04);
-  color:var(--muted);font-size:11px;font-weight:700;line-height:1;cursor:help;
+  width:16px;height:16px;border-radius:999px;flex-shrink:0;
+  border:1px solid var(--border-strong);background:transparent;
+  color:var(--fg-lighter);font-size:10px;font-weight:600;line-height:1;cursor:help;
 }
-.help-tip:hover,.help-tip:focus-visible{
-  color:var(--bright);border-color:rgba(255,255,255,0.28);outline:none;
-}
+.help-tip:hover,.help-tip:focus-visible{color:var(--fg);border-color:var(--border-stronger);outline:none}
+.help-tip:focus-visible{box-shadow:0 0 0 2px var(--accent)}
 .help-bubble{
   position:absolute;right:calc(100% + 8px);top:50%;transform:translateY(-50%);
-  width:240px;padding:10px 12px;border-radius:6px;z-index:30;
-  background:rgba(8,10,15,0.96);border:1px solid rgba(255,255,255,0.12);
-  color:var(--text);font-size:11px;font-weight:500;line-height:1.5;text-transform:none;
-  box-shadow:0 14px 30px rgba(0,0,0,0.35);
-  opacity:0;pointer-events:none;transition:opacity .12s ease;
+  width:240px;padding:9px 11px;border-radius:var(--radius);z-index:30;
+  background:var(--surface-100);border:1px solid var(--border-strong);
+  color:var(--fg-light);font-size:12px;font-weight:400;line-height:1.5;text-transform:none;
+  box-shadow:0 10px 28px rgba(0,0,0,0.5);
+  opacity:0;pointer-events:none;transition:opacity .12s var(--ease);
 }
-.help-tip:hover .help-bubble,
-.help-tip:focus-visible .help-bubble{opacity:1}
+.help-tip:hover .help-bubble,.help-tip:focus-visible .help-bubble{opacity:1}
+/* The sidebar scrolls, so it clips anything that leaves it: a bubble opening to
+   the left of a "?" was cut off. In the sidebar the bubble spans the field's
+   width, just under its label. */
+#side > div,#side .side-row{position:relative}
+#side .side-head,#side .side-key{position:static}
+#side .help-tip{position:static}
+#side .help-bubble{left:0;right:0;top:24px;width:auto;transform:none}
 .callout{
-  padding:10px 12px;border-radius:6px;
-  background:rgba(124,138,255,0.08);border:1px solid rgba(124,138,255,0.18);
-  color:var(--text);font-size:12px;line-height:1.6;
+  padding:10px 12px;border-radius:var(--radius-lg);
+  background:var(--surface-100);border:1px solid var(--border);
+  color:var(--fg-light);font-size:12.5px;line-height:1.55;
 }
-.callout.mode-callout{
-  background:rgba(74,222,128,0.08);border-color:rgba(74,222,128,0.2);
-}
-.callout.mode-callout.warn{
-  background:rgba(251,191,36,0.08);border-color:rgba(251,191,36,0.24);
-}
+.callout.mode-callout{background:var(--green-dim);border-color:var(--green-line)}
+.callout.mode-callout.warn{background:var(--yellow-dim);border-color:var(--yellow-line)}
 
-/* Side stats */
-.side-stats{display:flex;flex-direction:column;gap:8px}
-.ss{display:flex;justify-content:space-between;align-items:baseline}
-.ss-label{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:1px}
-.ss-val{font-size:15px;font-weight:700;color:var(--bright);font-variant-numeric:tabular-nums;font-family:var(--font-mono)}
-.ss-val.dim{color:var(--text);font-weight:400}
+/* Signal and Session: same label/value rows as the receiver's status panel */
+.side-section{border-top:1px solid var(--border);padding-top:14px}
+.side-section-title{
+  display:flex;justify-content:space-between;align-items:baseline;gap:8px;
+  margin:0 0 6px;font-size:12px;font-weight:600;color:var(--fg-light);
+}
+.m-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:4px 0}
+.m-row[hidden]{display:none}
+.m-label{font-size:12.5px;color:var(--fg-lighter);flex-shrink:0}
+.m-value{font-size:12px;font-weight:500;color:var(--fg);font-family:var(--font-mono);font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.session-status{font-size:12px;font-weight:500;color:var(--fg)}
+.session-status.dim{color:var(--fg-lighter)}
+.side-note.hint{margin:6px 0 0;color:var(--yellow)}
+.side-note.hint[hidden]{display:none}
 
-/* Advanced toggle */
 .adv-toggle{
-  display:flex;align-items:center;gap:4px;
-  background:none;border:none;color:var(--text);font-family:inherit;
-  font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:1px;
-  cursor:pointer;padding:4px 0;transition:color .15s;
+  display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px 0 6px;margin-left:-6px;border-radius:var(--radius);
+  background:none;border:none;color:var(--fg-light);font-family:inherit;font-size:13px;font-weight:500;
+  transition:color .15s var(--ease),background-color .15s var(--ease);
 }
-.adv-toggle:hover{color:var(--text)}
-.adv-toggle .arr{display:inline-block;transition:transform .15s;font-size:8px}
+.adv-toggle:hover{color:var(--fg);background:var(--surface-200)}
+.adv-toggle .arr{display:inline-flex;transition:transform .2s var(--ease)}
+.adv-toggle .arr svg{width:14px;height:14px}
 .adv-toggle.open .arr{transform:rotate(90deg)}
-.adv-body{display:none;margin-top:6px}
+.adv-body{display:none;margin-top:8px}
 .adv-body.open{display:block}
+.adv-body label{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--fg-lighter);margin-right:6px}
+.adv-body input[type="checkbox"]{accent-color:var(--accent);width:14px;height:14px}
+
+@media (max-width: 760px) {
+  html,body{overflow:auto;height:auto}
+  body{flex-direction:column}
+  #main{padding:16px;overflow:visible}
+  #side{width:100%;border-left:none;border-top:1px solid var(--border);overflow:visible}
+  .file-card{flex-wrap:wrap}
+  .change-group{margin-left:0;width:100%}
+  .change-btn,#recalibrateBtn{min-height:44px}
+  .side-select,.side-input{height:44px}
+  .help-bubble{right:auto;left:0;top:calc(100% + 6px);transform:none;width:min(240px,80vw)}
+}
+@media (prefers-reduced-motion: reduce) {
+  *,*::before,*::after{animation-duration:.01ms !important;transition-duration:.01ms !important}
+}
 
 /* ── Canvas (fullscreen only) ──────────── */
 #canvas-wrap{position:fixed;inset:0;z-index:9999;display:none;background:#000;cursor:none}
@@ -296,22 +339,22 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
     <span class="brand-title">HDMI Transfer</span>
   </div>
   <div id="dropZone">
-    <input type="file" id="fileInput" multiple/>
+    <input type="file" id="fileInput" multiple aria-label="Choose files to send"/>
     <div class="dz-empty">
       <div class="dz-icon">
-        <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
       </div>
       <div class="dz-title">Drop files or a folder to send</div>
       <div class="dz-hint">Click anywhere to browse files. Folders and multiple files are zipped.</div>
       <div class="change-btn">
         Choose folder
-        <input type="file" id="folderInput" webkitdirectory/>
+        <input type="file" id="folderInput" webkitdirectory aria-label="Choose a folder to send"/>
       </div>
     </div>
     <div class="dz-loaded">
       <div class="file-card">
         <div class="file-icon">
-          <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
         </div>
         <div>
           <div class="file-name" id="fileName">--</div>
@@ -323,11 +366,11 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
         <div class="change-group">
           <div class="change-btn">
             Files
-            <input type="file" id="fileInputAlt" multiple/>
+            <input type="file" id="fileInputAlt" multiple aria-label="Replace with other files"/>
           </div>
           <div class="change-btn">
             Folder
-            <input type="file" id="folderInputAlt" webkitdirectory/>
+            <input type="file" id="folderInputAlt" webkitdirectory aria-label="Replace with a folder"/>
           </div>
         </div>
       </div>
@@ -341,25 +384,44 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
   </div>
 
   <div id="startBar">
-    <button id="startBtn" disabled>Start transmission</button>
-    <button id="stopBtn" disabled>
-      <svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>
+    <button id="startBtn" type="button" disabled>Start transmission</button>
+    <button id="stopBtn" type="button" disabled aria-label="Stop transmission" title="Stop transmission">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>
     </button>
   </div>
-  <div class="shortcut-hint">Space to start / stop &middot; Esc to cancel</div>
+  <div class="shortcut-hint"><kbd>Space</kbd> start or stop &middot; <kbd>Esc</kbd> cancel</div>
   <div class="calibration-controls">
-    <p id="calibrationHint" role="status">First transfer: wait for calibration on the receiver, then press Enter on this computer.</p>
-    <button id="recalibrateBtn" type="button">Recalibrate</button>
+    <p id="calibrationHint" role="status">Not calibrated: click Calibrate on the receiver and here, then press Enter when the receiver shows Calibrated.</p>
+    <button id="recalibrateBtn" type="button">Calibrate</button>
   </div>
 </div>
 
 <!-- Right: settings sidebar -->
 <div id="side">
-  <div class="callout">
-    Recommended for most 2-PC setups: Fountain + Balanced + 2 bpc. Switch to Speed only on a dedicated 120/144/240Hz HDMI path.
+  <div class="sender-pc" id="senderPcBlock" hidden>
+    <div class="side-head">
+      <label class="side-label" for="senderPcSelect">Profile</label>
+      <span class="help-tip" tabindex="0">?
+        <span class="help-bubble">The settings saved on the receiver for this PC. Start uses them and arms the receiver by itself: no Calibrate or Enter needed.</span>
+      </span>
+    </div>
+    <select class="side-select" id="senderPcSelect"></select>
+    <form class="pc-new" id="newPcForm" hidden>
+      <input class="side-input" id="newPcName" maxlength="60" required placeholder="Name, for example Work laptop" autocomplete="off" aria-label="New profile name"/>
+      <div class="pc-new-actions">
+        <button class="side-btn" id="newPcCancel" type="button">Cancel</button>
+        <button class="side-btn primary" id="newPcSave" type="submit">Add profile</button>
+      </div>
+    </form>
+    <div class="side-note" id="senderPcInfo"></div>
+    <button class="side-btn" id="tuneBtn" type="button" disabled>Find best settings</button>
+    <details class="tune-details" id="tuneDetails" hidden>
+      <summary>Last measurement</summary>
+      <ul class="tune-results" id="tuneResults" aria-live="polite"></ul>
+    </details>
   </div>
   <div class="callout mode-callout" id="modeCallout">
-    Mode: 2-PC offline sender. No receiver API calls unless you explicitly enable local test mode.
+    Offline: no link to the receiver. Calibrate, then press Enter when the receiver shows Calibrated.
   </div>
   <div>
     <div class="side-head">
@@ -369,8 +431,8 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
       </span>
     </div>
     <select class="side-select" id="protocolSelect" style="width:100%">
-      <option value="fountain" selected>Fountain - recommended default</option>
-      <option value="sequential">Sequential - debug / worst-case path</option>
+      <option value="fountain" selected>Fountain</option>
+      <option value="sequential">Sequential (debug)</option>
     </select>
   </div>
 
@@ -382,30 +444,30 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
       </span>
     </div>
     <select class="side-select" id="bpcSelect" style="width:100%">
-      <option value="1">1 bpc - safest fallback</option>
-      <option value="2">2 bpc - recommended default</option>
-      <option value="3">3 bpc - only if the HDMI path is very clean</option>
+      <option value="1">1 bpc</option>
+      <option value="2">2 bpc</option>
+      <option value="3">3 bpc</option>
     </select>
   </div>
 
   <div>
     <div class="side-head">
-      <div class="side-label">Profile</div>
+      <div class="side-label">Preset</div>
       <span class="help-tip" tabindex="0">?
         <span class="help-bubble">Geometry and target framerate preset. Balanced is the safest default. Speed only helps when the sender output itself is running on a dedicated high-refresh HDMI path.</span>
       </span>
     </div>
     <select class="side-select" id="profileSelect" style="width:100%">
-      <option value="speed">Speed - dedicated 120/144/240Hz HDMI path</option>
-      <option value="balanced" selected>Balanced - recommended for most 2-PC setups</option>
-      <option value="quality">Quality - 4K, slower but cleaner</option>
+      <option value="speed">Speed (120 Hz and up)</option>
+      <option value="balanced" selected>Balanced</option>
+      <option value="quality">Quality (4K)</option>
       <option value="custom">Custom</option>
     </select>
   </div>
 
   <div>
-    <button class="adv-toggle" id="advToggle">
-      <span class="arr">&#x25B6;</span> Advanced
+    <button class="adv-toggle" id="advToggle" type="button">
+      <span class="arr" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span> Advanced
     </button>
     <div class="adv-body" id="advBody">
       <div class="side-row">
@@ -425,7 +487,7 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
       </div>
       <div class="side-row" id="fountainRedundancyRow">
         <span class="side-key">Target xK <span class="help-tip" tabindex="0">?<span class="help-bubble">Fountain redundancy target. Higher values trade speed for robustness. Keep 1.50 as the default unless you have measured a cleaner path.</span></span></span>
-        <label style="display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);margin-right:6px">
+        <label>
           <input type="checkbox" id="fountainAutoStopInput"/>
           Auto-stop at target
         </label>
@@ -469,23 +531,25 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
     </div>
   </div>
 
-  <div class="side-sep"></div>
-
-  <div class="side-note ok" id="detectedHz">Detecting refresh rate...</div>
-  <div class="side-note" id="derivedStats"></div>
+  <section class="side-section" aria-labelledby="signalTitle">
+    <h2 class="side-section-title" id="signalTitle">Signal</h2>
+    <div class="m-row"><span class="m-label">Monitor</span><span class="m-value" id="statMonitor">--</span></div>
+    <div class="m-row"><span class="m-label">Grid</span><span class="m-value" id="statGrid">--</span></div>
+    <div class="m-row"><span class="m-label">Per frame</span><span class="m-value" id="statFrame">--</span></div>
+    <div class="m-row"><span class="m-label">Max rate</span><span class="m-value" id="statRate">--</span></div>
+    <div class="m-row" id="statTargetRow" hidden><span class="m-label" id="statTargetLabel">Target</span><span class="m-value" id="statTarget">--</span></div>
+    <p class="side-note hint" id="detectedHz" hidden></p>
+  </section>
 
   <div style="flex:1"></div>
 
-  <div>
-    <div class="side-label">Session</div>
-    <div class="side-stats">
-      <div class="ss"><span class="ss-label">Status</span><span class="ss-val dim" id="statusLabel">Idle</span></div>
-      <div class="ss"><span class="ss-label">Frames</span><span class="ss-val" id="headerFrames">0</span></div>
-      <div class="ss"><span class="ss-label">Chunks</span><span class="ss-val" id="headerK">--</span></div>
-      <div class="ss"><span class="ss-label">Elapsed</span><span class="ss-val" id="headerTime">00:00</span></div>
-      <div class="ss"><span class="ss-label">FPS</span><span class="ss-val dim" id="headerFps">--</span></div>
-    </div>
-  </div>
+  <section class="side-section" aria-labelledby="sessionTitle">
+    <h2 class="side-section-title" id="sessionTitle">Session <span class="session-status dim" id="statusLabel">Idle</span></h2>
+    <div class="m-row"><span class="m-label">Frames</span><span class="m-value" id="headerFrames">0</span></div>
+    <div class="m-row"><span class="m-label">Chunks</span><span class="m-value" id="headerK">--</span></div>
+    <div class="m-row"><span class="m-label">Elapsed</span><span class="m-value" id="headerTime">00:00</span></div>
+    <div class="m-row"><span class="m-label">FPS</span><span class="m-value" id="headerFps">--</span></div>
+  </section>
 </div>
 
 <!-- Canvas (fullscreen only) -->
@@ -698,7 +762,10 @@ const zipArchive = (() => {
   return { build, collectDropped, fromFileList };
 })();
 
-const BPC_LEVELS = {
+// Inside the receiver web UI the page already carries the brand and shell.
+  if (window.self !== window.top) document.documentElement.classList.add("embedded");
+
+  const BPC_LEVELS = {
     1: [0, 255],
     2: [0, 85, 170, 255],
     3: [0, 36, 73, 109, 146, 182, 219, 255],
@@ -717,6 +784,9 @@ const BPC_LEVELS = {
     receiverApi: false,
     apiBaseUrl: "",
     debugTitle: false,
+    // Sender PC chosen on this page ("This PC"), when it was opened from the
+    // receiver. Turns on the receiver API: Start arms the receiver itself.
+    senderPc: null,
   };
 
   function recalcDerived() {
@@ -778,7 +848,67 @@ const BPC_LEVELS = {
     return (crc ^ 0xFFFFFFFF) >>> 0;
   }
   async function computeSHA256(uint8Array) {
-    return new Uint8Array(await crypto.subtle.digest('SHA-256', uint8Array));
+    // crypto.subtle exists only in secure contexts. A sender page opened from
+    // the receiver over the LAN (http://<receiver>:5000/sender) is not one.
+    if (globalThis.crypto && crypto.subtle) {
+      return new Uint8Array(await crypto.subtle.digest('SHA-256', uint8Array));
+    }
+    return sha256Portable(uint8Array);
+  }
+
+  // FIPS 180-4 SHA-256, used only where crypto.subtle is unavailable.
+  const SHA256_K = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ]);
+
+  function sha256Portable(bytes) {
+    const h = new Uint32Array([
+      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ]);
+    const w = new Uint32Array(64);
+    const length = bytes.length;
+    const tailLength = ((length + 9 + 63) & ~63) - (length & ~63);
+    const tail = new Uint8Array(tailLength);
+    tail.set(bytes.subarray(length & ~63));
+    tail[length & 63] = 0x80;
+    const tailView = new DataView(tail.buffer);
+    tailView.setUint32(tailLength - 8, Math.floor(length / 0x20000000));
+    tailView.setUint32(tailLength - 4, (length * 8) >>> 0);
+    const block = (data, offset) => {
+      for (let i = 0; i < 16; i++) {
+        const j = offset + i * 4;
+        w[i] = (data[j] << 24) | (data[j + 1] << 16) | (data[j + 2] << 8) | data[j + 3];
+      }
+      for (let i = 16; i < 64; i++) {
+        const a = w[i - 15], b = w[i - 2];
+        const s0 = ((a >>> 7) | (a << 25)) ^ ((a >>> 18) | (a << 14)) ^ (a >>> 3);
+        const s1 = ((b >>> 17) | (b << 15)) ^ ((b >>> 19) | (b << 13)) ^ (b >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+      }
+      let a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], k = h[7];
+      for (let i = 0; i < 64; i++) {
+        const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+        const t1 = (k + S1 + ((e & f) ^ (~e & g)) + SHA256_K[i] + w[i]) | 0;
+        const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+        const t2 = (S0 + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+        k = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += k;
+    };
+    const fullBlocks = length & ~63;
+    for (let offset = 0; offset < fullBlocks; offset += 64) block(bytes, offset);
+    for (let offset = 0; offset < tailLength; offset += 64) block(tail, offset);
+    const out = new Uint8Array(32);
+    const outView = new DataView(out.buffer);
+    for (let i = 0; i < 8; i++) outView.setUint32(i * 4, h[i]);
+    return out;
   }
 
   // ── DOM ────────────────────────────────
@@ -822,11 +952,25 @@ const BPC_LEVELS = {
   const manualFpsInput = document.getElementById("manualFpsInput");
   const manualRow = document.getElementById("manualRow");
   const detectedHzEl = document.getElementById("detectedHz");
-  const derivedStatsEl = document.getElementById("derivedStats");
+  const statMonitor = document.getElementById("statMonitor");
+  const statGrid = document.getElementById("statGrid");
+  const statFrame = document.getElementById("statFrame");
+  const statRate = document.getElementById("statRate");
+  const statTargetRow = document.getElementById("statTargetRow");
+  const statTargetLabel = document.getElementById("statTargetLabel");
+  const statTarget = document.getElementById("statTarget");
   const configWarningEl = document.getElementById("configWarning");
   const modeCallout = document.getElementById("modeCallout");
   const advToggle = document.getElementById("advToggle");
   const advBody = document.getElementById("advBody");
+  const senderPcBlock = document.getElementById("senderPcBlock");
+  const senderPcSelect = document.getElementById("senderPcSelect");
+  const senderPcInfo = document.getElementById("senderPcInfo");
+  const tuneBtn = document.getElementById("tuneBtn");
+  const tuneResults = document.getElementById("tuneResults");
+  const tuneDetails = document.getElementById("tuneDetails");
+  const newPcForm = document.getElementById("newPcForm");
+  const newPcName = document.getElementById("newPcName");
 
   const statusLabel = document.getElementById("statusLabel");
   const headerFrames = document.getElementById("headerFrames");
@@ -842,8 +986,13 @@ const BPC_LEVELS = {
   const preflightNameBytes = textEncoder.encode(PREFLIGHT_FILENAME);
   let preflightPayloadPromise = null;
   const receiverStatusRequests = new Set();
+  let lastReceiverStatus = {};
   const FOUNTAIN_RECEIVER_WAIT_POLL_MS = 300;
   const FOUNTAIN_RECEIVER_WAIT_MIN_MS = 30000;
+  const TRIAL_PREFLIGHT_TIMEOUT_MS = 12000;
+  const TRIAL_MIN_WAIT_MS = 15000;
+  const RECEIVER_OPENING_GRACE_MS = 20000;
+  const SENDER_PC_KEY = "hdmi_transfer_sender_pc_id";
 
   // ── State ──────────────────────────────
   const state = {
@@ -870,6 +1019,9 @@ const BPC_LEVELS = {
     preflightRequestedBpc: PREFLIGHT_BITS_PER_CHANNEL,
     preflightNegotiatedBpc: PREFLIGHT_BITS_PER_CHANNEL,
     receiverDrivenFountainStop: false,
+    trial: false,
+    tuning: false,
+    runDone: null,
   };
 
   // ── Config ─────────────────────────────
@@ -1043,7 +1195,8 @@ const BPC_LEVELS = {
   }
 
   function isReceiverApiEnabled() {
-    return runtimeOptions.receiverApi || runtimeOptions.apiBaseUrl.length > 0;
+    return runtimeOptions.receiverApi || runtimeOptions.apiBaseUrl.length > 0
+      || runtimeOptions.senderPc !== null;
   }
 
   function updateDebugTitle() {
@@ -1055,10 +1208,10 @@ const BPC_LEVELS = {
       else status = "TX";
     }
     document.title =
-      `HDMI Transfer — Sender [${status}] ` +
+      `HDMI Transfer · Sender [${status}] ` +
       `f=${state.frame} k=${state.K} ` +
       `inner=${window.innerWidth}x${window.innerHeight} ` +
-      `screen=${window.screenX},${window.screenY}`;
+      `screen=${window.screenX},${window.screenY} pf=${state.preflightFrames}`;
   }
 
   function fmtSize(b) {
@@ -1067,28 +1220,27 @@ const BPC_LEVELS = {
     return (b / 1048576).toFixed(2) + " MB";
   }
 
+  // The monitor rate sits in the Signal rows; the note below them only
+  // appears when that rate limits what the chosen settings ask for.
   function updateRefreshRateHint() {
     const detected = Number(config.detectedHz || 0);
     const target = Number(getEffectiveFps() || 0);
-    if (detected > 0) {
-      if (config.profileName === "speed" && detected < 120) {
-        detectedHzEl.textContent =
-          `Monitor: ${detected} Hz detected. Speed is capped here; use a dedicated 120Hz+ HDMI path for gains.`;
-        return;
-      }
-      if (target > detected) {
-        detectedHzEl.textContent =
-          `Monitor: ${detected} Hz detected. Effective sender FPS is capped by this path.`;
-        return;
-      }
-      detectedHzEl.textContent = `Monitor: ${detected} Hz detected`;
-      return;
+    statMonitor.textContent = detected > 0 ? `${detected} Hz` : "measuring...";
+    let hint = "";
+    if (detected > 0 && config.profileName === "speed" && detected < 120) {
+      hint = `Speed needs a 120 Hz or faster output; this one runs at ${detected} Hz.`;
+    } else if (detected > 0 && target > detected) {
+      hint = `Frames are capped at ${detected} fps by this output.`;
     }
-    detectedHzEl.textContent = "Detecting refresh rate...";
+    detectedHzEl.textContent = hint;
+    detectedHzEl.hidden = !hint;
   }
 
   function updateModeCallout() {
     if (!modeCallout) return;
+    // With a profile, the profile block says it all; calibration is automatic.
+    modeCallout.hidden = runtimeOptions.senderPc !== null;
+    if (runtimeOptions.senderPc) return;
     if (isReceiverApiEnabled()) {
       modeCallout.className = "callout mode-callout warn";
       modeCallout.textContent =
@@ -1097,7 +1249,7 @@ const BPC_LEVELS = {
     }
     modeCallout.className = "callout mode-callout";
     modeCallout.textContent =
-      "Mode: 2-PC offline sender. No receiver API calls unless you explicitly enable local test mode.";
+      "Offline: no link to the receiver. Calibrate, then press Enter when the receiver shows Calibrated.";
   }
 
   function getDisplayedThroughputKbps() {
@@ -1110,21 +1262,24 @@ const BPC_LEVELS = {
 
   function updateDerivedStats() {
     const fps = getEffectiveFps();
-    const kbps = getDisplayedThroughputKbps().toFixed(1);
-    let extra = "";
+    const kbps = getDisplayedThroughputKbps();
+    statGrid.textContent = `${config.cols} × ${config.rows}`;
+    statFrame.textContent = fmtSize(config.payloadSize);
+    statRate.textContent = kbps >= 1024 ? `${(kbps / 1024).toFixed(2)} MB/s` : `${Math.round(kbps)} KB/s`;
+    let targetLabel = "";
+    let targetValue = "";
     if (config.protocol === "fountain" && state.K > 0) {
-      if (config.fountainAutoStop && state.fountainTargetFrames > 0) {
-        const target = state.fountainTargetFrames;
-        extra = `<br>Target droplets: ${target} (${config.fountainRedundancy.toFixed(2)}x K)`;
-      } else {
-        extra = "<br>Target droplets: manual stop (loop)";
-      }
+      targetLabel = "Droplets";
+      targetValue = config.fountainAutoStop && state.fountainTargetFrames > 0
+        ? `${state.fountainTargetFrames} (${config.fountainRedundancy.toFixed(2)}× K)`
+        : "until stopped";
     } else if (config.protocol === "sequential" && config.sequentialRedundancy > 1) {
-      extra = `<br>Frame repeat: ${config.sequentialRedundancy}x`;
+      targetLabel = "Repeat";
+      targetValue = `${config.sequentialRedundancy}×`;
     }
-    derivedStatsEl.innerHTML =
-      `${config.cols}x${config.rows} blocks &middot; ${config.payloadSize} B/frame<br>` +
-      `~${kbps} KB/s throughput${extra}`;
+    statTargetRow.hidden = !targetLabel;
+    statTargetLabel.textContent = targetLabel;
+    statTarget.textContent = targetValue;
     hudFps.textContent = fps;
     headerFps.textContent = fps;
     updateRefreshRateHint();
@@ -1154,6 +1309,8 @@ const BPC_LEVELS = {
       sequentialRedundancyInput,
     ].forEach(el => el.disabled = !enabled);
     fountainRedundancyInput.disabled = !enabled || !config.fountainAutoStop;
+    senderPcSelect.disabled = !enabled || state.tuning;
+    refreshTuneButton();
   }
 
   function refreshProtocolControls() {
@@ -1224,7 +1381,8 @@ const BPC_LEVELS = {
         cache: "no-store", signal: controller.signal,
       });
       if (!response.ok) throw new Error(`Receiver status unavailable (${response.status})`);
-      return await response.json();
+      lastReceiverStatus = await response.json();
+      return lastReceiverStatus;
     } finally {
       window.clearTimeout(timeout);
       receiverStatusRequests.delete(controller);
@@ -1232,11 +1390,16 @@ const BPC_LEVELS = {
   }
 
   function updateCalibrationHint() {
+    if (runtimeOptions.senderPc) {
+      calibrationHint.textContent =
+        "Calibration runs by itself before each file. Calibrate checks the signal now and saves the encoding to this profile.";
+      return;
+    }
     calibrationHint.textContent = isReceiverApiEnabled()
       ? "Calibration is confirmed automatically by the receiver before sending."
       : calibrationMemory.confirmed(config)
-        ? "Saved setup: a short signal check runs before sending. Recalibrate if the hardware or display changes."
-        : "First transfer: start the receiver, then start here. Once the receiver says Calibration saved, press Enter on this computer to send the file.";
+        ? "Calibrated: a short signal check runs before sending. Calibrate again if the hardware or display changes."
+        : "Not calibrated: click Calibrate on the receiver and here, then press Enter when the receiver shows Calibrated. Starting a file also calibrates first.";
   }
 
   async function waitForFullscreenSettle(runId) {
@@ -1275,27 +1438,38 @@ const BPC_LEVELS = {
     if (!await waitForFullscreenSettle(runId) || !state.running || state.runId !== runId) {
       return { ok: false, reason: "stopped" };
     }
-    const deadline = performance.now() + PREFLIGHT_TIMEOUT_MS;
+    let deadline = performance.now() + (state.trial ? TRIAL_PREFLIGHT_TIMEOUT_MS : PREFLIGHT_TIMEOUT_MS);
+    // A card that never opens must still end in a timeout.
+    const openingGraceUntil = performance.now() + RECEIVER_OPENING_GRACE_MS;
     let candidateDeadline = performance.now() + PREFLIGHT_TRANSFER_CANDIDATE_TIMEOUT_MS;
     let candidateBpc = config.bpc;
     while (state.running && state.runId === runId && state.phase === "preflight") {
       try {
         const status = await getReceiverStatus();
         if (!state.running || state.runId !== runId) return { ok: false, reason: "stopped" };
-        if (status.active === false) return { ok: false, reason: "receiver_inactive" };
+        // Checked before "active": a calibrate-only receiver stops right after success.
         if (status.preflight_state === "ok" && state.preflightFrames >= 3) {
           const negotiated = Number(status.transfer_bpc);
           if ([1, 2, 3].includes(negotiated)) return { ok: true, transferBpc: negotiated };
         }
+        if (status.active === false) return { ok: false, reason: "receiver_inactive" };
         if (status.preflight_required !== true) {
           return { ok: false, reason: "calibration_disabled" };
+        }
+        if (status.state === "opening" && performance.now() < openingGraceUntil) {
+          // The receiver is still opening its capture card (seconds with
+          // DirectShow): it sees no frame yet, so nothing can have failed.
+          const now = performance.now();
+          candidateDeadline = now + PREFLIGHT_TRANSFER_CANDIDATE_TIMEOUT_MS;
+          deadline = Math.max(deadline, now + (state.trial ? TRIAL_PREFLIGHT_TIMEOUT_MS : PREFLIGHT_TIMEOUT_MS));
         }
       } catch {
         // Continue the calibration pattern until the bounded deadline.
       }
       if (!state.running || state.runId !== runId) return { ok: false, reason: "stopped" };
       if (performance.now() >= deadline) return { ok: false, reason: "path_timeout" };
-      if (performance.now() >= candidateDeadline && candidateBpc > PREFLIGHT_BITS_PER_CHANNEL) {
+      // A trial measures one encoding: falling back would measure another one.
+      if (!state.trial && performance.now() >= candidateDeadline && candidateBpc > PREFLIGHT_BITS_PER_CHANNEL) {
         candidateBpc -= 1;
         state.preflightRenderBpc = candidateBpc;
         candidateDeadline = performance.now() + PREFLIGHT_TRANSFER_CANDIDATE_TIMEOUT_MS;
@@ -1322,12 +1496,16 @@ const BPC_LEVELS = {
     const baseMs = state.fountainTargetFrames > 0
       ? Math.ceil((state.fountainTargetFrames / fps) * 1000)
       : 5000;
+    // A trial still running after a few times its ideal duration is a failed
+    // candidate: do not wait for it like for a real file.
+    if (state.trial) return Math.max(TRIAL_MIN_WAIT_MS, baseMs * 6);
     return Math.max(FOUNTAIN_RECEIVER_WAIT_MIN_MS, baseMs * 20);
   }
 
   async function waitForReceiverCompletion(runId) {
     const deadline = performance.now() + getFountainReceiverWaitMaxMs();
-    while (state.running && state.runId === runId && state.phase === "wait_complete") {
+    while (state.running && state.runId === runId
+        && (state.phase === "wait_complete" || state.phase === "preflight")) {
       try {
         const status = await getReceiverStatus();
         if (!state.running || state.runId !== runId) return false;
@@ -1356,7 +1534,8 @@ const BPC_LEVELS = {
 
     const runId = state.runId;
     const completed = await waitForReceiverCompletion(runId);
-    if (!state.running || state.runId !== runId || state.phase !== "wait_complete") return;
+    if (!state.running || state.runId !== runId
+        || (state.phase !== "wait_complete" && state.phase !== "preflight")) return;
 
     if (completed) {
       stopSending({
@@ -1708,9 +1887,17 @@ const BPC_LEVELS = {
       && Math.abs(window.innerHeight - window.screen.height) <= 2;
   }
 
-  async function startSending() {
-    if (!state.chunks.length || !validateConfig() || state.running) return;
+  // options.calibrateOnly: show the calibration pattern without a file and
+  // stop once the receiver has validated it (Calibrate button).
+  async function startSending(options = {}) {
+    const calibrateOnly = options.calibrateOnly === true;
+    if ((!calibrateOnly && !state.chunks.length) || !validateConfig() || state.running) {
+      return { started: false };
+    }
     state.running = true; state.seed = 1; state.frame = 0;
+    state.calibrateOnly = calibrateOnly;
+    state.trial = options.trial === true;
+    const runDone = new Promise((resolve) => { state.runDone = resolve; });
     const runId = ++state.runId;
     state.fullscreenSettleUntil = 0;
     recalibrateBtn.disabled = true;
@@ -1738,20 +1925,36 @@ const BPC_LEVELS = {
       state.lastRenderAt = state.startTime;
       lastFrameTime = 0;
       const receiverConnected = isReceiverApiEnabled();
+      let direct = false;
+      let directBpc = config.bpc;
       if (receiverConnected) {
         try {
-          const initialStatus = await getReceiverStatus();
+          let initialStatus = await getReceiverStatus();
           if (!state.running || state.runId !== runId) return;
+          if (runtimeOptions.senderPc
+              && (state.trial || calibrateOnly || !receiverReadyForNewTransfer(initialStatus))) {
+            statusLabel.textContent = "Arming receiver";
+            initialStatus = await armReceiver(runId, { trial: state.trial, calibrateOnly });
+            if (!state.running || state.runId !== runId) return;
+          }
+          direct = runtimeOptions.senderPc !== null && !calibrateOnly && receiverDirectReady(initialStatus);
           if (!initialStatus.active || initialStatus.preflight_required !== true
-              || initialStatus.preflight_state === "ok") {
+              || (initialStatus.preflight_state === "ok" && !direct)) {
+            if (runtimeOptions.senderPc) {
+              stopSending({ saveHistory: false, statusText: "Receiver not ready",
+                warningText: "The receiver did not start for this PC. Check that it runs and that its capture card is connected." });
+              return;
+            }
             stopSending({ saveHistory: false, statusText: "Start reception first",
               warningText: "Start or restart reception before sending this file, so calibration belongs to a fresh transfer." });
             return;
           }
-        } catch {
+        } catch (error) {
           if (state.running && state.runId === runId) {
             stopSending({ saveHistory: false, statusText: "Receiver unavailable",
-              warningText: "The receiver did not respond. Check its address and start reception before retrying." });
+              warningText: runtimeOptions.senderPc && error && error.message
+                ? `The receiver did not start: ${error.message}`
+                : "The receiver did not respond. Check its address and start reception before retrying." });
           }
           return;
         }
@@ -1764,14 +1967,20 @@ const BPC_LEVELS = {
       state.preflightPhase = "transfer";
       state.preflightRenderBpc = config.bpc;
       state.preflightRequestedBpc = config.bpc;
-      statusLabel.textContent = receiverConnected ? "Calibrating" : "Calibration pattern";
+      if (direct) directBpc = Number(lastReceiverStatus.transfer_bpc) || config.bpc;
+      statusLabel.textContent = direct ? "Starting" : receiverConnected ? "Calibrating" : "Calibration pattern";
       configWarningEl.className = "side-note";
       configWarningEl.style.display = "";
       configWarningEl.textContent = receiverConnected
         ? "Checking the signal and saved calibration on the receiver..."
+        : calibrateOnly
+        ? "Calibrating. When the receiver shows Calibrated, press Enter here."
         : "When the receiver confirms calibration, press Enter to send. No receiver confirmation is available over HDMI alone.";
-      renderLoop(0);
-      const preflight = receiverConnected
+      // Saved calibration on the receiver: no pattern, the data goes out at once.
+      if (!direct) renderLoop(0);
+      const preflight = direct
+        ? { ok: true, transferBpc: directBpc }
+        : receiverConnected
         ? await waitForReceiverPreflight(runId)
         : await waitForOfflineCalibration(runId);
       if (!state.running || state.runId !== runId) return;
@@ -1782,7 +1991,12 @@ const BPC_LEVELS = {
       }
       state.preflightNegotiatedBpc = preflight.transferBpc;
       applyNegotiatedTransferBpc(preflight.transferBpc);
-      await sleep(PREFLIGHT_SETTLE_MS);
+      if (calibrateOnly) {
+        calibrationMemory.remember(config);
+        stopSending({ saveHistory: false, statusText: `Calibrated (${config.bpc} bpc)` });
+        return;
+      }
+      if (!direct) await sleep(PREFLIGHT_SETTLE_MS);
       if (!state.running || state.runId !== runId) return;
       state.receiverDrivenFountainStop = receiverConnected
         && config.protocol === "fountain" && config.fountainAutoStop;
@@ -1800,6 +2014,7 @@ const BPC_LEVELS = {
         configWarningEl.textContent = "";
       }
       if (!state.raf) renderLoop(0);
+      if (receiverConnected) watchReceiverCalibration(runId);
     };
     const enterFullscreen = !hasFullscreenViewport()
       && typeof document.documentElement.requestFullscreen === "function";
@@ -1814,6 +2029,77 @@ const BPC_LEVELS = {
     }).catch(() => {}).finally(() => {
       if (state.running && state.runId === runId) setTimeout(begin, 120);
     });
+    return runDone;
+  }
+
+  // A receiver on a saved calibration is ready without any pattern.
+  function receiverDirectReady(status) {
+    return status.direct_ready === true && status.preflight_state === "ok"
+      && !(Number(status.percent) > 0);
+  }
+
+  async function watchReceiverCalibration(runId) {
+    while (state.running && state.runId === runId) {
+      await sleep(1000);
+      if (!state.running || state.runId !== runId) return;
+      if (state.phase !== "transmitting" && state.phase !== "wait_complete") continue;
+      let status;
+      try { status = await getReceiverStatus(); } catch { continue; }
+      if (!state.running || state.runId !== runId) return;
+      if (status.active !== true || status.preflight_state !== "waiting") continue;
+      const resumePhase = state.phase;
+      state.phase = "preflight";
+      state.preflightFrames = 0;
+      state.preflightRenderBpc = config.bpc;
+      statusLabel.textContent = "Calibrating";
+      statusLabel.style.color = "var(--yellow)";
+      const preflight = await waitForReceiverPreflight(runId);
+      if (!state.running || state.runId !== runId) return;
+      if (!preflight.ok) {
+        stopSending({ saveHistory: false, statusText: "Calibration failed",
+          warningText: "The receiver asked to calibrate again and did not lock on the pattern." });
+        return;
+      }
+      applyNegotiatedTransferBpc(preflight.transferBpc);
+      state.phase = resumePhase;
+      statusLabel.textContent = resumePhase === "wait_complete" ? "Awaiting receiver" : "Transmitting";
+      statusLabel.style.color = resumePhase === "wait_complete" ? "var(--yellow)" : "var(--green)";
+    }
+  }
+
+  function receiverReadyForNewTransfer(status) {
+    return status.active === true && status.preflight_required === true
+      && (status.preflight_state !== "ok" || receiverDirectReady(status))
+      && Number(status.sender_profile_id) === Number(runtimeOptions.senderPc.id);
+  }
+
+  // Start (or restart) reception on the receiver for this sender PC, then wait
+  // until its worker runs and waits for the calibration pattern.
+  async function armReceiver(runId, { trial = false, calibrateOnly = false } = {}) {
+    const response = await fetch(resolveReceiverApiUrl("/api/receive/start"), {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        profile_id: runtimeOptions.senderPc.id,
+        profile: PROFILES[config.profileName] ? config.profileName : runtimeOptions.senderPc.profile,
+        mode: config.protocol, bpc: config.bpc, preflight: true,
+        trial, calibrate_only: calibrateOnly,
+      }),
+    });
+    if (!response.ok) {
+      let message = `HTTP ${response.status}`;
+      try { message = (await response.json()).error || message; } catch {}
+      throw new Error(message);
+    }
+    const deadline = performance.now() + 10000;
+    while (state.running && state.runId === runId && performance.now() < deadline) {
+      const status = await getReceiverStatus();
+      if (status.active && status.preflight_required === true
+          && (status.preflight_state !== "ok" || receiverDirectReady(status))) {
+        return status;
+      }
+      await sleep(150);
+    }
+    return getReceiverStatus();
   }
 
   function stopSending(options = {}) {
@@ -1832,7 +2118,8 @@ const BPC_LEVELS = {
     updateCalibrationHint();
     if (state.raf) cancelAnimationFrame(state.raf);
     state.raf = null;
-    if (document.fullscreenElement) document.exitFullscreen();
+    // Tuning runs several trials in a row: stay fullscreen between them.
+    if (document.fullscreenElement && !state.tuning) document.exitFullscreen();
     drawValues(new Uint8Array(config.rows * config.cols * 3));
     canvasWrap.classList.remove("active");
     hud.classList.remove("active");
@@ -1863,7 +2150,11 @@ const BPC_LEVELS = {
       configWarningEl.textContent = "";
     }
     updateDebugTitle();
-    if (shouldSaveHistory) {
+    const runDone = state.runDone;
+    state.runDone = null;
+    state.trial = false;
+    if (runDone) runDone({ started: true, statusText, warningText });
+    if (shouldSaveHistory && !state.tuning) {
       saveHistory({
         type: "sent", filename: state.fileName, size: state.fileSize,
         duration: elapsed, speed: elapsed > 0 ? state.fileSize / elapsed : 0,
@@ -1996,7 +2287,7 @@ const BPC_LEVELS = {
   recalibrateBtn.addEventListener("click", () => {
     calibrationMemory.forget();
     updateCalibrationHint();
-    statusLabel.textContent = "Calibration required";
+    startSending({ calibrateOnly: true });
   });
 
   advToggle.addEventListener("click", () => {
@@ -2106,6 +2397,351 @@ const BPC_LEVELS = {
     saveSettings();
   });
 
+
+  // ── Sender PC ("This PC") and tuning ───
+  // Only when this page was opened from the receiver (same origin): the
+  // receiver keeps one settings set per sender PC, and the HTTP link is the
+  // feedback channel HDMI lacks, so tuning can measure each candidate.
+  let senderPcs = [];
+  let applyingSenderPc = false;
+  let senderPcSaveTimer = null;
+
+  function senderPcById(id) {
+    return senderPcs.find((pc) => String(pc.id) === String(id)) || null;
+  }
+
+  function fmtRate(kbps) {
+    if (!Number.isFinite(kbps) || kbps <= 0) return "--";
+    return kbps >= 1024 ? `${(kbps / 1024).toFixed(2)} MB/s` : `${Math.round(kbps)} KB/s`;
+  }
+
+  function describeSenderPc(pc) {
+    if (!pc) return "Offline: settings below, calibration confirmed with Enter.";
+    const fps = pc.fps ? `${pc.fps} fps` : "preset rate";
+    if (!pc.tuned_at) return `${pc.bpc} bpc · ${fps} · not measured yet`;
+    return `${pc.bpc} bpc · ${fps} · ${fmtRate(pc.tuned_kbps)}`;
+  }
+
+  function renderTuneResults(results, bestKey) {
+    tuneResults.innerHTML = "";
+    (results || []).forEach((r) => {
+      const li = document.createElement("li");
+      const key = `${r.bpc}/${r.fps}`;
+      li.className = r.ok ? (key === bestKey ? "best" : "") : "fail";
+      const name = document.createElement("span");
+      name.textContent = `${r.bpc} bpc · ${r.fps} fps`;
+      const value = document.createElement("span");
+      value.textContent = r.ok ? fmtRate(r.kbps) : (r.skipped ? "skipped" : (r.reason || "failed"));
+      li.append(name, value);
+      tuneResults.appendChild(li);
+    });
+  }
+
+  function refreshSenderPcUi() {
+    const pc = runtimeOptions.senderPc;
+    senderPcInfo.textContent = describeSenderPc(pc);
+    if (!state.tuning) {
+      const best = pc && pc.tuned_at ? `${pc.bpc}/${pc.fps}` : "";
+      const results = pc && Array.isArray(pc.tuning_json) ? pc.tuning_json : [];
+      renderTuneResults(results, best);
+      tuneDetails.hidden = results.length === 0;
+    }
+    tuneBtn.hidden = !pc;
+    refreshTuneButton();
+    updateModeCallout();
+    updateCalibrationHint();
+  }
+
+  function refreshTuneButton() {
+    if (!tuneBtn) return;
+    tuneBtn.textContent = state.tuning ? "Stop tuning" : "Find best settings";
+    tuneBtn.disabled = state.tuning ? false : (!runtimeOptions.senderPc || state.running);
+  }
+
+  function setControl(el, value) {
+    if (el.value === String(value)) return;
+    el.value = String(value);
+    el.dispatchEvent(new Event("change"));
+  }
+
+  function applySenderPcSettings(pc, overrides = {}) {
+    const settings = { ...pc, ...overrides };
+    applyingSenderPc = true;
+    try {
+      if (PROFILES[settings.profile]) setControl(profileSelect, settings.profile);
+      setControl(protocolSelect, settings.mode === "sequential" ? "sequential" : "fountain");
+      setControl(bpcSelect, settings.bpc);
+      if (settings.fps) {
+        setControl(fpsModeSelect, "manual");
+        setControl(manualFpsInput, settings.fps);
+      } else {
+        setControl(fpsModeSelect, "profile");
+      }
+    } finally {
+      applyingSenderPc = false;
+    }
+  }
+
+  function selectSenderPc(pc) {
+    runtimeOptions.senderPc = pc;
+    try { localStorage.setItem(SENDER_PC_KEY, pc ? String(pc.id) : ""); } catch {}
+    senderPcSelect.value = pc ? String(pc.id) : "";
+    if (pc) applySenderPcSettings(pc);
+    refreshSenderPcUi();
+  }
+
+  async function senderPcRequest(path, options = {}) {
+    const response = await fetch(resolveReceiverApiUrl(path), {
+      cache: "no-store", headers: { "Content-Type": "application/json" }, ...options,
+    });
+    let body = {};
+    try { body = await response.json(); } catch {}
+    if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+    return body;
+  }
+
+  function fillSenderPcOptions() {
+    senderPcSelect.innerHTML = "";
+    senderPcs.forEach((pc) => senderPcSelect.add(new Option(pc.name, String(pc.id))));
+    senderPcSelect.add(new Option("New profile...", "__new"));
+    senderPcSelect.add(new Option("Offline (no profile)", ""));
+  }
+
+  async function loadSenderPcs() {
+    if (!/^https?:$/.test(window.location.protocol) && !runtimeOptions.apiBaseUrl) return;
+    let body;
+    try {
+      body = await senderPcRequest("/api/sender-profiles");
+    } catch {
+      return; // Not served by a receiver: the page stays an offline sender.
+    }
+    if (!Array.isArray(body.profiles)) return;
+    senderPcs = body.profiles;
+    fillSenderPcOptions();
+    senderPcBlock.hidden = false;
+    let savedId = null;
+    try { savedId = localStorage.getItem(SENDER_PC_KEY); } catch {}
+    if (savedId === "") {
+      selectSenderPc(null); // Offline was chosen explicitly on this PC.
+      return;
+    }
+    selectSenderPc(senderPcById(savedId) || senderPcById(body.active_profile_id) || senderPcs[0] || null);
+  }
+
+  function openNewPcForm() {
+    newPcForm.hidden = false;
+    senderPcSelect.disabled = true;
+    newPcName.value = "";
+    newPcName.focus();
+  }
+
+  function closeNewPcForm() {
+    newPcForm.hidden = true;
+    senderPcSelect.disabled = state.running || state.tuning;
+    senderPcSelect.value = runtimeOptions.senderPc ? String(runtimeOptions.senderPc.id) : "";
+  }
+
+  async function addThisPc(name) {
+    try {
+      // The receiver's capture card that sees this PC: the first one that is a
+      // capture card, or the card of the receiver's current sender PC.
+      const devices = await senderPcRequest("/api/devices?cached_only=1").catch(() => []);
+      const card = (Array.isArray(devices) ? devices : []).find((d) => d.prefer_dshow)
+        || (Array.isArray(devices) ? devices[0] : null);
+      const created = await senderPcRequest("/api/sender-profiles", {
+        method: "POST",
+        body: JSON.stringify({
+          name, device_name: card ? card.name : null, device_index: card ? card.index : null,
+          profile: PROFILES[config.profileName] ? config.profileName : "balanced",
+          mode: config.protocol, bpc: config.bpc,
+        }),
+      });
+      senderPcs.push(created);
+      fillSenderPcOptions();
+      newPcForm.hidden = true;
+      senderPcSelect.disabled = false;
+      selectSenderPc(created);
+    } catch (error) {
+      senderPcInfo.textContent = `Could not add the profile: ${error.message}`;
+    }
+  }
+
+  // Manual changes on this page are this PC's new settings on the receiver.
+  function scheduleSenderPcSave() {
+    const pc = runtimeOptions.senderPc;
+    if (!pc || applyingSenderPc || state.tuning || state.running) return;
+    window.clearTimeout(senderPcSaveTimer);
+    senderPcSaveTimer = window.setTimeout(async () => {
+      const changes = {
+        mode: config.protocol, bpc: config.bpc,
+        fps: config.fpsMode === "manual" ? config.manualFps : null,
+      };
+      if (PROFILES[config.profileName]) changes.profile = config.profileName;
+      try {
+        const updated = await senderPcRequest(`/api/sender-profiles/${pc.id}`, {
+          method: "PUT", body: JSON.stringify(changes),
+        });
+        senderPcs = senderPcs.map((item) => (item.id === updated.id ? updated : item));
+        if (runtimeOptions.senderPc && runtimeOptions.senderPc.id === updated.id) {
+          runtimeOptions.senderPc = updated;
+          refreshSenderPcUi();
+        }
+      } catch {}
+    }, 400);
+  }
+
+  function tuningCandidates() {
+    const profile = PROFILES[config.profileName] || PROFILES.balanced;
+    const top = Math.max(10, Math.min(config.detectedHz || 60, profile.targetFps));
+    const rates = [...new Set([top, Math.round(top / 2)])].filter((fps) => fps >= 10);
+    const candidates = [];
+    [3, 2, 1].forEach((bpc) => rates.forEach((fps) => candidates.push({
+      bpc, fps, ceilingKbps: (bytesPerFrameForBpc(bpc) * fps) / 1024,
+    })));
+    return candidates.sort((a, b) => b.ceilingKbps - a.ceilingKbps);
+  }
+
+  function randomPayload(size) {
+    const bytes = new Uint8Array(size);
+    for (let offset = 0; offset < size; offset += 65536) {
+      crypto.getRandomValues(bytes.subarray(offset, Math.min(size, offset + 65536)));
+    }
+    return bytes;
+  }
+
+  function clearLoadedFile() {
+    state.rawBytes = null; state.sha256Hash = null; state.fileName = null; state.fileSize = 0;
+    state.chunks = []; state.K = 0;
+    fileNameEl.textContent = "--"; fileSizeEl.textContent = "--"; fileChunksEl.textContent = "--";
+    dropZone.classList.remove("loaded");
+    startBtn.disabled = true;
+  }
+
+  async function runTrial(candidate) {
+    applySenderPcSettings(runtimeOptions.senderPc, { mode: "fountain", bpc: candidate.bpc, fps: candidate.fps });
+    // About three seconds of frames at the ideal rate: long enough to measure,
+    // short enough to keep the whole sweep near a minute.
+    const size = Math.max(256 * 1024, Math.min(4 * 1024 * 1024,
+      Math.round(bytesPerFrameForBpc(candidate.bpc) * candidate.fps * 3)));
+    await applyLoadedBytes(randomPayload(size), `tuning-${candidate.bpc}bpc-${candidate.fps}fps.bin`);
+    const outcome = await startSending({ trial: true });
+    if (!state.tuning) return { ...candidate, ok: false, reason: "stopped" };
+    let status = {};
+    try { status = await getReceiverStatus(); } catch {}
+    const negotiated = Number(status.transfer_bpc);
+    if (status.state === "complete" && status.sha256_ok === true && status.trial === true) {
+      if (Number.isFinite(negotiated) && negotiated !== candidate.bpc) {
+        return { ...candidate, ok: false, reason: `ran at ${negotiated} bpc` };
+      }
+      return { ...candidate, ok: true, kbps: Math.round(Number(status.speed_kbps) * 10) / 10 };
+    }
+    const reason = outcome && outcome.statusText === "Calibration failed" ? "no signal lock" : "not decoded";
+    return { ...candidate, ok: false, reason };
+  }
+
+  async function findBestSettings() {
+    const pc = runtimeOptions.senderPc;
+    if (!pc || state.running || state.tuning) return;
+    state.tuning = true;
+    const previous = state.rawBytes ? { raw: state.rawBytes, name: state.fileName } : null;
+    const previousAutoStop = config.fountainAutoStop;
+    config.fountainAutoStop = true;
+    refreshTuneButton();
+    senderPcSelect.disabled = true;
+    const results = [];
+    let best = null;
+    let tuningError = null;
+    try {
+      if (!hasFullscreenViewport() && document.documentElement.requestFullscreen) {
+        senderPcInfo.textContent = "Entering fullscreen...";
+        await document.documentElement.requestFullscreen().catch(() => {});
+        // Let the browser's fullscreen notice clear before the first pattern.
+        if (document.fullscreenElement) await sleep(PREFLIGHT_FULLSCREEN_SETTLE_MS);
+      }
+      for (const candidate of tuningCandidates()) {
+        if (!state.tuning) break;
+        if (best && candidate.ceilingKbps <= best.kbps) {
+          results.push({ bpc: candidate.bpc, fps: candidate.fps, ok: false, skipped: true });
+          continue;
+        }
+        senderPcInfo.textContent = `Testing ${candidate.bpc} bpc at ${candidate.fps} fps...`;
+        tuneDetails.hidden = false;
+        tuneDetails.open = true;
+        renderTuneResults([...results, { bpc: candidate.bpc, fps: candidate.fps, ok: false, reason: "testing" }], "");
+        const { ceilingKbps, ...result } = await runTrial(candidate);
+        results.push(result);
+        if (result.ok && (!best || result.kbps > best.kbps)) best = result;
+        renderTuneResults(results, best ? `${best.bpc}/${best.fps}` : "");
+      }
+    } catch (error) {
+      console.error("Find best settings failed", error);
+      tuningError = error;
+    } finally {
+      const cancelled = !state.tuning;
+      state.tuning = false;
+      config.fountainAutoStop = previousAutoStop;
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      if (previous) await applyLoadedBytes(previous.raw, previous.name);
+      else clearLoadedFile();
+      await finishTuning(pc, results, best, cancelled, tuningError);
+    }
+  }
+
+  async function finishTuning(pc, results, best, cancelled, error = null) {
+    if (cancelled || !best) {
+      applySenderPcSettings(runtimeOptions.senderPc || pc);
+      refreshSenderPcUi();
+      renderTuneResults(results, "");
+      senderPcInfo.textContent = error
+        ? `Tuning failed: ${error.message || error}. The saved settings did not change.`
+        : cancelled
+        ? "Tuning stopped. The saved settings did not change."
+        : "No setting delivered an intact test file. Check the HDMI link and the receiver, then try again.";
+      setSettingsEnabled(true);
+      return;
+    }
+    try {
+      const updated = await senderPcRequest(`/api/sender-profiles/${pc.id}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          mode: "fountain", bpc: best.bpc, fps: best.fps,
+          tuned_at: Date.now() / 1000, tuned_kbps: best.kbps, tuning_json: results,
+        }),
+      });
+      senderPcs = senderPcs.map((item) => (item.id === updated.id ? updated : item));
+      runtimeOptions.senderPc = updated;
+      applySenderPcSettings(updated);
+      refreshSenderPcUi();
+    } catch (error) {
+      senderPcInfo.textContent = `Best: ${best.bpc} bpc at ${best.fps} fps, but saving failed: ${error.message}`;
+    }
+    setSettingsEnabled(true);
+  }
+
+  senderPcSelect.addEventListener("change", () => {
+    if (senderPcSelect.value === "__new") { openNewPcForm(); return; }
+    selectSenderPc(senderPcById(senderPcSelect.value));
+  });
+  newPcForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const name = newPcName.value.trim();
+    if (name) addThisPc(name);
+  });
+  document.getElementById("newPcCancel").addEventListener("click", closeNewPcForm);
+  newPcForm.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") { event.stopPropagation(); closeNewPcForm(); }
+  });
+  tuneBtn.addEventListener("click", () => {
+    if (state.tuning) {
+      state.tuning = false;
+      if (state.running) stopSending({ saveHistory: false, statusText: "Tuning stopped" });
+      return;
+    }
+    findBestSettings();
+  });
+  [bpcSelect, protocolSelect, profileSelect, fpsModeSelect, manualFpsInput]
+    .forEach((el) => el.addEventListener("change", scheduleSenderPcSave));
+
   // ── Init ───────────────────────────────
   loadSettings();
   const urlOptions = applyUrlParams();
@@ -2130,6 +2766,8 @@ const BPC_LEVELS = {
   validateConfig();
   updateDerivedStats(); updateChips();
   updateDebugTitle();
+
+  loadSenderPcs();
 
   detectRefreshRate().then((hz) => {
     config.detectedHz = hz;

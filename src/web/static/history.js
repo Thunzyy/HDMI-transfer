@@ -11,6 +11,21 @@
     sort: "newest",
   };
 
+  // Row action glyphs: each draws the action it triggers (save to disk, reveal folder, delete, remove from list).
+  const svgIcon = (paths) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  const ICONS = {
+    download: svgIcon('<path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/>'),
+    folder: svgIcon('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1"/><path d="M3 7v11a1 1 0 0 0 1 1h14.2a1.5 1.5 0 0 0 1.45-1.1L21.8 12a1 1 0 0 0-.97-1.26H7.6a1.5 1.5 0 0 0-1.44 1.08L3.4 19"/>'),
+    trash: svgIcon('<path d="M4 7h16"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>'),
+    remove: svgIcon('<path d="M6 6l12 12"/><path d="M18 6L6 18"/>'),
+  };
+  const STATUS_BADGE = {
+    "status-ok": "ui-badge-success",
+    "status-fail": "ui-badge-danger",
+    "status-missing": "ui-badge-warning",
+    "status-disk": "ui-badge-accent",
+  };
+
   const els = {
     tbody: document.getElementById("historyBody"),
     table: document.getElementById("historyTable"),
@@ -31,11 +46,14 @@
     rangeFilter: document.getElementById("rangeFilter"),
     sortSelect: document.getElementById("sortSelect"),
     statVisible: document.getElementById("statVisible"),
-    statVisibleSub: document.getElementById("statVisibleSub"),
+    statTotalLbl: document.getElementById("statTotalLbl"),
     statReceived: document.getElementById("statReceived"),
-    statReceivedSub: document.getElementById("statReceivedSub"),
     statSent: document.getElementById("statSent"),
-    statSentSub: document.getElementById("statSentSub"),
+    selectAll: document.getElementById("selectAll"),
+    bulkBar: document.getElementById("bulkBar"),
+    bulkCount: document.getElementById("bulkCount"),
+    bulkDownloadBtn: document.getElementById("bulkDownloadBtn"),
+    bulkDeleteBtn: document.getElementById("bulkDeleteBtn"),
     filterTags: document.getElementById("filterTags"),
     confirmModal: document.getElementById("confirmModal"),
     confirmModalTitle: document.getElementById("confirmModalTitle"),
@@ -56,6 +74,8 @@
   let prefs = loadPrefs();
   let confirmState = null;
   let serverFiles = [];
+  let serverHistory = [];
+  let serverHistoryAvailable = false;
   let serverFilesRequest = null;
   let mergedItems = [];
   let viewItems = [];
@@ -160,7 +180,7 @@
   }
 
   function originLabel(item) {
-    return originKey(item) === "disk" ? "Receiver disk" : "Local log";
+    return originKey(item) === "disk" ? "Receiver disk" : "History log";
   }
 
   function locationFor(item) {
@@ -230,7 +250,25 @@
     const localItems = getHistory();
     const filesByName = new Map(serverFiles.map((file) => [file.filename, file]));
     const seenNames = new Set();
-    const merged = localItems.map((item, localIndex) => {
+    // Receptions are recorded by the receiver in SQLite; the browser log only keeps sent entries
+    // (and received ones while the receiver history is unreachable).
+    const recorded = serverHistory.map((item) => {
+      const disk = item.filename ? filesByName.get(item.filename) : null;
+      if (disk) seenNames.add(disk.filename);
+      return {
+        ...item,
+        imported: false,
+        historyId: item.id,
+        localIndex: null,
+        size: item.size != null ? item.size : (disk ? disk.size : null),
+        systemPath: item.systemPath || (disk ? disk.system_path : ""),
+        fileExists: Boolean(disk),
+      };
+    });
+    const localOnly = localItems
+      .map((item, localIndex) => ({ item, localIndex }))
+      .filter(({ item }) => !(serverHistoryAvailable && item.type === "received"));
+    const merged = recorded.concat(localOnly.map(({ item, localIndex }) => {
       const disk = item.type === "received" && item.filename ? filesByName.get(item.filename) : null;
       if (disk) seenNames.add(disk.filename);
       return {
@@ -242,7 +280,7 @@
         fileExists: item.type === "received" && item.filename ? Boolean(disk) : item.fileExists,
         timestamp: item.timestamp != null ? item.timestamp : (disk ? disk.modified_ms : Date.now()),
       };
-    });
+    }));
 
     for (const file of serverFiles) {
       if (seenNames.has(file.filename)) continue;
@@ -279,14 +317,11 @@
   }
 
   function updateStats() {
-    const received = viewItems.filter((item) => item.type === "received");
-    const sent = viewItems.filter((item) => item.type === "sent");
+    const filtered = viewItems.length !== mergedItems.length;
     els.statVisible.textContent = String(viewItems.length);
-    els.statVisibleSub.textContent = viewItems.length + " of " + mergedItems.length + " total items";
-    els.statReceived.textContent = String(received.length);
-    els.statReceivedSub.textContent = received.filter((item) => item.fileExists !== false).length + " files currently available on receiver";
-    els.statSent.textContent = String(sent.length);
-    els.statSentSub.textContent = viewItems.filter((item) => originKey(item) === "history").length + " locally recorded entries";
+    els.statTotalLbl.textContent = filtered ? "of " + mergedItems.length : "total";
+    els.statReceived.textContent = String(viewItems.filter((item) => item.type === "received").length);
+    els.statSent.textContent = String(viewItems.filter((item) => item.type === "sent").length);
   }
 
   function setTag(key, value) {
@@ -307,17 +342,15 @@
     setTag("type", prefs.type !== "all" ? "Type: " + typeLabel(prefs.type) : "");
     setTag("status", prefs.status !== "all" ? "Status: " + prefs.status.replace("_", " ") : "");
     setTag("protocol", prefs.protocol !== "all" ? "Protocol: " + protocolLabel(prefs.protocol) : "");
-    setTag("origin", prefs.origin !== "all" ? "Source: " + (prefs.origin === "disk" ? "Receiver disk" : "Local log") : "");
+    setTag("origin", prefs.origin !== "all" ? "Source: " + (prefs.origin === "disk" ? "Receiver disk" : "History log") : "");
     setTag("range", prefs.range !== "all" ? "Period: " + els.rangeFilter.selectedOptions[0].textContent : "");
   }
 
+  // Only says something when filters hide items: the counters above say the rest.
   function renderResultsText() {
-    const text = viewItems.length === mergedItems.length
-      ? "Showing <strong>" + viewItems.length + "</strong> items."
+    els.resultsCopy.innerHTML = viewItems.length === mergedItems.length
+      ? ""
       : "Showing <strong>" + viewItems.length + "</strong> of <strong>" + mergedItems.length + "</strong> items.";
-    const localCount = viewItems.filter((item) => originKey(item) === "history").length;
-    const diskCount = viewItems.filter((item) => originKey(item) === "disk").length;
-    els.resultsCopy.innerHTML = text + " Local log: <strong>" + localCount + "</strong> &middot; Receiver disk: <strong>" + diskCount + "</strong>.";
   }
 
   function renderEmptyState() {
@@ -328,6 +361,65 @@
     }
     els.emptyTitle.textContent = "No results for current filters";
     els.emptySub.textContent = "Adjust the search, filters or period selection. The history exists, but nothing matches the current view.";
+  }
+
+  // Selection survives re-renders and filtering; keys identify an item, not a row index.
+  const selected = new Set();
+
+  function itemKey(item) {
+    if (Number.isInteger(item.historyId)) return "h" + item.historyId;
+    if (Number.isInteger(item.localIndex)) return "l" + item.localIndex + ":" + (item.timestamp || 0);
+    return "f" + (item.filename || "") + ":" + (item.timestamp || 0);
+  }
+
+  function canDownloadItem(item) {
+    return item.type === "received" && Boolean(item.filename) && item.fileExists !== false;
+  }
+
+  // One download per file, spaced out: browsers drop clicks that arrive together
+  // (Chrome asks once to allow several downloads from this page).
+  async function downloadSelected() {
+    // Two history rows can point to the same file on disk: fetch it once.
+    const seen = new Set();
+    const items = selectedItems().filter(canDownloadItem)
+      .filter((item) => !seen.has(item.filename) && seen.add(item.filename));
+    els.bulkDownloadBtn.disabled = true;
+    for (const [i, item] of items.entries()) {
+      const link = document.createElement("a");
+      link.href = "/api/receive/download/" + encodeURIComponent(item.filename);
+      link.download = item.filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      if (i < items.length - 1) await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+    els.bulkDownloadBtn.disabled = false;
+    setNotice(items.length + " download" + (items.length === 1 ? "" : "s") + " started.");
+  }
+
+  function selectedItems() {
+    return viewItems.filter((item) => selected.has(itemKey(item)));
+  }
+
+  function renderSelection() {
+    const visibleKeys = new Set(viewItems.map(itemKey));
+    for (const key of [...selected]) if (!visibleKeys.has(key)) selected.delete(key);
+    const count = selected.size;
+    els.selectAll.checked = count > 0 && count === viewItems.length;
+    els.selectAll.indeterminate = count > 0 && count < viewItems.length;
+    els.selectAll.disabled = viewItems.length === 0;
+    els.bulkBar.hidden = count === 0;
+    els.bulkCount.innerHTML = "<strong>" + count + "</strong> selected";
+    const downloads = selectedItems().filter(canDownloadItem).length;
+    els.bulkDownloadBtn.disabled = downloads === 0;
+    els.bulkDownloadBtn.textContent = downloads && downloads !== count ? "Download " + downloads : "Download";
+    els.bulkDownloadBtn.title = downloads === count ? "" : "Only files still on the receiver disk can be downloaded";
+    for (const row of els.tbody.rows) {
+      const isSelected = selected.has(row.dataset.key);
+      row.classList.toggle("is-selected", isSelected);
+      const box = row.querySelector("input[data-select]");
+      if (box) box.checked = isSelected;
+    }
   }
 
   function renderRows() {
@@ -346,34 +438,36 @@
       const canDownload = canDeleteFile;
       const deleteLabel = canDeleteFile ? "Delete file" : "Delete entry";
       const downloadUrl = item.filename ? "/api/receive/download/" + encodeURIComponent(item.filename) : "";
+      const fileLabel = escapeHtml(item.filename || "entry");
       const actionButtons = [];
       if (canDownload) {
-        actionButtons.push(`<a class="row-btn row-btn-open" href="${downloadUrl}">Download</a>`);
+        actionButtons.push(`<a class="icon-btn" href="${downloadUrl}" download data-tooltip="Download" aria-label="Download ${fileLabel}">${ICONS.download}</a>`);
       }
       if (canOpenLocation) {
-        actionButtons.push(`<button class="row-btn row-btn-open" data-action="open" data-index="${index}" type="button">Open location</button>`);
+        actionButtons.push(`<button class="icon-btn" data-action="open" data-index="${index}" type="button" data-tooltip="Open location" aria-label="Open location of ${fileLabel}">${ICONS.folder}</button>`);
       }
-      actionButtons.push(`<button class="row-btn row-btn-danger" data-action="delete" data-index="${index}" type="button">${escapeHtml(deleteLabel)}</button>`);
-      const actionClass = "actions-" + actionButtons.length;
+      actionButtons.push(`<button class="icon-btn is-danger" data-action="delete" data-index="${index}" type="button" data-tooltip="${escapeHtml(deleteLabel)}" aria-label="${escapeHtml(deleteLabel)}: ${fileLabel}">${canDeleteFile ? ICONS.trash : ICONS.remove}</button>`);
 
       const row = document.createElement("tr");
+      row.dataset.key = itemKey(item);
       row.innerHTML = `
+        <td class="select-col"><input type="checkbox" data-select aria-label="Select ${fileLabel}"/></td>
         <td class="mono">${escapeHtml(dateText)}</td>
         <td>
-          <div><span class="tag ${typeClass}">${escapeHtml(typeLabel(item.type))}</span></div>
-          <div class="cell-sub"><span class="origin-tag ${originClass}">${escapeHtml(originLabel(item))}</span></div>
+          <div class="type-cell"><span class="type-dot ${typeClass}" aria-hidden="true"></span>${escapeHtml(typeLabel(item.type))}</div>
+          <div class="cell-sub origin-tag ${originClass}">${escapeHtml(originLabel(item))}</div>
         </td>
-        <td>
+        <td class="file-cell">
           <div class="cell-primary">${escapeHtml(item.filename || "--")}</div>
           <div class="cell-sub">${escapeHtml(protocolLabel(item.protocol))}</div>
         </td>
-        <td class="path-cell"><div class="path-text${item.systemPath ? "" : " dim"}">${escapeHtml(locationFor(item))}</div></td>
+        <td class="path-cell"><div class="path-text${item.systemPath ? "" : " dim"}" title="${escapeHtml(locationFor(item))}"><span dir="ltr">${escapeHtml(locationFor(item))}</span></div></td>
         <td>${formatSize(item.size)}</td>
         <td>${formatDuration(item.duration)}</td>
         <td>${formatSpeed(item.speed)}</td>
-        <td><span class="status-badge ${status.className}">${escapeHtml(status.label)}</span></td>
+        <td><span class="ui-badge ${STATUS_BADGE[status.className] || ""} ${status.className}">${escapeHtml(status.label)}</span></td>
         <td class="actions-col">
-          <div class="row-actions ${actionClass}">
+          <div class="row-actions">
             ${actionButtons.join("")}
           </div>
         </td>
@@ -399,20 +493,20 @@
     renderFilterTags();
     renderResultsText();
     renderEmptyState();
-    els.countLabel.textContent = mergedItems.length === 0
-      ? "No transfers recorded yet"
-      : mergedItems.length + " total history item" + (mergedItems.length === 1 ? "" : "s");
+    els.countLabel.textContent = mergedItems.length === 0 ? "No transfers recorded yet" : "";
 
     if (viewItems.length === 0) {
       els.table.style.display = "none";
       els.emptyState.style.display = "";
       els.tbody.innerHTML = "";
+      renderSelection();
       return;
     }
 
     els.table.style.display = "";
     els.emptyState.style.display = "none";
     renderRows();
+    renderSelection();
   }
 
   function applyControlChange() {
@@ -462,51 +556,60 @@
     });
   }
 
+  function fetchList(url) {
+    return fetch(url, { cache: "no-store" }).then(async (response) => {
+      if (!response.ok) return null;
+      const data = await parseJsonSafe(response);
+      return Array.isArray(data) ? data : null;
+    }).catch(() => null);
+  }
+
   async function refreshServerFiles({ silent = false } = {}) {
     if (!serverFilesRequest) {
-      serverFilesRequest = fetch("/api/receive/files", { cache: "no-store" })
-        .then(async (response) => {
-          if (!response.ok) return [];
-          const data = await parseJsonSafe(response);
-          return Array.isArray(data) ? data : [];
-        })
-        .catch(() => {
-          if (!silent) setNotice("Unable to refresh receiver files.", true);
-          return [];
-        })
+      serverFilesRequest = Promise.all([fetchList("/api/receive/files"), fetchList("/api/history")])
         .finally(() => { serverFilesRequest = null; });
     }
-    serverFiles = await serverFilesRequest;
+    const [files, history] = await serverFilesRequest;
+    if (files == null && !silent) setNotice("Unable to refresh receiver files.", true);
+    serverFiles = files || [];
+    serverHistoryAvailable = history != null;
+    serverHistory = history || [];
     render();
   }
 
-  async function deleteEntry(index) {
-    const item = viewItems[index];
-    if (!item) return;
-    const canDeleteFile = item.type === "received" && Boolean(item.filename) && item.fileExists !== false;
-    const hasLocalEntry = Number.isInteger(item.localIndex);
-    const label = item.filename || "this entry";
-    const confirmed = await showConfirmModal({
-      title: canDeleteFile ? "Delete receiver file" : "Remove history entry",
-      message: canDeleteFile
-        ? (hasLocalEntry
-          ? `Delete "${label}" from disk and remove it from the local history?`
-          : `Delete "${label}" from the receiver output directory?`)
-        : `Remove "${label}" from the local history list?`,
-      confirmLabel: canDeleteFile ? "Delete file" : "Remove entry",
-    });
-    if (!confirmed) return;
+  // One-time move of receptions logged in this browser by older versions into the receiver database.
+  async function migrateLocalReceived() {
+    const received = getHistory().filter((item) => item && item.type === "received");
+    if (received.length === 0) return;
+    try {
+      const response = await fetch("/api/history/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ entries: received }),
+      });
+      if (!response.ok) return;
+    } catch {
+      return;
+    }
+    setHistory(getHistory().filter((item) => !(item && item.type === "received")));
+  }
 
+  // Deletes one item (file on disk, server history row, browser log entry).
+  // Returns an error message, or "" when it worked. Does not refresh the list.
+  async function removeItem(item) {
+    const canDeleteFile = item.type === "received" && Boolean(item.filename) && item.fileExists !== false;
     if (canDeleteFile) {
       const response = await fetch("/api/receive/file/" + encodeURIComponent(item.filename), { method: "DELETE" });
       if (!response.ok && response.status !== 404) {
         const data = await parseJsonSafe(response);
-        setNotice(data.error || "Unable to delete the receiver file.", true);
-        return;
+        return data.error || "Unable to delete the receiver file.";
       }
     }
-
-    if (hasLocalEntry) {
+    if (Number.isInteger(item.historyId)) {
+      const response = await fetch("/api/history/" + item.historyId, { method: "DELETE" });
+      if (!response.ok && response.status !== 404) return "Unable to remove the history entry.";
+    }
+    if (Number.isInteger(item.localIndex)) {
       const localItems = getHistory();
       const localIndex = findLocalHistoryIndex(item, localItems);
       if (localIndex >= 0) {
@@ -514,6 +617,65 @@
         setHistory(localItems);
       }
     }
+    return "";
+  }
+
+  async function deleteSelected() {
+    const items = selectedItems();
+    if (!items.length) return;
+    const files = items.filter((item) => item.type === "received" && Boolean(item.filename) && item.fileExists !== false).length;
+    const entries = items.length - files;
+    const parts = [];
+    if (files) parts.push(files + " file" + (files === 1 ? "" : "s") + " from the receiver disk");
+    if (entries) parts.push(entries + " history entr" + (entries === 1 ? "y" : "ies"));
+    const confirmed = await showConfirmModal({
+      title: "Delete " + items.length + " item" + (items.length === 1 ? "" : "s"),
+      message: "Delete " + parts.join(" and ") + "? This cannot be undone.",
+      confirmLabel: "Delete " + items.length,
+    });
+    if (!confirmed) return;
+    els.bulkDeleteBtn.disabled = true;
+    // Local log entries are removed by matching, so later indexes stay valid
+    // when an earlier one goes: newest local entries first keeps it simple.
+    const ordered = [...items].sort((a, b) => (b.localIndex ?? -1) - (a.localIndex ?? -1));
+    let failed = 0;
+    let lastError = "";
+    for (const item of ordered) {
+      const error = await removeItem(item);
+      if (error) { failed += 1; lastError = error; } else { selected.delete(itemKey(item)); }
+    }
+    els.bulkDeleteBtn.disabled = false;
+    await refreshServerFiles({ silent: true });
+    const done = items.length - failed;
+    setNotice(failed
+      ? done + " deleted, " + failed + " failed: " + lastError
+      : done + " item" + (done === 1 ? "" : "s") + " deleted.", failed > 0);
+  }
+
+  async function deleteEntry(index) {
+    const item = viewItems[index];
+    if (!item) return;
+    const canDeleteFile = item.type === "received" && Boolean(item.filename) && item.fileExists !== false;
+    const hasLocalEntry = Number.isInteger(item.localIndex);
+    const hasHistoryEntry = Number.isInteger(item.historyId);
+    const label = item.filename || "this entry";
+    const confirmed = await showConfirmModal({
+      title: canDeleteFile ? "Delete receiver file" : "Remove history entry",
+      message: canDeleteFile
+        ? (hasLocalEntry || hasHistoryEntry
+          ? `Delete "${label}" from disk and remove it from the history?`
+          : `Delete "${label}" from the receiver output directory?`)
+        : `Remove "${label}" from the history list?`,
+      confirmLabel: canDeleteFile ? "Delete file" : "Remove entry",
+    });
+    if (!confirmed) return;
+
+    const error = await removeItem(item);
+    if (error) {
+      setNotice(error, true);
+      return;
+    }
+    selected.delete(itemKey(item));
 
     if (canDeleteFile) {
       await refreshServerFiles({ silent: true });
@@ -521,8 +683,8 @@
       return;
     }
 
+    await refreshServerFiles({ silent: true });
     setNotice("History entry removed.");
-    render();
   }
 
   async function openLocation(index) {
@@ -543,14 +705,16 @@
   });
   els.clearBtn.addEventListener("click", () => {
     showConfirmModal({
-      title: "Clear local history",
-      message: "Clear the local browser history log? Files on disk will not be deleted.",
+      title: "Clear history",
+      message: "Clear the transfer history log? Files on disk will not be deleted.",
       confirmLabel: "Clear log",
-    }).then((confirmed) => {
+    }).then(async (confirmed) => {
       if (!confirmed) return;
+      const response = await fetch("/api/history", { method: "DELETE" }).catch(() => null);
       localStorage.removeItem(STORAGE_KEY);
-      setNotice("Local history cleared.");
-      render();
+      await refreshServerFiles({ silent: true });
+      const ok = Boolean(response && response.ok);
+      setNotice(ok ? "History cleared." : "Browser log cleared; receiver history unavailable.", !ok);
     });
   });
   els.clearFiltersBtn.addEventListener("click", clearFilters);
@@ -571,6 +735,21 @@
     syncControls();
     render();
   });
+
+  els.tbody.addEventListener("change", (event) => {
+    const box = event.target.closest("input[data-select]");
+    if (!box) return;
+    const key = box.closest("tr").dataset.key;
+    if (box.checked) selected.add(key); else selected.delete(key);
+    renderSelection();
+  });
+  els.selectAll.addEventListener("change", () => {
+    if (els.selectAll.checked) viewItems.forEach((item) => selected.add(itemKey(item)));
+    else selected.clear();
+    renderSelection();
+  });
+  els.bulkDownloadBtn.addEventListener("click", downloadSelected);
+  els.bulkDeleteBtn.addEventListener("click", deleteSelected);
 
   els.tbody.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-action]");
@@ -606,7 +785,7 @@
 
   syncControls();
   render();
-  refreshServerFiles({ silent: true });
+  migrateLocalReceived().finally(() => refreshServerFiles({ silent: true }));
   window.setInterval(() => {
     if (document.visibilityState !== "visible") return;
     refreshServerFiles({ silent: true });
