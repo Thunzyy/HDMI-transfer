@@ -458,7 +458,7 @@ class ReceiverWorker(threading.Thread):
         last_waiting_emit = 0.0
         self._sampling = (0, 0, 1.0, 1.0)
         self._publish("status", {
-            "state": "preflight_wait", "message": "Waiting for calibration signal...",
+            "state": "preflight_wait", "message": "Waiting for the sender...",
             "preflight_required": True, "preflight_state": "waiting",
             "preflight_stage": "transfer", "requested_transfer_bpc": selected_bpc,
             "transfer_bpc": None, "calibration_state": "checking",
@@ -477,8 +477,16 @@ class ReceiverWorker(threading.Thread):
             )
             if now - last_waiting_emit >= 1.0:
                 last_waiting_emit = now
+                # A saved geometry is reused as is: fresh frames only confirm it,
+                # nothing is recalibrated. Say so instead of "checking".
+                calibration_saved = any(hint is not None for hint in hints.values())
                 self._publish("status", {
-                    "state": "preflight_wait", "message": "Checking calibration signal...",
+                    "state": "preflight_wait",
+                    "message": (
+                        "Saved calibration ready. Waiting for the sender..."
+                        if calibration_saved else "Waiting for the sender's calibration pattern..."
+                    ),
+                    "calibration_saved": calibration_saved,
                     "frames_captured": frames_captured,
                     "preflight_state": "waiting", "preflight_stage": "transfer",
                     "low_signal_streak": low_signal_streak,

@@ -42,6 +42,7 @@
 .auto-toggle{display:inline-flex;align-items:center;gap:8px;height:30px;padding:0 2px;font-size:13px;font-weight:500;color:var(--fg);cursor:pointer;user-select:none}
 .top-sep{width:1px;height:20px;background:var(--border-strong);margin:0 4px}
 .auto-status{margin-top:8px;font-size:12px;line-height:1.45;color:var(--fg-lighter)}
+.auto-status:empty{display:none}
 .auto-status.armed{color:var(--green)}
 .auto-status.warn{color:var(--yellow)}
 
@@ -220,11 +221,10 @@ body.right-collapsed #panel{display:none}
       <a href="/settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9"/><path d="M17 6h3"/><path d="M4 12h3"/><path d="M11 12h9"/><path d="M4 18h11"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg><span>Settings</span></a>
     </nav>
     <div class="config">
-      <div class="config-section-title">Sender PC</div>
       <div class="config-field">
         <div class="config-head">
-          <label class="config-label" for="senderProfileSelect">Saved PC</label>
-          <span class="help-tip" tabindex="0">?
+          <label class="config-section-title" for="senderProfileSelect">Sender PC</label>
+          <span class="help-tip" tabindex="0" aria-label="About sender PCs">?
             <span class="help-bubble">Each sender PC keeps its own capture settings and calibration. Pick the PC you are sending from. Changing a setting below saves it to that PC.</span>
           </span>
         </div>
@@ -312,7 +312,7 @@ body.right-collapsed #panel{display:none}
           <span class="ui-badge cfg-chip" id="cfgChipMode">Fountain</span>
           <span class="ui-badge cfg-chip" id="cfgChipBpc">2 bpc</span>
         </div>
-        <div class="auto-status" id="autoReceiveStatus" role="status" aria-live="polite">Auto receive is off. Click Start for each file.</div>
+        <div class="auto-status" id="autoReceiveStatus" role="status" aria-live="polite"></div>
       </div>
       <div class="top-btns">
         <label class="auto-toggle" for="autoReceiveSwitch">
@@ -1031,10 +1031,13 @@ body.right-collapsed #panel{display:none}
       const protocol = getDisplayProtocol(d);
       markPreviewHeartbeat();
       setLink(d.state);
-      statusMsg.textContent = d.message || "";
+      // While waiting for the sender, the calibration line below says it all.
+      statusMsg.textContent = d.state === "preflight_wait" ? "" : (d.message || "");
       if (d.calibration_state) {
         const labels = {
-          checking: "Checking saved calibration...",
+          checking: d.calibration_saved
+            ? "Saved calibration ready, no recalibration needed. Waiting for the sender PC."
+            : "Waiting for the sender PC's calibration pattern.",
           calibrating: "Calibrating the current HDMI signal...",
           reused: "Saved calibration verified. Ready for the file.",
           saved: "Calibration saved. Ready for the file.",
@@ -1407,7 +1410,7 @@ body.right-collapsed #panel{display:none}
 
   function renderAuto() {
     autoReceiveSwitch.setAttribute("aria-checked", autoState.enabled ? "true" : "false");
-    let text = "Off. Click Start for each file.";
+    let text = "";
     let tone = "";
     if (autoState.enabled) {
       const p = activeProfile();
