@@ -114,6 +114,20 @@ td.mono{font-family:var(--font-mono);font-size:12px;color:var(--fg-light)}
 .path-text.dim{font-family:var(--font-ui);font-style:italic;direction:ltr}
 
 .actions-col{width:1%;text-align:right}
+/* Row selection for grouped actions */
+.select-col{width:1%;padding-right:0}
+thead th.select-col,tbody td.select-col{padding-left:12px;padding-right:0}
+.select-col input{width:15px;height:15px;margin:0;vertical-align:middle;accent-color:var(--accent);cursor:pointer}
+tbody tr.is-selected{background:var(--accent-dim)}
+tbody tr.is-selected:hover{background:var(--accent-dim)}
+.bulk-bar{
+  display:flex;align-items:center;gap:12px;margin:0 24px 12px;padding:8px 8px 8px 14px;
+  border:1px solid var(--accent-line);border-radius:var(--radius-lg);background:var(--accent-dim);
+  font-size:13px;color:var(--fg);
+}
+.bulk-bar[hidden]{display:none}
+.bulk-count{flex:1;font-variant-numeric:tabular-nums}
+.bulk-count strong{font-weight:600}
 thead th.actions-col{text-align:right}
 .row-actions{display:inline-flex;gap:2px;justify-content:flex-end}
 /* Tooltips open above the icon; the last one is right-aligned so it never runs past the table edge */
@@ -294,10 +308,17 @@ thead th.actions-col{text-align:right}
       </div>
     </section>
 
+    <div class="bulk-bar" id="bulkBar" role="region" aria-label="Selected items" hidden>
+      <span class="bulk-count" id="bulkCount" aria-live="polite"></span>
+      <button class="ui-btn" id="bulkClearBtn" type="button">Clear selection</button>
+      <button class="ui-btn ui-btn-danger" id="bulkDeleteBtn" type="button">Delete selected</button>
+    </div>
+
     <div class="table-wrap" id="tableWrap">
       <table id="historyTable" style="display:none">
         <thead>
           <tr>
+            <th scope="col" class="select-col"><input type="checkbox" id="selectAll" aria-label="Select all shown items"/></th>
             <th scope="col">Date</th>
             <th scope="col">Type</th>
             <th scope="col">File</th>
