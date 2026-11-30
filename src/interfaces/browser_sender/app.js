@@ -222,6 +222,7 @@
   const preflightNameBytes = textEncoder.encode(PREFLIGHT_FILENAME);
   let preflightPayloadPromise = null;
   const receiverStatusRequests = new Set();
+  let lastReceiverStatus = {};
   const FOUNTAIN_RECEIVER_WAIT_POLL_MS = 300;
   const FOUNTAIN_RECEIVER_WAIT_MIN_MS = 30000;
   const TRIAL_PREFLIGHT_TIMEOUT_MS = 12000;
@@ -446,7 +447,7 @@
       `HDMI Transfer · Sender [${status}] ` +
       `f=${state.frame} k=${state.K} ` +
       `inner=${window.innerWidth}x${window.innerHeight} ` +
-      `screen=${window.screenX},${window.screenY}`;
+      `screen=${window.screenX},${window.screenY} pf=${state.preflightFrames}`;
   }
 
   function fmtSize(b) {
@@ -616,7 +617,8 @@
         cache: "no-store", signal: controller.signal,
       });
       if (!response.ok) throw new Error(`Receiver status unavailable (${response.status})`);
-      return await response.json();
+      lastReceiverStatus = await response.json();
+      return lastReceiverStatus;
     } finally {
       window.clearTimeout(timeout);
       receiverStatusRequests.delete(controller);
@@ -738,7 +740,8 @@
 
   async function waitForReceiverCompletion(runId) {
     const deadline = performance.now() + getFountainReceiverWaitMaxMs();
-    while (state.running && state.runId === runId && state.phase === "wait_complete") {
+    while (state.running && state.runId === runId
+        && (state.phase === "wait_complete" || state.phase === "preflight")) {
       try {
         const status = await getReceiverStatus();
         if (!state.running || state.runId !== runId) return false;
@@ -767,7 +770,8 @@
 
     const runId = state.runId;
     const completed = await waitForReceiverCompletion(runId);
-    if (!state.running || state.runId !== runId || state.phase !== "wait_complete") return;
+    if (!state.running || state.runId !== runId
+        || (state.phase !== "wait_complete" && state.phase !== "preflight")) return;
 
     if (completed) {
       stopSending({
@@ -1157,6 +1161,8 @@
       state.lastRenderAt = state.startTime;
       lastFrameTime = 0;
       const receiverConnected = isReceiverApiEnabled();
+      let direct = false;
+      let directBpc = config.bpc;
       if (receiverConnected) {
         try {
           let initialStatus = await getReceiverStatus();
@@ -1167,8 +1173,9 @@
             initialStatus = await armReceiver(runId, { trial: state.trial, calibrateOnly });
             if (!state.running || state.runId !== runId) return;
           }
+          direct = runtimeOptions.senderPc !== null && !calibrateOnly && receiverDirectReady(initialStatus);
           if (!initialStatus.active || initialStatus.preflight_required !== true
-              || initialStatus.preflight_state === "ok") {
+              || (initialStatus.preflight_state === "ok" && !direct)) {
             if (runtimeOptions.senderPc) {
               stopSending({ saveHistory: false, statusText: "Receiver not ready",
                 warningText: "The receiver did not start for this PC. Check that it runs and that its capture card is connected." });
@@ -1196,7 +1203,8 @@
       state.preflightPhase = "transfer";
       state.preflightRenderBpc = config.bpc;
       state.preflightRequestedBpc = config.bpc;
-      statusLabel.textContent = receiverConnected ? "Calibrating" : "Calibration pattern";
+      if (direct) directBpc = Number(lastReceiverStatus.transfer_bpc) || config.bpc;
+      statusLabel.textContent = direct ? "Starting" : receiverConnected ? "Calibrating" : "Calibration pattern";
       configWarningEl.className = "side-note";
       configWarningEl.style.display = "";
       configWarningEl.textContent = receiverConnected
@@ -1204,8 +1212,11 @@
         : calibrateOnly
         ? "Calibrating. When the receiver shows Calibrated, press Enter here."
         : "When the receiver confirms calibration, press Enter to send. No receiver confirmation is available over HDMI alone.";
-      renderLoop(0);
-      const preflight = receiverConnected
+      // Saved calibration on the receiver: no pattern, the data goes out at once.
+      if (!direct) renderLoop(0);
+      const preflight = direct
+        ? { ok: true, transferBpc: directBpc }
+        : receiverConnected
         ? await waitForReceiverPreflight(runId)
         : await waitForOfflineCalibration(runId);
       if (!state.running || state.runId !== runId) return;
@@ -1221,7 +1232,7 @@
         stopSending({ saveHistory: false, statusText: `Calibrated (${config.bpc} bpc)` });
         return;
       }
-      await sleep(PREFLIGHT_SETTLE_MS);
+      if (!direct) await sleep(PREFLIGHT_SETTLE_MS);
       if (!state.running || state.runId !== runId) return;
       state.receiverDrivenFountainStop = receiverConnected
         && config.protocol === "fountain" && config.fountainAutoStop;
@@ -1239,6 +1250,7 @@
         configWarningEl.textContent = "";
       }
       if (!state.raf) renderLoop(0);
+      if (receiverConnected) watchReceiverCalibration(runId);
     };
     const enterFullscreen = !hasFullscreenViewport()
       && typeof document.documentElement.requestFullscreen === "function";
@@ -1256,9 +1268,44 @@
     return runDone;
   }
 
+  // A receiver on a saved calibration is ready without any pattern.
+  function receiverDirectReady(status) {
+    return status.direct_ready === true && status.preflight_state === "ok"
+      && !(Number(status.percent) > 0);
+  }
+
+  async function watchReceiverCalibration(runId) {
+    while (state.running && state.runId === runId) {
+      await sleep(1000);
+      if (!state.running || state.runId !== runId) return;
+      if (state.phase !== "transmitting" && state.phase !== "wait_complete") continue;
+      let status;
+      try { status = await getReceiverStatus(); } catch { continue; }
+      if (!state.running || state.runId !== runId) return;
+      if (status.active !== true || status.preflight_state !== "waiting") continue;
+      const resumePhase = state.phase;
+      state.phase = "preflight";
+      state.preflightFrames = 0;
+      state.preflightRenderBpc = config.bpc;
+      statusLabel.textContent = "Calibrating";
+      statusLabel.style.color = "var(--yellow)";
+      const preflight = await waitForReceiverPreflight(runId);
+      if (!state.running || state.runId !== runId) return;
+      if (!preflight.ok) {
+        stopSending({ saveHistory: false, statusText: "Calibration failed",
+          warningText: "The receiver asked to calibrate again and did not lock on the pattern." });
+        return;
+      }
+      applyNegotiatedTransferBpc(preflight.transferBpc);
+      state.phase = resumePhase;
+      statusLabel.textContent = resumePhase === "wait_complete" ? "Awaiting receiver" : "Transmitting";
+      statusLabel.style.color = resumePhase === "wait_complete" ? "var(--yellow)" : "var(--green)";
+    }
+  }
+
   function receiverReadyForNewTransfer(status) {
     return status.active === true && status.preflight_required === true
-      && status.preflight_state !== "ok"
+      && (status.preflight_state !== "ok" || receiverDirectReady(status))
       && Number(status.sender_profile_id) === Number(runtimeOptions.senderPc.id);
   }
 
@@ -1282,7 +1329,8 @@
     const deadline = performance.now() + 10000;
     while (state.running && state.runId === runId && performance.now() < deadline) {
       const status = await getReceiverStatus();
-      if (status.active && status.preflight_required === true && status.preflight_state !== "ok") {
+      if (status.active && status.preflight_required === true
+          && (status.preflight_state !== "ok" || receiverDirectReady(status))) {
         return status;
       }
       await sleep(150);

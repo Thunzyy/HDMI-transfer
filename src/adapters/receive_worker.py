@@ -50,6 +50,10 @@ log = logging.getLogger(__name__)
 _LOW_SIGNAL_DETECTED_AFTER_S = 1.0
 _RUNTIME_FALLBACK_LOW_SIGNAL_AFTER_S = 2.5
 _RUNTIME_FALLBACK_NO_PROGRESS_AFTER_S = 6.0
+# Direct start on a saved calibration: if a picture keeps arriving but no
+# frame decodes for this long, the saved geometry is stale. Go back to
+# waiting for the calibration pattern.
+_DIRECT_START_STALE_AFTER_S = 20.0
 
 
 class _CaptureFallbackRequested(RuntimeError):
@@ -111,6 +115,8 @@ class ReceiverWorker(threading.Thread):
         # Trial: a test payload sent by "Find best settings". It is decoded and
         # verified like a file, then dropped: no output file, no history entry.
         self._trial = bool(trial)
+        # True while receiving on a saved geometry without a calibration pattern.
+        self._direct_start = False
         # Calibrate only: validate and save the HDMI geometry, report the
         # encoding the sender really uses, then stop without receiving a file.
         self._calibrate_only = bool(calibrate_only)
@@ -174,6 +180,7 @@ class ReceiverWorker(threading.Thread):
             "active_backend": self._active_backend,
             "sender_profile_id": self._sender_profile_id,
             "matched_profile_id": None,
+            "direct_ready": False,
         }
         # Latest frame for MJPEG preview stream
         self._preview_frame: bytes | None = None
@@ -399,7 +406,8 @@ class ReceiverWorker(threading.Thread):
 
         Returns False when calibration was interrupted before it succeeded.
         """
-        if self._require_preflight and not self._wait_for_preflight(cap):
+        if self._require_preflight and not self._start_on_saved_calibration(cap) \
+                and not self._wait_for_preflight(cap):
             return False
         if self._calibrate_only:
             self._finish_calibration()
@@ -409,6 +417,48 @@ class ReceiverWorker(threading.Thread):
             "sequential": self._run_sequential,
         }
         dispatch.get(self._mode, self._run_auto)(cap)
+        return True
+
+    def _start_on_saved_calibration(self, cap) -> bool:
+        """Skip the calibration pattern when this sender PC has a saved geometry.
+
+        The sender can then send data frames at once. Every data frame still
+        carries its own CRC and the file its SHA-256, so a stale geometry only
+        costs time: the fountain loop searches other geometries, and after a
+        long silence it goes back to the calibration pattern.
+        """
+        if (self._force_recalibration or self._calibrate_only or self._sender_profile_id is None
+                or self._mode != "fountain"):
+            return False
+        raw_frame = None
+        while raw_frame is None and not self._stop_event.is_set():
+            ret, frame = cap.read()
+            if ret and frame is not None:
+                raw_frame = frame
+            else:
+                time.sleep(0.001)
+        if raw_frame is None:
+            return False
+        self._maybe_publish_preview(raw_frame)
+        key = self._profile_calibration_key(self._profile, raw_frame.shape, self._sender_profile_id)
+        sampling = self._calibration_store.load(key)
+        if sampling is None:
+            return False
+        bpc = int(self._profile.bits_per_channel)
+        self._sampling = sampling
+        self._calibration_capture_shape = raw_frame.shape[:2]
+        # An offline sender may still show its pattern for a moment: skip it.
+        self._awaiting_payload = True
+        self._calibration_protocol = get_protocol("sequential", profile=self._profile)
+        self._direct_start = True
+        self._publish("status", {
+            "state": "preflight_ok",
+            "message": f"Saved calibration used ({bpc} bpc). Ready for the file.",
+            "preflight_required": True, "preflight_state": "ok", "preflight_stage": "done",
+            "requested_transfer_bpc": bpc, "transfer_bpc": bpc,
+            "calibration_state": "reused", "calibration_reused": True,
+            "calibration_samples": 0, "direct_ready": True,
+        })
         return True
 
     def _finish_calibration(self) -> None:
@@ -594,11 +644,13 @@ class ReceiverWorker(threading.Thread):
         started_at = time.time()
         geometry_candidates = self._build_geometry_candidates(self._profile)
         geometry_cursor = 0
+        picture_since: float | None = None  # first undecoded non-blank frame
 
         self._publish("status", {
             "state": "waiting",
             "message": "Waiting for fountain droplets...",
             "protocol": "fountain",
+            "direct_ready": self._direct_start,
         })
 
         while not self._stop_event.is_set():
@@ -643,6 +695,17 @@ class ReceiverWorker(threading.Thread):
             )
 
             if result is None or not result.is_valid or result.data is None:
+                if self._direct_start and not session.has_progress:
+                    if low_signal_streak:
+                        picture_since = None
+                    elif picture_since is None:
+                        picture_since = now
+                    elif now - picture_since >= _DIRECT_START_STALE_AFTER_S:
+                        if not self._recalibrate_after_stale_start(cap):
+                            return
+                        picture_since = None
+                        started_at = time.time()
+                        continue
                 self._maybe_request_runtime_fallback(
                     protocol_name="fountain",
                     frames_captured=frames_captured,
@@ -676,6 +739,21 @@ class ReceiverWorker(threading.Thread):
             "message": "Stopped by user",
             "frames_captured": frames_captured,
         })
+
+    def _recalibrate_after_stale_start(self, cap) -> bool:
+        """The saved geometry decoded nothing: wait for a calibration pattern."""
+        log.info("Saved calibration decoded nothing for %.0f s; waiting for the pattern",
+                 _DIRECT_START_STALE_AFTER_S)
+        self._direct_start = False
+        self._force_recalibration = True
+        self._awaiting_payload = False
+        self._publish("status", {
+            "state": "preflight_wait",
+            "message": "Nothing decoded with the saved calibration. Calibrating again...",
+            "preflight_required": True, "preflight_state": "waiting",
+            "calibration_state": "calibrating", "direct_ready": False,
+        })
+        return self._wait_for_preflight(cap)
 
     # -- sequential mode -------------------------------------------------
 
