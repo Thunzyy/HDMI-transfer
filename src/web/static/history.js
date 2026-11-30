@@ -52,7 +52,7 @@
     selectAll: document.getElementById("selectAll"),
     bulkBar: document.getElementById("bulkBar"),
     bulkCount: document.getElementById("bulkCount"),
-    bulkClearBtn: document.getElementById("bulkClearBtn"),
+    bulkDownloadBtn: document.getElementById("bulkDownloadBtn"),
     bulkDeleteBtn: document.getElementById("bulkDeleteBtn"),
     filterTags: document.getElementById("filterTags"),
     confirmModal: document.getElementById("confirmModal"),
@@ -372,6 +372,31 @@
     return "f" + (item.filename || "") + ":" + (item.timestamp || 0);
   }
 
+  function canDownloadItem(item) {
+    return item.type === "received" && Boolean(item.filename) && item.fileExists !== false;
+  }
+
+  // One download per file, spaced out: browsers drop clicks that arrive together
+  // (Chrome asks once to allow several downloads from this page).
+  async function downloadSelected() {
+    // Two history rows can point to the same file on disk: fetch it once.
+    const seen = new Set();
+    const items = selectedItems().filter(canDownloadItem)
+      .filter((item) => !seen.has(item.filename) && seen.add(item.filename));
+    els.bulkDownloadBtn.disabled = true;
+    for (const [i, item] of items.entries()) {
+      const link = document.createElement("a");
+      link.href = "/api/receive/download/" + encodeURIComponent(item.filename);
+      link.download = item.filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      if (i < items.length - 1) await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+    els.bulkDownloadBtn.disabled = false;
+    setNotice(items.length + " download" + (items.length === 1 ? "" : "s") + " started.");
+  }
+
   function selectedItems() {
     return viewItems.filter((item) => selected.has(itemKey(item)));
   }
@@ -385,6 +410,10 @@
     els.selectAll.disabled = viewItems.length === 0;
     els.bulkBar.hidden = count === 0;
     els.bulkCount.innerHTML = "<strong>" + count + "</strong> selected";
+    const downloads = selectedItems().filter(canDownloadItem).length;
+    els.bulkDownloadBtn.disabled = downloads === 0;
+    els.bulkDownloadBtn.textContent = downloads && downloads !== count ? "Download " + downloads : "Download";
+    els.bulkDownloadBtn.title = downloads === count ? "" : "Only files still on the receiver disk can be downloaded";
     for (const row of els.tbody.rows) {
       const isSelected = selected.has(row.dataset.key);
       row.classList.toggle("is-selected", isSelected);
@@ -719,7 +748,7 @@
     else selected.clear();
     renderSelection();
   });
-  els.bulkClearBtn.addEventListener("click", () => { selected.clear(); renderSelection(); });
+  els.bulkDownloadBtn.addEventListener("click", downloadSelected);
   els.bulkDeleteBtn.addEventListener("click", deleteSelected);
 
   els.tbody.addEventListener("click", (event) => {
