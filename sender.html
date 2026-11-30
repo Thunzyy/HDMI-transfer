@@ -146,14 +146,24 @@ button:disabled,select:disabled{cursor:not-allowed}
   border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface-100);
 }
 .calibration-controls p{flex:1;margin:0;font-size:13px;line-height:1.5;color:var(--fg-light)}
-#recalibrateBtn,#tuneBtn{
+#recalibrateBtn,.side-btn{
   height:30px;padding:0 12px;border-radius:var(--radius);
   background:var(--surface-200);border:1px solid var(--border-strong);
   color:var(--fg);font:inherit;font-size:13px;font-weight:500;
   transition:background-color .2s var(--ease),border-color .2s var(--ease);
 }
-#recalibrateBtn:hover:not(:disabled),#tuneBtn:hover:not(:disabled){background:var(--surface-300);border-color:var(--border-stronger)}
-#recalibrateBtn:disabled,#tuneBtn:disabled{opacity:.45}
+#recalibrateBtn:hover:not(:disabled),.side-btn:hover:not(:disabled){background:var(--surface-300);border-color:var(--border-stronger)}
+#recalibrateBtn:disabled,.side-btn:disabled{opacity:.45}
+.side-btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg,#0b0d1c)}
+.side-btn.primary:hover:not(:disabled){background:var(--accent);filter:brightness(1.08)}
+.pc-new{display:flex;flex-direction:column;gap:8px}
+.pc-new[hidden]{display:none}
+.pc-new-actions{display:flex;justify-content:flex-end;gap:6px}
+.tune-details summary{cursor:pointer;font-size:12px;color:var(--fg-lighter);padding:2px 0}
+.tune-details summary:hover{color:var(--fg-light)}
+.tune-details[hidden]{display:none}
+.tune-details .tune-results{margin-top:6px}
+.mode-callout[hidden],.calibration-controls[hidden]{display:none}
 .sender-pc{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface-100)}
 .sender-pc[hidden]{display:none}
 .sender-pc .side-label{margin-bottom:0}
@@ -375,21 +385,28 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
 <div id="side">
   <div class="sender-pc" id="senderPcBlock" hidden>
     <div class="side-head">
-      <label class="side-label" for="senderPcSelect">This PC</label>
+      <label class="side-label" for="senderPcSelect">Profile</label>
       <span class="help-tip" tabindex="0">?
-        <span class="help-bubble">The sender PC this page runs on, as saved on the receiver. Its tuned settings are applied here, and Start arms the receiver for it: no Calibrate or Enter needed.</span>
+        <span class="help-bubble">The settings saved on the receiver for this PC. Start uses them and arms the receiver by itself: no Calibrate or Enter needed.</span>
       </span>
     </div>
-    <select class="side-select" id="senderPcSelect"><option value="">Not set (offline sender)</option></select>
+    <select class="side-select" id="senderPcSelect"></select>
+    <form class="pc-new" id="newPcForm" hidden>
+      <input class="side-input" id="newPcName" maxlength="60" required placeholder="Name, for example Work laptop" autocomplete="off" aria-label="New profile name"/>
+      <div class="pc-new-actions">
+        <button class="side-btn" id="newPcCancel" type="button">Cancel</button>
+        <button class="side-btn primary" id="newPcSave" type="submit">Add profile</button>
+      </div>
+    </form>
     <div class="side-note" id="senderPcInfo"></div>
-    <button id="tuneBtn" type="button" disabled>Find best settings</button>
-    <ul class="tune-results" id="tuneResults" aria-live="polite"></ul>
-  </div>
-  <div class="callout">
-    Recommended for most 2-PC setups: Fountain + Balanced + 2 bpc. Switch to Speed only on a dedicated 120/144/240Hz HDMI path.
+    <button class="side-btn" id="tuneBtn" type="button" disabled>Find best settings</button>
+    <details class="tune-details" id="tuneDetails" hidden>
+      <summary>Last measurement</summary>
+      <ul class="tune-results" id="tuneResults" aria-live="polite"></ul>
+    </details>
   </div>
   <div class="callout mode-callout" id="modeCallout">
-    Mode: 2-PC offline sender. No receiver API calls unless you explicitly enable local test mode.
+    Offline: no link to the receiver. Calibrate, then press Enter when the receiver shows Calibrated.
   </div>
   <div>
     <div class="side-head">
@@ -399,8 +416,8 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
       </span>
     </div>
     <select class="side-select" id="protocolSelect" style="width:100%">
-      <option value="fountain" selected>Fountain - recommended default</option>
-      <option value="sequential">Sequential - debug / worst-case path</option>
+      <option value="fountain" selected>Fountain</option>
+      <option value="sequential">Sequential (debug)</option>
     </select>
   </div>
 
@@ -412,23 +429,23 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
       </span>
     </div>
     <select class="side-select" id="bpcSelect" style="width:100%">
-      <option value="1">1 bpc - safest fallback</option>
-      <option value="2">2 bpc - recommended default</option>
-      <option value="3">3 bpc - only if the HDMI path is very clean</option>
+      <option value="1">1 bpc</option>
+      <option value="2">2 bpc</option>
+      <option value="3">3 bpc</option>
     </select>
   </div>
 
   <div>
     <div class="side-head">
-      <div class="side-label">Profile</div>
+      <div class="side-label">Preset</div>
       <span class="help-tip" tabindex="0">?
         <span class="help-bubble">Geometry and target framerate preset. Balanced is the safest default. Speed only helps when the sender output itself is running on a dedicated high-refresh HDMI path.</span>
       </span>
     </div>
     <select class="side-select" id="profileSelect" style="width:100%">
-      <option value="speed">Speed - dedicated 120/144/240Hz HDMI path</option>
-      <option value="balanced" selected>Balanced - recommended for most 2-PC setups</option>
-      <option value="quality">Quality - 4K, slower but cleaner</option>
+      <option value="speed">Speed (120 Hz and up)</option>
+      <option value="balanced" selected>Balanced</option>
+      <option value="quality">Quality (4K)</option>
       <option value="custom">Custom</option>
     </select>
   </div>
@@ -928,6 +945,10 @@ const zipArchive = (() => {
   const senderPcInfo = document.getElementById("senderPcInfo");
   const tuneBtn = document.getElementById("tuneBtn");
   const tuneResults = document.getElementById("tuneResults");
+  const tuneDetails = document.getElementById("tuneDetails");
+  const newPcForm = document.getElementById("newPcForm");
+  const newPcName = document.getElementById("newPcName");
+  const calibrationControls = document.querySelector(".calibration-controls");
 
   const statusLabel = document.getElementById("statusLabel");
   const headerFrames = document.getElementById("headerFrames");
@@ -1198,12 +1219,10 @@ const zipArchive = (() => {
 
   function updateModeCallout() {
     if (!modeCallout) return;
-    if (runtimeOptions.senderPc) {
-      modeCallout.className = "callout mode-callout";
-      modeCallout.textContent =
-        `Connected to the receiver as ${runtimeOptions.senderPc.name}. Start arms the receiver and sends: no Calibrate or Enter needed.`;
-      return;
-    }
+    // With a profile, the profile block says it all; calibration is automatic.
+    modeCallout.hidden = runtimeOptions.senderPc !== null;
+    if (calibrationControls) calibrationControls.hidden = runtimeOptions.senderPc !== null;
+    if (runtimeOptions.senderPc) return;
     if (isReceiverApiEnabled()) {
       modeCallout.className = "callout mode-callout warn";
       modeCallout.textContent =
@@ -1212,7 +1231,7 @@ const zipArchive = (() => {
     }
     modeCallout.className = "callout mode-callout";
     modeCallout.textContent =
-      "Mode: 2-PC offline sender. No receiver API calls unless you explicitly enable local test mode.";
+      "Offline: no link to the receiver. Calibrate, then press Enter when the receiver shows Calibrated.";
   }
 
   function getDisplayedThroughputKbps() {
@@ -2329,15 +2348,10 @@ const zipArchive = (() => {
   }
 
   function describeSenderPc(pc) {
-    if (!pc) {
-      return "Pick this PC to use its saved settings and send without calibrating.";
-    }
-    const fps = pc.fps ? `${pc.fps} fps` : "profile fps";
-    if (!pc.tuned_at) {
-      return `${pc.bpc} bpc · ${fps}. Not tuned yet: Find best settings measures each encoding on this HDMI link (about a minute).`;
-    }
-    const when = new Date(pc.tuned_at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-    return `Tuned ${when}: ${pc.bpc} bpc · ${fps} · ${fmtRate(pc.tuned_kbps)}.`;
+    if (!pc) return "Offline: settings below, calibration confirmed with Enter.";
+    const fps = pc.fps ? `${pc.fps} fps` : "preset rate";
+    if (!pc.tuned_at) return `${pc.bpc} bpc · ${fps} · not measured yet`;
+    return `${pc.bpc} bpc · ${fps} · ${fmtRate(pc.tuned_kbps)}`;
   }
 
   function renderTuneResults(results, bestKey) {
@@ -2360,8 +2374,11 @@ const zipArchive = (() => {
     senderPcInfo.textContent = describeSenderPc(pc);
     if (!state.tuning) {
       const best = pc && pc.tuned_at ? `${pc.bpc}/${pc.fps}` : "";
-      renderTuneResults(pc && Array.isArray(pc.tuning_json) ? pc.tuning_json : [], best);
+      const results = pc && Array.isArray(pc.tuning_json) ? pc.tuning_json : [];
+      renderTuneResults(results, best);
+      tuneDetails.hidden = results.length === 0;
     }
+    tuneBtn.hidden = !pc;
     refreshTuneButton();
     updateModeCallout();
     updateCalibrationHint();
@@ -2399,10 +2416,7 @@ const zipArchive = (() => {
 
   function selectSenderPc(pc) {
     runtimeOptions.senderPc = pc;
-    try {
-      if (pc) localStorage.setItem(SENDER_PC_KEY, String(pc.id));
-      else localStorage.removeItem(SENDER_PC_KEY);
-    } catch {}
+    try { localStorage.setItem(SENDER_PC_KEY, pc ? String(pc.id) : ""); } catch {}
     senderPcSelect.value = pc ? String(pc.id) : "";
     if (pc) applySenderPcSettings(pc);
     refreshSenderPcUi();
@@ -2420,9 +2434,9 @@ const zipArchive = (() => {
 
   function fillSenderPcOptions() {
     senderPcSelect.innerHTML = "";
-    senderPcSelect.add(new Option("Not set (offline sender)", ""));
     senderPcs.forEach((pc) => senderPcSelect.add(new Option(pc.name, String(pc.id))));
-    senderPcSelect.add(new Option("Add this PC...", "__new"));
+    senderPcSelect.add(new Option("New profile...", "__new"));
+    senderPcSelect.add(new Option("Offline (no profile)", ""));
   }
 
   async function loadSenderPcs() {
@@ -2439,15 +2453,27 @@ const zipArchive = (() => {
     senderPcBlock.hidden = false;
     let savedId = null;
     try { savedId = localStorage.getItem(SENDER_PC_KEY); } catch {}
-    selectSenderPc(senderPcById(savedId));
-  }
-
-  async function addThisPc() {
-    const name = (window.prompt("Name of this PC, as the receiver will list it:", "") || "").trim();
-    if (!name) {
-      senderPcSelect.value = runtimeOptions.senderPc ? String(runtimeOptions.senderPc.id) : "";
+    if (savedId === "") {
+      selectSenderPc(null); // Offline was chosen explicitly on this PC.
       return;
     }
+    selectSenderPc(senderPcById(savedId) || senderPcById(body.active_profile_id) || senderPcs[0] || null);
+  }
+
+  function openNewPcForm() {
+    newPcForm.hidden = false;
+    senderPcSelect.disabled = true;
+    newPcName.value = "";
+    newPcName.focus();
+  }
+
+  function closeNewPcForm() {
+    newPcForm.hidden = true;
+    senderPcSelect.disabled = state.running || state.tuning;
+    senderPcSelect.value = runtimeOptions.senderPc ? String(runtimeOptions.senderPc.id) : "";
+  }
+
+  async function addThisPc(name) {
     try {
       // The receiver's capture card that sees this PC: the first one that is a
       // capture card, or the card of the receiver's current sender PC.
@@ -2464,10 +2490,11 @@ const zipArchive = (() => {
       });
       senderPcs.push(created);
       fillSenderPcOptions();
+      newPcForm.hidden = true;
+      senderPcSelect.disabled = false;
       selectSenderPc(created);
     } catch (error) {
-      senderPcSelect.value = runtimeOptions.senderPc ? String(runtimeOptions.senderPc.id) : "";
-      senderPcInfo.textContent = `Could not add this PC: ${error.message}`;
+      senderPcInfo.textContent = `Could not add the profile: ${error.message}`;
     }
   }
 
@@ -2570,6 +2597,8 @@ const zipArchive = (() => {
           continue;
         }
         senderPcInfo.textContent = `Testing ${candidate.bpc} bpc at ${candidate.fps} fps...`;
+        tuneDetails.hidden = false;
+        tuneDetails.open = true;
         renderTuneResults([...results, { bpc: candidate.bpc, fps: candidate.fps, ok: false, reason: "testing" }], "");
         const { ceilingKbps, ...result } = await runTrial(candidate);
         results.push(result);
@@ -2622,8 +2651,17 @@ const zipArchive = (() => {
   }
 
   senderPcSelect.addEventListener("change", () => {
-    if (senderPcSelect.value === "__new") { addThisPc(); return; }
+    if (senderPcSelect.value === "__new") { openNewPcForm(); return; }
     selectSenderPc(senderPcById(senderPcSelect.value));
+  });
+  newPcForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const name = newPcName.value.trim();
+    if (name) addThisPc(name);
+  });
+  document.getElementById("newPcCancel").addEventListener("click", closeNewPcForm);
+  newPcForm.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") { event.stopPropagation(); closeNewPcForm(); }
   });
   tuneBtn.addEventListener("click", () => {
     if (state.tuning) {

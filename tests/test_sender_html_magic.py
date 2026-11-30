@@ -33,7 +33,7 @@ def test_sender_html_defaults_match_python_sender_behavior() -> None:
     assert 'fpsMode: "profile"' in text
     assert 'const APP_SETTINGS_KEY = "hdmi_transfer_settings";' in text
     assert "applySharedAppDefaults()" in text
-    assert "Recommended for most 2-PC setups: Fountain + Balanced + 2 bpc." in text
+    assert "Recommended for most 2-PC setups" not in text  # no standing advice callout
     assert "Speed is capped here; use a dedicated 120Hz+ HDMI path for gains." in text
 
 
@@ -75,8 +75,8 @@ def test_sender_html_defaults_to_offline_two_pc_mode() -> None:
     text = sender_html.read_text(encoding="utf-8")
 
     assert 'id="modeCallout"' in text
-    assert "Mode: 2-PC offline sender." in text
-    assert "No receiver API calls unless you explicitly enable local test mode." in text
+    assert "Offline: no link to the receiver." in text
+    assert "window.prompt" not in text  # no native browser dialogs
     assert "Mode: Local 1-PC test." in text
     assert "Receiver API is enabled for preflight and auto-stop coordination on this machine." in text
     assert "function isReceiverApiEnabled()" in text

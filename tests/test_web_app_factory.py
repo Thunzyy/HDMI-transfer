@@ -50,8 +50,7 @@ def test_sender_routes_serve_standalone_sender_and_wrapper() -> None:
 
     sender = client.get("/sender")
     assert sender.status_code == 200
-    assert b"Default 2-PC sender wrapper" in sender.data
-    assert b"Open this page from the receiver host on the sender PC" in sender.data
+    assert b"Default 2-PC sender wrapper" not in sender.data  # no warning banner over Send
     assert b'<iframe id="sender-frame" src="/sender/app"' in sender.data
     assert b"receiverApi=1" not in sender.data
 
@@ -61,7 +60,6 @@ def test_sender_routes_serve_standalone_sender_and_wrapper() -> None:
 
     sender_page = client.get("/sender/page")
     assert sender_page.status_code == 200
-    assert b"Default 2-PC sender wrapper" in sender_page.data
     assert b'<iframe id="sender-frame" src="/sender/app"' in sender_page.data
     assert b"receiverApi=1" not in sender_page.data
 
