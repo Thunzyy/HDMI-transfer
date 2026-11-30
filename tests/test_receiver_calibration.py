@@ -416,3 +416,37 @@ def test_trial_file_is_verified_but_neither_written_nor_recorded(tmp_path):
     assert not (tmp_path / "out").exists()
     assert history.recorded == []
     assert events.get_nowait()["type"] == "complete"
+
+
+def test_waiting_with_a_saved_calibration_says_no_recalibration_is_needed(tmp_path, monkeypatch):
+    first = worker(tmp_path)
+    assert first._wait_for_preflight(FiniteCapture(first, calibration_frames()))
+
+    clock = iter(1000.0 + 0.6 * i for i in range(1000))
+    monkeypatch.setattr("hdmi_transfer.adapters.receive_worker.time.time", lambda: next(clock))
+    second = worker(tmp_path)
+    events = second.subscribe()
+    blank = np.zeros((160, 160, 3), dtype=np.uint8)
+    second._wait_for_preflight(FiniteCapture(second, [blank] * 6))
+    waiting = []
+    while not events.empty():
+        event = events.get_nowait()
+        if event["data"].get("state") == "preflight_wait" and "calibration_saved" in event["data"]:
+            waiting.append(event["data"])
+    assert waiting[-1]["calibration_saved"] is True
+    assert waiting[-1]["message"] == "Saved calibration ready. Waiting for the sender..."
+    assert "Checking" not in waiting[-1]["message"]
+
+
+def test_waiting_without_a_saved_calibration_asks_for_the_pattern(tmp_path):
+    receiver = worker(tmp_path)
+    events = receiver.subscribe()
+    blank = np.zeros((160, 160, 3), dtype=np.uint8)
+    receiver._wait_for_preflight(FiniteCapture(receiver, [blank] * 3))
+    heartbeat = []
+    while not events.empty():
+        data = events.get_nowait()["data"]
+        if "calibration_saved" in data:
+            heartbeat.append(data)
+    assert heartbeat and heartbeat[0]["calibration_saved"] is False
+    assert heartbeat[0]["message"] == "Waiting for the sender's calibration pattern..."
