@@ -49,6 +49,11 @@
     statTotalLbl: document.getElementById("statTotalLbl"),
     statReceived: document.getElementById("statReceived"),
     statSent: document.getElementById("statSent"),
+    selectAll: document.getElementById("selectAll"),
+    bulkBar: document.getElementById("bulkBar"),
+    bulkCount: document.getElementById("bulkCount"),
+    bulkClearBtn: document.getElementById("bulkClearBtn"),
+    bulkDeleteBtn: document.getElementById("bulkDeleteBtn"),
     filterTags: document.getElementById("filterTags"),
     confirmModal: document.getElementById("confirmModal"),
     confirmModalTitle: document.getElementById("confirmModalTitle"),
@@ -358,6 +363,36 @@
     els.emptySub.textContent = "Adjust the search, filters or period selection. The history exists, but nothing matches the current view.";
   }
 
+  // Selection survives re-renders and filtering; keys identify an item, not a row index.
+  const selected = new Set();
+
+  function itemKey(item) {
+    if (Number.isInteger(item.historyId)) return "h" + item.historyId;
+    if (Number.isInteger(item.localIndex)) return "l" + item.localIndex + ":" + (item.timestamp || 0);
+    return "f" + (item.filename || "") + ":" + (item.timestamp || 0);
+  }
+
+  function selectedItems() {
+    return viewItems.filter((item) => selected.has(itemKey(item)));
+  }
+
+  function renderSelection() {
+    const visibleKeys = new Set(viewItems.map(itemKey));
+    for (const key of [...selected]) if (!visibleKeys.has(key)) selected.delete(key);
+    const count = selected.size;
+    els.selectAll.checked = count > 0 && count === viewItems.length;
+    els.selectAll.indeterminate = count > 0 && count < viewItems.length;
+    els.selectAll.disabled = viewItems.length === 0;
+    els.bulkBar.hidden = count === 0;
+    els.bulkCount.innerHTML = "<strong>" + count + "</strong> selected";
+    for (const row of els.tbody.rows) {
+      const isSelected = selected.has(row.dataset.key);
+      row.classList.toggle("is-selected", isSelected);
+      const box = row.querySelector("input[data-select]");
+      if (box) box.checked = isSelected;
+    }
+  }
+
   function renderRows() {
     els.tbody.innerHTML = "";
     for (const [index, item] of viewItems.entries()) {
@@ -385,7 +420,9 @@
       actionButtons.push(`<button class="icon-btn is-danger" data-action="delete" data-index="${index}" type="button" data-tooltip="${escapeHtml(deleteLabel)}" aria-label="${escapeHtml(deleteLabel)}: ${fileLabel}">${canDeleteFile ? ICONS.trash : ICONS.remove}</button>`);
 
       const row = document.createElement("tr");
+      row.dataset.key = itemKey(item);
       row.innerHTML = `
+        <td class="select-col"><input type="checkbox" data-select aria-label="Select ${fileLabel}"/></td>
         <td class="mono">${escapeHtml(dateText)}</td>
         <td>
           <div class="type-cell"><span class="type-dot ${typeClass}" aria-hidden="true"></span>${escapeHtml(typeLabel(item.type))}</div>
@@ -433,12 +470,14 @@
       els.table.style.display = "none";
       els.emptyState.style.display = "";
       els.tbody.innerHTML = "";
+      renderSelection();
       return;
     }
 
     els.table.style.display = "";
     els.emptyState.style.display = "none";
     renderRows();
+    renderSelection();
   }
 
   function applyControlChange() {
@@ -526,6 +565,64 @@
     setHistory(getHistory().filter((item) => !(item && item.type === "received")));
   }
 
+  // Deletes one item (file on disk, server history row, browser log entry).
+  // Returns an error message, or "" when it worked. Does not refresh the list.
+  async function removeItem(item) {
+    const canDeleteFile = item.type === "received" && Boolean(item.filename) && item.fileExists !== false;
+    if (canDeleteFile) {
+      const response = await fetch("/api/receive/file/" + encodeURIComponent(item.filename), { method: "DELETE" });
+      if (!response.ok && response.status !== 404) {
+        const data = await parseJsonSafe(response);
+        return data.error || "Unable to delete the receiver file.";
+      }
+    }
+    if (Number.isInteger(item.historyId)) {
+      const response = await fetch("/api/history/" + item.historyId, { method: "DELETE" });
+      if (!response.ok && response.status !== 404) return "Unable to remove the history entry.";
+    }
+    if (Number.isInteger(item.localIndex)) {
+      const localItems = getHistory();
+      const localIndex = findLocalHistoryIndex(item, localItems);
+      if (localIndex >= 0) {
+        localItems.splice(localIndex, 1);
+        setHistory(localItems);
+      }
+    }
+    return "";
+  }
+
+  async function deleteSelected() {
+    const items = selectedItems();
+    if (!items.length) return;
+    const files = items.filter((item) => item.type === "received" && Boolean(item.filename) && item.fileExists !== false).length;
+    const entries = items.length - files;
+    const parts = [];
+    if (files) parts.push(files + " file" + (files === 1 ? "" : "s") + " from the receiver disk");
+    if (entries) parts.push(entries + " history entr" + (entries === 1 ? "y" : "ies"));
+    const confirmed = await showConfirmModal({
+      title: "Delete " + items.length + " item" + (items.length === 1 ? "" : "s"),
+      message: "Delete " + parts.join(" and ") + "? This cannot be undone.",
+      confirmLabel: "Delete " + items.length,
+    });
+    if (!confirmed) return;
+    els.bulkDeleteBtn.disabled = true;
+    // Local log entries are removed by matching, so later indexes stay valid
+    // when an earlier one goes: newest local entries first keeps it simple.
+    const ordered = [...items].sort((a, b) => (b.localIndex ?? -1) - (a.localIndex ?? -1));
+    let failed = 0;
+    let lastError = "";
+    for (const item of ordered) {
+      const error = await removeItem(item);
+      if (error) { failed += 1; lastError = error; } else { selected.delete(itemKey(item)); }
+    }
+    els.bulkDeleteBtn.disabled = false;
+    await refreshServerFiles({ silent: true });
+    const done = items.length - failed;
+    setNotice(failed
+      ? done + " deleted, " + failed + " failed: " + lastError
+      : done + " item" + (done === 1 ? "" : "s") + " deleted.", failed > 0);
+  }
+
   async function deleteEntry(index) {
     const item = viewItems[index];
     if (!item) return;
@@ -544,31 +641,12 @@
     });
     if (!confirmed) return;
 
-    if (canDeleteFile) {
-      const response = await fetch("/api/receive/file/" + encodeURIComponent(item.filename), { method: "DELETE" });
-      if (!response.ok && response.status !== 404) {
-        const data = await parseJsonSafe(response);
-        setNotice(data.error || "Unable to delete the receiver file.", true);
-        return;
-      }
+    const error = await removeItem(item);
+    if (error) {
+      setNotice(error, true);
+      return;
     }
-
-    if (hasHistoryEntry) {
-      const response = await fetch("/api/history/" + item.historyId, { method: "DELETE" });
-      if (!response.ok && response.status !== 404) {
-        setNotice("Unable to remove the history entry.", true);
-        return;
-      }
-    }
-
-    if (hasLocalEntry) {
-      const localItems = getHistory();
-      const localIndex = findLocalHistoryIndex(item, localItems);
-      if (localIndex >= 0) {
-        localItems.splice(localIndex, 1);
-        setHistory(localItems);
-      }
-    }
+    selected.delete(itemKey(item));
 
     if (canDeleteFile) {
       await refreshServerFiles({ silent: true });
@@ -628,6 +706,21 @@
     syncControls();
     render();
   });
+
+  els.tbody.addEventListener("change", (event) => {
+    const box = event.target.closest("input[data-select]");
+    if (!box) return;
+    const key = box.closest("tr").dataset.key;
+    if (box.checked) selected.add(key); else selected.delete(key);
+    renderSelection();
+  });
+  els.selectAll.addEventListener("change", () => {
+    if (els.selectAll.checked) viewItems.forEach((item) => selected.add(itemKey(item)));
+    else selected.clear();
+    renderSelection();
+  });
+  els.bulkClearBtn.addEventListener("click", () => { selected.clear(); renderSelection(); });
+  els.bulkDeleteBtn.addEventListener("click", deleteSelected);
 
   els.tbody.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-action]");
