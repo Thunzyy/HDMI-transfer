@@ -232,12 +232,20 @@ button:disabled,select:disabled{cursor:not-allowed}
 .callout.mode-callout{background:var(--green-dim);border-color:var(--green-line)}
 .callout.mode-callout.warn{background:var(--yellow-dim);border-color:var(--yellow-line)}
 
-.side-stats{display:flex;flex-direction:column;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface-100);overflow:hidden}
-.ss{display:flex;justify-content:space-between;align-items:baseline;padding:7px 12px}
-.ss + .ss{border-top:1px solid var(--border-muted)}
-.ss-label{font-size:12.5px;color:var(--fg-lighter)}
-.ss-val{font-size:13px;font-weight:600;color:var(--fg);font-variant-numeric:tabular-nums;font-family:var(--font-mono)}
-.ss-val.dim{color:var(--fg-light);font-weight:400;font-family:var(--font-ui)}
+/* Signal and Session: same label/value rows as the receiver's status panel */
+.side-section{border-top:1px solid var(--border);padding-top:14px}
+.side-section-title{
+  display:flex;justify-content:space-between;align-items:baseline;gap:8px;
+  margin:0 0 6px;font-size:12px;font-weight:600;color:var(--fg-light);
+}
+.m-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:4px 0}
+.m-row[hidden]{display:none}
+.m-label{font-size:12.5px;color:var(--fg-lighter);flex-shrink:0}
+.m-value{font-size:12px;font-weight:500;color:var(--fg);font-family:var(--font-mono);font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.session-status{font-size:12px;font-weight:500;color:var(--fg)}
+.session-status.dim{color:var(--fg-lighter)}
+.side-note.hint{margin:6px 0 0;color:var(--yellow)}
+.side-note.hint[hidden]{display:none}
 
 .adv-toggle{
   display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px 0 6px;margin-left:-6px;border-radius:var(--radius);
@@ -523,23 +531,25 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
     </div>
   </div>
 
-  <div class="side-sep"></div>
-
-  <div class="side-note ok" id="detectedHz">Detecting refresh rate...</div>
-  <div class="side-note" id="derivedStats"></div>
+  <section class="side-section" aria-labelledby="signalTitle">
+    <h2 class="side-section-title" id="signalTitle">Signal</h2>
+    <div class="m-row"><span class="m-label">Monitor</span><span class="m-value" id="statMonitor">--</span></div>
+    <div class="m-row"><span class="m-label">Grid</span><span class="m-value" id="statGrid">--</span></div>
+    <div class="m-row"><span class="m-label">Per frame</span><span class="m-value" id="statFrame">--</span></div>
+    <div class="m-row"><span class="m-label">Max rate</span><span class="m-value" id="statRate">--</span></div>
+    <div class="m-row" id="statTargetRow" hidden><span class="m-label" id="statTargetLabel">Target</span><span class="m-value" id="statTarget">--</span></div>
+    <p class="side-note hint" id="detectedHz" hidden></p>
+  </section>
 
   <div style="flex:1"></div>
 
-  <div>
-    <div class="side-label">Session</div>
-    <div class="side-stats">
-      <div class="ss"><span class="ss-label">Status</span><span class="ss-val dim" id="statusLabel">Idle</span></div>
-      <div class="ss"><span class="ss-label">Frames</span><span class="ss-val" id="headerFrames">0</span></div>
-      <div class="ss"><span class="ss-label">Chunks</span><span class="ss-val" id="headerK">--</span></div>
-      <div class="ss"><span class="ss-label">Elapsed</span><span class="ss-val" id="headerTime">00:00</span></div>
-      <div class="ss"><span class="ss-label">FPS</span><span class="ss-val dim" id="headerFps">--</span></div>
-    </div>
-  </div>
+  <section class="side-section" aria-labelledby="sessionTitle">
+    <h2 class="side-section-title" id="sessionTitle">Session <span class="session-status dim" id="statusLabel">Idle</span></h2>
+    <div class="m-row"><span class="m-label">Frames</span><span class="m-value" id="headerFrames">0</span></div>
+    <div class="m-row"><span class="m-label">Chunks</span><span class="m-value" id="headerK">--</span></div>
+    <div class="m-row"><span class="m-label">Elapsed</span><span class="m-value" id="headerTime">00:00</span></div>
+    <div class="m-row"><span class="m-label">FPS</span><span class="m-value" id="headerFps">--</span></div>
+  </section>
 </div>
 
 <!-- Canvas (fullscreen only) -->
@@ -942,7 +952,13 @@ const zipArchive = (() => {
   const manualFpsInput = document.getElementById("manualFpsInput");
   const manualRow = document.getElementById("manualRow");
   const detectedHzEl = document.getElementById("detectedHz");
-  const derivedStatsEl = document.getElementById("derivedStats");
+  const statMonitor = document.getElementById("statMonitor");
+  const statGrid = document.getElementById("statGrid");
+  const statFrame = document.getElementById("statFrame");
+  const statRate = document.getElementById("statRate");
+  const statTargetRow = document.getElementById("statTargetRow");
+  const statTargetLabel = document.getElementById("statTargetLabel");
+  const statTarget = document.getElementById("statTarget");
   const configWarningEl = document.getElementById("configWarning");
   const modeCallout = document.getElementById("modeCallout");
   const advToggle = document.getElementById("advToggle");
@@ -955,7 +971,6 @@ const zipArchive = (() => {
   const tuneDetails = document.getElementById("tuneDetails");
   const newPcForm = document.getElementById("newPcForm");
   const newPcName = document.getElementById("newPcName");
-  const calibrationControls = document.querySelector(".calibration-controls");
 
   const statusLabel = document.getElementById("statusLabel");
   const headerFrames = document.getElementById("headerFrames");
@@ -1204,31 +1219,26 @@ const zipArchive = (() => {
     return (b / 1048576).toFixed(2) + " MB";
   }
 
+  // The monitor rate sits in the Signal rows; the note below them only
+  // appears when that rate limits what the chosen settings ask for.
   function updateRefreshRateHint() {
     const detected = Number(config.detectedHz || 0);
     const target = Number(getEffectiveFps() || 0);
-    if (detected > 0) {
-      if (config.profileName === "speed" && detected < 120) {
-        detectedHzEl.textContent =
-          `Monitor: ${detected} Hz detected. Speed is capped here; use a dedicated 120Hz+ HDMI path for gains.`;
-        return;
-      }
-      if (target > detected) {
-        detectedHzEl.textContent =
-          `Monitor: ${detected} Hz detected. Effective sender FPS is capped by this path.`;
-        return;
-      }
-      detectedHzEl.textContent = `Monitor: ${detected} Hz detected`;
-      return;
+    statMonitor.textContent = detected > 0 ? `${detected} Hz` : "measuring...";
+    let hint = "";
+    if (detected > 0 && config.profileName === "speed" && detected < 120) {
+      hint = `Speed needs a 120 Hz or faster output; this one runs at ${detected} Hz.`;
+    } else if (detected > 0 && target > detected) {
+      hint = `Frames are capped at ${detected} fps by this output.`;
     }
-    detectedHzEl.textContent = "Detecting refresh rate...";
+    detectedHzEl.textContent = hint;
+    detectedHzEl.hidden = !hint;
   }
 
   function updateModeCallout() {
     if (!modeCallout) return;
     // With a profile, the profile block says it all; calibration is automatic.
     modeCallout.hidden = runtimeOptions.senderPc !== null;
-    if (calibrationControls) calibrationControls.hidden = runtimeOptions.senderPc !== null;
     if (runtimeOptions.senderPc) return;
     if (isReceiverApiEnabled()) {
       modeCallout.className = "callout mode-callout warn";
@@ -1251,21 +1261,24 @@ const zipArchive = (() => {
 
   function updateDerivedStats() {
     const fps = getEffectiveFps();
-    const kbps = getDisplayedThroughputKbps().toFixed(1);
-    let extra = "";
+    const kbps = getDisplayedThroughputKbps();
+    statGrid.textContent = `${config.cols} × ${config.rows}`;
+    statFrame.textContent = fmtSize(config.payloadSize);
+    statRate.textContent = kbps >= 1024 ? `${(kbps / 1024).toFixed(2)} MB/s` : `${Math.round(kbps)} KB/s`;
+    let targetLabel = "";
+    let targetValue = "";
     if (config.protocol === "fountain" && state.K > 0) {
-      if (config.fountainAutoStop && state.fountainTargetFrames > 0) {
-        const target = state.fountainTargetFrames;
-        extra = `<br>Target droplets: ${target} (${config.fountainRedundancy.toFixed(2)}x K)`;
-      } else {
-        extra = "<br>Target droplets: manual stop (loop)";
-      }
+      targetLabel = "Droplets";
+      targetValue = config.fountainAutoStop && state.fountainTargetFrames > 0
+        ? `${state.fountainTargetFrames} (${config.fountainRedundancy.toFixed(2)}× K)`
+        : "until stopped";
     } else if (config.protocol === "sequential" && config.sequentialRedundancy > 1) {
-      extra = `<br>Frame repeat: ${config.sequentialRedundancy}x`;
+      targetLabel = "Repeat";
+      targetValue = `${config.sequentialRedundancy}×`;
     }
-    derivedStatsEl.innerHTML =
-      `${config.cols}x${config.rows} blocks &middot; ${config.payloadSize} B/frame<br>` +
-      `~${kbps} KB/s throughput${extra}`;
+    statTargetRow.hidden = !targetLabel;
+    statTargetLabel.textContent = targetLabel;
+    statTarget.textContent = targetValue;
     hudFps.textContent = fps;
     headerFps.textContent = fps;
     updateRefreshRateHint();
@@ -1377,7 +1390,7 @@ const zipArchive = (() => {
   function updateCalibrationHint() {
     if (runtimeOptions.senderPc) {
       calibrationHint.textContent =
-        "Connected: Start arms the receiver, which checks the signal by itself before the file.";
+        "Calibration runs by itself before each file. Calibrate checks the signal now and saves the encoding to this profile.";
       return;
     }
     calibrationHint.textContent = isReceiverApiEnabled()

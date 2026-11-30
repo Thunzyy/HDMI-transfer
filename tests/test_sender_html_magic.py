@@ -34,7 +34,7 @@ def test_sender_html_defaults_match_python_sender_behavior() -> None:
     assert 'const APP_SETTINGS_KEY = "hdmi_transfer_settings";' in text
     assert "applySharedAppDefaults()" in text
     assert "Recommended for most 2-PC setups" not in text  # no standing advice callout
-    assert "Speed is capped here; use a dedicated 120Hz+ HDMI path for gains." in text
+    assert "Speed needs a 120 Hz or faster output" in text
 
 
 def test_sender_html_contains_preflight_handshake_logic() -> None:
