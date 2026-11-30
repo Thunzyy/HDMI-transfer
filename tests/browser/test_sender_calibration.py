@@ -402,4 +402,5 @@ def test_find_best_settings_measures_candidates_and_saves_the_fastest(browser):
     wait.until(lambda d: d.execute_script("return document.getElementById('tuneBtn').textContent")
                == "Find best settings")
     assert browser.execute_script("return document.getElementById('bpcSelect').value") == "2"
-    assert "Tuned" in browser.execute_script("return document.getElementById('senderPcInfo').textContent")
+    summary = browser.execute_script("return document.getElementById('senderPcInfo').textContent")
+    assert summary.startswith("2 bpc") and summary.endswith("1000 KB/s")
