@@ -5,5 +5,5 @@ if ! command -v uv >/dev/null 2>&1; then
   exit 1
 fi
 cd "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
-uv sync --locked --extra web
+uv sync --locked --extra web --quiet
 exec uv run --no-sync hdmi-web "$@"
