@@ -38,8 +38,13 @@ flowchart TD
     Worker --> Calib[("calibration.json\nCalibrationStore")]
     Worker --> RS["ReceiveSession\nprotocol detection + reconstruction"]
     RS --> Files[("received_files/")]
+    Worker --> History[("history.sqlite3\nHistoryStore")]
     Web["Flask app\nroutes + preview stream"] --> CM
     Web --> RS
+    Web --> Profiles[("profiles.sqlite3\nProfileStore")]
+    Auto["AutoReceiveSupervisor\nbackground thread"] -->|"arms one worker per file"| Worker
+    Profiles --> Auto
+    Sender -->|"HTTP: sender PCs, arm, status"| Web
     CLIRecv["hdmi-recv"] --> Worker
     Settings[("settings.json\nCLI consoles")] --> CLISend
     Settings --> CLIRecv
@@ -79,6 +84,67 @@ progress snapshots are rate-limited, and JPEG previews are produced only while a
 viewer is connected. See [calibration](calibration.md) for offline confirmation,
 stored state and forced recalibration.
 
+Each completed reception is recorded in `HistoryStore` by the worker, except
+trials and a file identical to the previous one (same name, size and SHA-256),
+which is published as `duplicate` and not written again.
+
+## Sender PCs and auto receive
+
+Design: [2026-11-26 receiver profiles and auto receive](superpowers/specs/2026-11-26-receiver-profiles-auto-design.md)
+(plan in `docs/superpowers/plans/`). The web receiver only; `hdmi-recv` keeps
+working without profiles.
+
+- **Sender PC profile** (`adapters/profile_store.ProfileStore`): one row per
+  sending computer with capture device (name, index as fallback), transfer
+  profile, mode, bpc, preview quality and optional fps. The store also keeps two
+  receiver-wide values: the active profile and the auto receive switch.
+- **Calibration per sender PC**: `calibration_key(..., sender_profile=id)` adds
+  the profile to the key; without a profile the key is unchanged. At preflight
+  the worker tries the active profile's hint, then the other profiles on the
+  same capture device (`matching_profile_ids`), then a full calibration. A hint
+  is still only a first candidate validated on fresh frames. If another
+  profile's hint matches, the worker reports `matched_profile_id` and the
+  supervisor makes it the active profile. Deleting a profile removes its
+  calibration entries.
+- **Find best settings** (browser sender, `tuneBtn` in `app.js`): sends several
+  `trial` payloads that the receiver decodes and checks but neither saves nor
+  records in history, then writes the best setup into the profile (`bpc`,
+  `fps`, `tuned_at`, `tuned_kbps`, `tuning_json`).
+- **Auto receive** (`application/auto_receive.AutoReceiveSupervisor`): a daemon
+  thread started by `create_app` (not when `runtime=False`). Every 0.5 s, if the
+  switch is on, a profile is active and no worker runs, it arms a worker with
+  the profile's saved settings through `start_worker_for_profile` (same code as
+  `/api/receive/start`; a manual Start or Recalibrate wins). After `complete` it
+  re-arms 1 s later; any other end counts as a failure and 3 in a row pause auto
+  receive. A manual Stop pauses it; the pause lives in memory only. The switch
+  survives a restart, so the web server then holds the capture card.
+
+```mermaid
+sequenceDiagram
+    participant UI as Receiver UI / browser sender
+    participant API as Flask routes
+    participant Sup as AutoReceiveSupervisor
+    participant W as ReceiverWorker
+    participant Cal as CalibrationStore
+    participant DB as ProfileStore / HistoryStore
+    UI->>API: POST /api/sender-profiles/{id}/activate
+    UI->>API: POST /api/receive/auto {enabled: true}
+    API->>DB: active profile, auto_receive = on
+    loop every 0.5 s
+        Sup->>DB: auto on? active profile?
+        Sup->>W: start_worker_for_profile(profile)
+    end
+    W->>Cal: hints: active profile, then same-device profiles
+    W->>W: validate 3 fresh calibration frames
+    W->>Cal: save sampling under matched profile
+    W-->>Sup: matched_profile_id (if another PC)
+    Sup->>DB: set active profile
+    W->>W: receive and reconstruct one file
+    W->>DB: record_received (not trial, not duplicate)
+    W-->>UI: complete event
+    Sup->>W: re-arm after 1 s
+```
+
 ## Persistent state
 
 - `HDMI_TRANSFER_STATE_DIR` (default `~/.hdmi-transfer`) holds `settings.json`
@@ -87,17 +153,93 @@ stored state and forced recalibration.
   `calibration.json` (`adapters.calibration_store`, versioned, at most 64 entries
   keyed by a hash of device, source, backend, profile and capture shape). Both
   files are replaced atomically; calibration entries are hints that are always
-  revalidated against live frames.
+  revalidated against live frames. An entry saved for a sender PC records its
+  `sender_profile` id.
+- The same directory holds two SQLite files used by the web receiver, both best
+  effort (a broken database logs a warning and never blocks a transfer):
+  `history.sqlite3` (`adapters.history_store`, created on first write; the
+  history page can import entries kept by older browser versions through
+  `/api/history/import`) and `profiles.sqlite3` (`adapters.profile_store`;
+  columns added later are created by `ALTER TABLE` on open).
 - Received files are written to `received_files/` (configurable output).
 - In Docker, `compose.yaml` mounts the `received-files` and `calibration-state`
   volumes on `/app/received_files` and `/app/state`, and sets
   `HDMI_TRANSFER_STATE_DIR=/app/state`.
 
+```mermaid
+erDiagram
+    profiles {
+        INTEGER id PK
+        TEXT name "unique, case-insensitive"
+        TEXT device_name
+        INTEGER device_index
+        TEXT profile "speed | balanced | quality"
+        TEXT mode "fountain | sequential | auto"
+        INTEGER bpc "1-3"
+        INTEGER preview_quality
+        INTEGER fps
+        REAL tuned_at
+        REAL tuned_kbps
+        TEXT tuning_json
+        REAL created_at
+        REAL updated_at
+    }
+    state {
+        TEXT key PK "active_profile_id, auto_receive"
+        TEXT value
+    }
+    transfers {
+        INTEGER id PK
+        TEXT type "received"
+        TEXT filename
+        INTEGER size
+        REAL duration_s
+        REAL speed_bps
+        INTEGER success
+        TEXT protocol
+        TEXT system_path
+        INTEGER timestamp_ms "unique with filename"
+    }
+    calibration_entry {
+        TEXT key PK "hash incl. sender_profile"
+        INTEGER sender_profile
+    }
+    profiles ||--o{ calibration_entry : "calibration.json"
+    state }o--o| profiles : "active_profile_id"
+```
+
+`profiles` and `state` live in `profiles.sqlite3`, `transfers` in
+`history.sqlite3`; `calibration_entry` is a JSON entry, not a table.
+
 ## Web application
 
-- `hdmi_transfer.interfaces.web.app_factory.create_app` creates the Flask application.
-- `routes_devices.py`, `routes_receive.py` and `routes_files.py` define HTTP routes.
+- `hdmi_transfer.interfaces.web.app_factory.create_app` creates the Flask
+  application, the `HistoryStore`, the `ProfileStore` and the auto receive
+  supervisor.
+- Pages: `/` (receiver), `/history`, `/settings` (sender PCs card), `/sender`,
+  `/sender/app` (generated sender), `/sender/test`.
+- `routes_devices.py`, `routes_receive.py`, `routes_files.py`,
+  `routes_history.py` (`GET|DELETE /api/history`, `DELETE /api/history/<id>`,
+  `POST /api/history/import`) and `routes_profiles.py`
+  (`GET|POST /api/sender-profiles`, `PUT|DELETE /api/sender-profiles/<id>`,
+  `POST /api/sender-profiles/<id>/activate`, `POST /api/sender-profiles/active`,
+  `GET|POST /api/receive/auto`) define HTTP routes.
 - `preview_stream.py` belongs to the interface layer because it serves an HTTP stream; it uses `CaptureManager` for capture.
+- `python -m hdmi_transfer.web` listens on `0.0.0.0` by default so the sender
+  PC can open `/sender` from the LAN (`--host 127.0.0.1` keeps it local);
+  `web/banner.py` and `web/network.py` print the local and LAN addresses. The
+  Docker compose file still binds `127.0.0.1` unless `HDMI_BIND_ADDRESS` is set.
+
+## To check
+
+- The HTTP API has no authentication. With the default `0.0.0.0` bind, anyone
+  on the LAN can read or delete the history, edit sender PCs, toggle auto
+  receive and download received files. Fine on a trusted network; worth a
+  sentence in the README or a token if the receiver runs elsewhere.
+- With auto receive on, the web server keeps the capture card open; the CLI
+  `hdmi-recv` cannot use it at the same time.
+- The spec named the routes `/api/profiles`; the code uses
+  `/api/sender-profiles`. This document follows the code.
 
 ## Quality checks
 
