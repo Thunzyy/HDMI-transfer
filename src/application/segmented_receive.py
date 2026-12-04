@@ -1,0 +1,335 @@
+"""Segmented (v3) receive state machine.
+
+Each segment is fountain-decoded on its own, checked against its SHA-256
+(``unwrap_segment``) and handed to a segment store that keeps progress on
+disk.  The store is reached only through :class:`SegmentStorePort`, so this
+layer never imports adapters; any exception a store call raises (no space,
+unsafe manifest path, header mismatch, I/O) becomes an ``error`` status and
+the transfer id is ignored for the rest of the session.
+"""
+
+from __future__ import annotations
+
+import time
+from collections import OrderedDict
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Protocol
+
+from hdmi_transfer.application.events import ReceiveEvent
+from hdmi_transfer.core.protocols.fountain import FountainDecoder
+from hdmi_transfer.core.protocols.segmented import (
+    DataFrameHeader,
+    SegmentedFrame,
+    TransferHeader,
+    segment_k,
+    unwrap_segment,
+)
+
+MAX_LIVE_DECODERS = 2
+MAX_HELD_SEGMENTS = 2
+
+
+class FinalizedTransferPort(Protocol):
+    save_path: str
+    name: str
+    size: int
+    sha256: str
+    is_folder: bool
+    file_count: int
+
+
+class PartialTransferPort(Protocol):
+    header: TransferHeader
+
+    @property
+    def done(self) -> frozenset[int]: ...
+
+    def write_segment(self, index: int, content: bytes) -> None: ...
+
+    def is_complete(self) -> bool: ...
+
+    def next_missing(self) -> int | None: ...
+
+    def finalize(self) -> FinalizedTransferPort: ...
+
+
+class SegmentStorePort(Protocol):
+    """What the receiver needs from the on-disk segment store."""
+
+    def open(self, header: TransferHeader) -> PartialTransferPort: ...
+
+    def find(self, transfer_id: int) -> PartialTransferPort | None: ...
+
+
+@dataclass
+class _LiveDecoder:
+    decoder: FountainDecoder
+    seen_seeds: set[int] = field(default_factory=set)
+
+
+@dataclass(frozen=True)
+class _HeldSegment:
+    content: bytes
+    segment_count: int
+    segment_size: int
+
+
+def _hex(transfer_id: int) -> str:
+    return f"{transfer_id:016x}"
+
+
+def _segment_length(header: TransferHeader, index: int) -> int:
+    return min(header.segment_size, header.total_size - index * header.segment_size)
+
+
+class SegmentedReceive:
+    """Turns parsed v3 frames into store writes and receive events."""
+
+    def __init__(
+        self,
+        store: SegmentStorePort,
+        *,
+        is_completed: Callable[[int], bool] = lambda _id: False,
+        progress_due: Callable[[bool], bool],
+    ) -> None:
+        self._store = store
+        self._is_completed = is_completed
+        self._progress_due = progress_due
+        self._partials: dict[int, PartialTransferPort] = {}
+        self._ignored: set[int] = set()
+        # Done sets of partials found on disk before their header arrived.
+        self._known_done: dict[int, frozenset[int]] = {}
+        self._decoders: OrderedDict[tuple[int, int], _LiveDecoder] = OrderedDict()
+        self._held: OrderedDict[tuple[int, int], _HeldSegment] = OrderedDict()
+        self._current: tuple[int, int] | None = None
+        self._started_at: float | None = None
+        self._bytes_written = 0
+        self.skipped_frames = 0
+
+    @property
+    def live_segments(self) -> list[tuple[int, int]]:
+        """(transfer_id, segment_index) of live decoders, oldest first."""
+        return list(self._decoders)
+
+    @property
+    def has_progress(self) -> bool:
+        return bool(self._partials or self._decoders or self._held)
+
+    def feed(self, frame: SegmentedFrame) -> list[ReceiveEvent]:
+        if self._started_at is None:
+            self._started_at = time.monotonic()
+        if frame.kind == "header" and frame.header is not None:
+            return self._on_header(frame.header)
+        if frame.kind == "data" and frame.data is not None:
+            return self._on_data(frame.data, frame.payload)
+        return []
+
+    # -- header ---------------------------------------------------------
+    def _on_header(self, header: TransferHeader) -> list[ReceiveEvent]:
+        tid = header.transfer_id
+        if tid in self._ignored or tid in self._partials:
+            return []
+        if self._is_completed(tid):
+            self._ignore(tid)
+            return [ReceiveEvent(kind="status", data={
+                "state": "already_received",
+                "transfer_id": _hex(tid),
+                "name": header.name,
+                "message": f"Already received: {header.name}",
+            })]
+        try:
+            partial = self._store.open(header)
+        except Exception as exc:  # noqa: BLE001 - any store failure stops this id
+            return [self._fail(tid, header.name, exc)]
+        self._partials[tid] = partial
+        self._known_done.pop(tid, None)
+
+        events = [ReceiveEvent(kind="status", data={
+            "state": "receiving",
+            "message": (
+                f"Receiving {header.name}: segment "
+                f"{len(partial.done)} / {header.segment_count} done"
+            ),
+            **self._summary(partial),
+        })]
+        for key in [k for k in self._held if k[0] == tid]:
+            held = self._held.pop(key)
+            if (held.segment_count, held.segment_size) != (
+                header.segment_count, header.segment_size,
+            ):
+                continue
+            events.extend(self._store_segment(partial, key[1], held.content))
+            if tid not in self._partials:  # failed or completed
+                return events
+        if partial.is_complete():
+            events.extend(self._complete(partial))
+        return events
+
+    # -- data -----------------------------------------------------------
+    def _on_data(self, d: DataFrameHeader, payload: bytes) -> list[ReceiveEvent]:
+        tid = d.transfer_id
+        if tid in self._ignored:
+            return []
+        key = (tid, d.segment_index)
+        partial = self._partials.get(tid)
+        if partial is not None:
+            h = partial.header
+            if (d.segment_count, d.segment_size) != (h.segment_count, h.segment_size):
+                return []
+            if d.k != segment_k(_segment_length(h, d.segment_index), len(payload)):
+                return []
+            if d.segment_index in partial.done:
+                self.skipped_frames += 1
+                return []
+        elif key in self._held or d.segment_index in self._done_before_header(tid):
+            self.skipped_frames += 1
+            return []
+
+        live = self._decoders.get(key)
+        if live is not None and (
+            live.decoder.K != d.k or live.decoder.payload_size != len(payload)
+        ):
+            del self._decoders[key]
+            live = None
+        if live is None:
+            if len(self._decoders) >= MAX_LIVE_DECODERS:
+                self._decoders.popitem(last=False)
+            live = self._decoders[key] = _LiveDecoder(FountainDecoder(d.k, len(payload)))
+        self._current = key
+
+        if d.seed not in live.seen_seeds:
+            live.seen_seeds.add(d.seed)
+            live.decoder.add_droplet(d.seed, payload)
+
+        if not live.decoder.is_complete():
+            if partial is not None and self._progress_due(False):
+                return [self._progress(partial)]
+            return []
+
+        del self._decoders[key]
+        content = unwrap_segment(bytes(live.decoder.get_file_data()))
+        if content is None:
+            return []  # SHA-256 mismatch: the next frame starts a fresh decoder
+        if partial is None:
+            self._hold(key, d, content)
+            return []
+        if len(content) != _segment_length(partial.header, d.segment_index):
+            return []
+        return self._store_segment(partial, d.segment_index, content)
+
+    def _done_before_header(self, tid: int) -> frozenset[int]:
+        done = self._known_done.get(tid)
+        if done is None:
+            try:
+                found = self._store.find(tid)
+            except Exception:  # noqa: BLE001 - only an optimisation
+                found = None
+            done = found.done if found is not None else frozenset()
+            self._known_done[tid] = done
+        return done
+
+    def _hold(self, key: tuple[int, int], d: DataFrameHeader, content: bytes) -> None:
+        if len(self._held) >= MAX_HELD_SEGMENTS:
+            self._held.popitem(last=False)
+        self._held[key] = _HeldSegment(content, d.segment_count, d.segment_size)
+
+    def _store_segment(
+        self, partial: PartialTransferPort, index: int, content: bytes,
+    ) -> list[ReceiveEvent]:
+        tid = partial.header.transfer_id
+        try:
+            partial.write_segment(index, content)
+            complete = partial.is_complete()
+        except Exception as exc:  # noqa: BLE001
+            return [self._fail(tid, partial.header.name, exc)]
+        self._bytes_written += len(content)
+        if complete:
+            return self._complete(partial)
+        if self._progress_due(True):
+            return [self._progress(partial)]
+        return []
+
+    # -- events ---------------------------------------------------------
+    def _summary(self, partial: PartialTransferPort) -> dict[str, object]:
+        h = partial.header
+        return {
+            "protocol": "segmented",
+            "transfer_id": _hex(h.transfer_id),
+            "name": h.name,
+            "total_size": h.total_size,
+            "segment_count": h.segment_count,
+            "segments_done": len(partial.done),
+            "next_missing_segment": partial.next_missing(),
+        }
+
+    def _progress(self, partial: PartialTransferPort) -> ReceiveEvent:
+        h = partial.header
+        done = partial.done
+        current_segment: int | None = None
+        current_percent = 0.0
+        if self._current is not None and self._current[0] == h.transfer_id:
+            current_segment = self._current[1]
+            live = self._decoders.get(self._current)
+            if live is not None:
+                current_percent = round(
+                    len(live.decoder.chunks) / live.decoder.K * 100, 1,
+                )
+            elif current_segment in done:
+                current_percent = 100.0
+        data = self._summary(partial)
+        data.update({
+            "decoded_indices": sorted(done),
+            "total_chunks": h.segment_count,
+            "current_segment": current_segment,
+            "current_segment_percent": current_percent,
+            "percent": round(len(done) / h.segment_count * 100, 1),
+            "skipped_frames": self.skipped_frames,
+        })
+        return ReceiveEvent(kind="progress", data=data)
+
+    def _complete(self, partial: PartialTransferPort) -> list[ReceiveEvent]:
+        tid = partial.header.transfer_id
+        try:
+            result = partial.finalize()
+        except Exception as exc:  # noqa: BLE001
+            return [self._fail(tid, partial.header.name, exc)]
+        self._ignore(tid)
+        duration = (
+            max(0.0, time.monotonic() - self._started_at)
+            if self._started_at is not None else 0.0
+        )
+        # Speed counts only bytes decoded in this session, not resumed ones.
+        speed_mbps = self._bytes_written * 8 / duration / 1_000_000 if duration > 0 else 0
+        return [ReceiveEvent(kind="complete", data={
+            "segmented": True,
+            "protocol": "segmented",
+            "filename": result.name,
+            "size": result.size,
+            "sha256": result.sha256,
+            "sha256_ok": True,
+            "save_path": result.save_path,
+            "is_folder": result.is_folder,
+            "file_count": result.file_count,
+            "transfer_id": _hex(tid),
+            "duration_s": round(duration, 2),
+            "speed_mbps": round(speed_mbps, 2),
+        })]
+
+    def _fail(self, tid: int, name: str, exc: Exception) -> ReceiveEvent:
+        self._ignore(tid)
+        return ReceiveEvent(kind="status", data={
+            "state": "error",
+            "transfer_id": _hex(tid),
+            "message": f"Cannot receive {name}: {exc}",
+        })
+
+    def _ignore(self, tid: int) -> None:
+        self._ignored.add(tid)
+        self._partials.pop(tid, None)
+        self._known_done.pop(tid, None)
+        for table in (self._decoders, self._held):
+            for key in [k for k in table if k[0] == tid]:
+                del table[key]
+        if self._current is not None and self._current[0] == tid:
+            self._current = None
