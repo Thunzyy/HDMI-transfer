@@ -1,0 +1,302 @@
+"""Segmented (v3) sending in the generated sender: large files, folders, resume start point."""
+from __future__ import annotations
+
+import base64
+import os
+from dataclasses import replace
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+from selenium import webdriver
+from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
+from selenium.webdriver.support.ui import WebDriverWait
+
+from hdmi_transfer.core.capture.sampler import sample_frame
+from hdmi_transfer.core.config import PROFILES
+from hdmi_transfer.core.file_handling.stream_manifest import ManifestEntry, encode_manifest
+from hdmi_transfer.core.protocols import get_protocol
+from hdmi_transfer.core.protocols.segmented import compute_transfer_id
+
+pytestmark = pytest.mark.browser
+ROOT = Path(__file__).resolve().parents[2]
+SEGMENT_SIZE = 32 * 1024 * 1024
+GIB = 1024 ** 3
+LINKED = "&receiverApi=1&apiBaseUrl=http://127.0.0.1:59999"
+
+# A real File whose size and slice() are overridden: nothing of the fake size is
+# ever allocated, and every read is logged so a test can check which ranges were read.
+FAKE_DROP = """
+const [size, name] = arguments;
+window.__reads = [];
+const file = new File([new Uint8Array(16)], name, {lastModified: 1700000000000});
+Object.defineProperty(file, 'size', {value: size});
+file.slice = (start = 0, end = size) => {
+  window.__reads.push([start, end]);
+  return new Blob([new Uint8Array(Math.max(0, end - start))]);
+};
+const event = new Event('drop', {bubbles: true, cancelable: true});
+Object.defineProperty(event, 'dataTransfer', {value: {items: [], files: [file]}});
+document.getElementById('dropZone').dispatchEvent(event);
+"""
+
+# Receiver API stub: /api/receive/status returns window.receiverState, the transfer
+# lookup returns window.transferReply. requestFullscreen resolves without a transition.
+LINKED_STUB = """
+document.documentElement.requestFullscreen = () => Promise.resolve();
+window.transferQueries = [];
+window.receiverState = {active: true, preflight_required: true, preflight_state: 'waiting'};
+window.transferReply = {status: 404, body: {error: 'unknown transfer'}};
+window.fetch = async (url) => {
+  const path = new URL(url).pathname;
+  if (path.startsWith('/api/receive/transfers/')) {
+    window.transferQueries.push(path);
+    const reply = window.transferReply;
+    return {ok: reply.status === 200, status: reply.status, json: async () => reply.body};
+  }
+  return {ok: true, status: 200, json: async () => window.receiverState};
+};
+"""
+
+
+@pytest.fixture(scope="module")
+def browser():
+    options = webdriver.ChromeOptions()
+    options.add_argument("--headless=new")
+    options.add_argument("--window-size=1920,1080")
+    options.set_capability("goog:loggingPrefs", {"browser": "ALL"})
+    with webdriver.Chrome(options=options) as driver:
+        yield driver
+
+
+def open_sender(browser, query: str = "") -> WebDriverWait:
+    browser.get((ROOT / "sender.html").as_uri() + "?debugTitle=1" + query)
+    browser.execute_script("localStorage.clear()")
+    browser.refresh()
+    browser.execute_script("document.documentElement.requestFullscreen = () => Promise.resolve();")
+    browser.get_log("browser")  # drop entries from earlier tests in this module
+    return WebDriverWait(browser, 20)
+
+
+def text(browser, element_id: str) -> str:
+    return browser.execute_script(f"return document.getElementById('{element_id}').textContent")
+
+
+def label(browser) -> str:
+    return text(browser, "statusLabel")
+
+
+def debug(browser) -> dict:
+    return browser.execute_script("return window.__senderDebug()")
+
+
+def drop_fake_file(browser, wait: WebDriverWait, size: int, name: str = "big.bin") -> dict:
+    browser.execute_script(FAKE_DROP, size, name)
+    wait.until(lambda d: d.find_element(By.ID, "startBtn").is_enabled())
+    return debug(browser)
+
+
+def stop(browser) -> None:
+    browser.find_element(By.TAG_NAME, "body").send_keys(Keys.ESCAPE)
+
+
+def test_large_fake_file_loads_without_reading_everything(browser):
+    wait = open_sender(browser)
+    info = drop_fake_file(browser, wait, 9 * GIB)
+
+    assert text(browser, "fileName") == "big.bin"
+    assert text(browser, "fileSize") == "9.00 GB"
+    assert text(browser, "fileChunks") == "289 segments"
+    assert browser.find_element(By.ID, "startBtn").is_enabled()
+    assert info["transfer"]["segmentCount"] == 289
+    assert info["transfer"]["segmentSize"] == SEGMENT_SIZE
+    assert len(info["transfer"]["hex"]) == 16
+    assert info["stream"]["totalSize"] > 9 * GIB
+    # Only segment 0 (the manifest plus the start of the file) was read.
+    reads = browser.execute_script("return window.__reads")
+    assert reads and max(end for _, end in reads) <= SEGMENT_SIZE
+
+
+def test_folder_in_fountain_mode_is_not_zipped(browser, tmp_path):
+    folder = tmp_path / "photos"
+    (folder / "nested").mkdir(parents=True)
+    (folder / "a.txt").write_bytes(b"alpha " * 500)
+    (folder / "nested" / "b.bin").write_bytes(bytes(range(256)) * 8)
+
+    wait = open_sender(browser)
+    browser.find_element(By.ID, "folderInput").send_keys(str(folder))
+    wait.until(lambda d: d.find_element(By.ID, "startBtn").is_enabled())
+
+    assert text(browser, "fileName") == "photos"
+    assert text(browser, "fileCount") == "2 files"
+    assert text(browser, "fileChunks") == "1 segment"
+    assert ".zip" not in text(browser, "fileName")
+    assert debug(browser)["stream"] == {
+        "totalSize": debug(browser)["stream"]["totalSize"], "rootName": "photos", "fileCount": 2,
+    }
+
+
+def test_start_segment_field_offline(browser):
+    wait = open_sender(browser)
+    drop_fake_file(browser, wait, 9 * GIB)
+    assert browser.find_element(By.ID, "startAtRow").is_displayed()
+    browser.execute_script("""
+      const input = document.getElementById('startSegment');
+      input.value = '37'; input.dispatchEvent(new Event('change'));
+    """)
+    browser.find_element(By.ID, "startBtn").click()
+    wait.until(lambda d: label(d) == "Receiver ready? Press Enter")
+    browser.find_element(By.TAG_NAME, "body").send_keys(Keys.ENTER)
+    wait.until(lambda d: label(d) == "Transmitting")
+
+    queue = debug(browser)["segQueue"]
+    # The manifest lives in segment 0, then 36 (segment 37 for the user) onwards, then wrap.
+    assert queue[:3] == [0, 36, 37]
+    assert queue[-1] == 35
+    assert sorted(queue) == list(range(289))
+    stop(browser)
+
+
+@pytest.mark.parametrize("reply, expected", [
+    ({"status": 200, "body": {"missing_segments": [[2, 3]]}}, [2, 3]),
+    ({"status": 200, "body": {"missing_segments": [[0, 0], [4, 5]]}}, [0, 4, 5]),
+    ({"status": 404, "body": {"error": "unknown transfer"}}, [0, 1, 2, 3, 4, 5]),
+])
+def test_linked_mode_skips_done_segments(browser, reply, expected):
+    wait = open_sender(browser, LINKED)
+    browser.execute_script(LINKED_STUB)
+    browser.execute_script("window.transferReply = arguments[0]", reply)
+    info = drop_fake_file(browser, wait, 5 * SEGMENT_SIZE)
+    assert info["transfer"]["segmentCount"] == 6
+    assert not browser.find_element(By.ID, "startAtRow").is_displayed()
+
+    browser.find_element(By.ID, "startBtn").click()
+    wait.until(lambda d: "[PREFLIGHT]" in d.title)
+    browser.execute_script(
+        "window.receiverState = {active:true, preflight_required:true, preflight_state:'ok', transfer_bpc:2}")
+    wait.until(lambda d: label(d) == "Transmitting")
+
+    assert debug(browser)["segQueue"] == expected
+    assert browser.execute_script("return window.transferQueries") == [
+        f"/api/receive/transfers/{info['transfer']['hex']}"]
+    stop(browser)
+
+
+def test_linked_mode_advances_on_receiver_confirmation_and_completes(browser):
+    wait = open_sender(browser, LINKED + "&fountainRedundancy=0.01")
+    browser.execute_script(LINKED_STUB)
+    browser.execute_script(
+        "window.transferReply = {status: 200, body: {missing_segments: [[2, 3]]}}")
+    info = drop_fake_file(browser, wait, 5 * SEGMENT_SIZE)
+    hex_id = info["transfer"]["hex"]
+
+    browser.find_element(By.ID, "startBtn").click()
+    wait.until(lambda d: "[PREFLIGHT]" in d.title)
+    browser.execute_script(
+        "window.receiverState = {active:true, preflight_required:true, preflight_state:'ok', transfer_bpc:2}")
+    wait.until(lambda d: label(d) == "Transmitting")
+    wait.until(lambda d: text(d, "headerSegment") == "Segment 3 / 6")
+
+    # Not confirmed yet: the sender keeps sending segment 3 past its target.
+    frames = browser.execute_script("return window.__senderDebug().frame")
+    wait.until(lambda d: d.execute_script("return window.__senderDebug().frame") > frames + 30)
+    assert text(browser, "headerSegment") == "Segment 3 / 6"
+
+    browser.execute_script(
+        "Object.assign(window.receiverState, {transfer_id: arguments[0], decoded_indices: [0, 1, 2]})",
+        hex_id)
+    wait.until(lambda d: text(d, "headerSegment") == "Segment 4 / 6")
+    browser.execute_script(
+        "window.receiverState = {active: false, state: 'complete', transfer_id: arguments[0],"
+        " preflight_required: true, preflight_state: 'ok'}", hex_id)
+    wait.until(lambda d: label(d) == "Completed")
+    # Each segment whose target was reached is remembered for the offline hint.
+    assert browser.execute_script(
+        f"return localStorage.getItem('hdmi_transfer_last_segment_{hex_id}')") == "4"
+
+
+def test_last_sent_hint_is_shown(browser, tmp_path):
+    payload = tmp_path / "report.pdf"
+    payload.write_bytes(b"%PDF segmented " * 2000)
+
+    wait = open_sender(browser)
+    browser.find_element(By.ID, "fileInput").send_keys(str(payload))
+    wait.until(lambda d: d.find_element(By.ID, "startBtn").is_enabled())
+    assert not browser.find_element(By.ID, "lastSentHint").is_displayed()
+    hex_id = debug(browser)["transfer"]["hex"]
+
+    browser.execute_script(f"localStorage.setItem('hdmi_transfer_last_segment_{hex_id}', '41')")
+    browser.find_element(By.ID, "fileInputAlt").send_keys(str(payload))
+    wait.until(lambda d: d.find_element(By.ID, "lastSentHint").is_displayed())
+    assert text(browser, "lastSentHint") == "Last sent: segment 41"
+    assert debug(browser)["transfer"]["hex"] == hex_id
+    assert not [e for e in browser.get_log("browser") if e["level"] == "SEVERE"]
+
+
+def test_protocol_switch_reloads_the_selection(browser, tmp_path):
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    (folder / "a.txt").write_bytes(b"a" * 100)
+    (folder / "b.txt").write_bytes(b"b" * 100)
+
+    wait = open_sender(browser)
+    browser.find_element(By.ID, "folderInput").send_keys(str(folder))
+    wait.until(lambda d: text(d, "fileName") == "docs")
+
+    browser.execute_script("""
+      const select = document.getElementById('protocolSelect');
+      select.value = 'sequential'; select.dispatchEvent(new Event('change'));
+    """)
+    wait.until(lambda d: text(d, "fileName") == "docs.zip")
+    assert debug(browser)["stream"] is None
+    assert not browser.find_element(By.ID, "startAtRow").is_displayed()
+    assert browser.find_element(By.ID, "startBtn").is_enabled()
+
+    browser.execute_script("""
+      const select = document.getElementById('protocolSelect');
+      select.value = 'fountain'; select.dispatchEvent(new Event('change'));
+    """)
+    wait.until(lambda d: text(d, "fileName") == "docs")
+    assert debug(browser)["stream"]["fileCount"] == 2
+
+
+def test_canvas_carries_v3_frames_with_the_python_transfer_id(browser, tmp_path):
+    """Decode real canvas pixels: header and data frames, and the same id as Python."""
+    payload = tmp_path / "clip.bin"
+    content = bytes((i * 31 + 7) & 0xFF for i in range(5000))
+    payload.write_bytes(content)
+    mtime_ms = 1_700_000_123_000
+    os.utime(payload, ns=(mtime_ms * 1_000_000, mtime_ms * 1_000_000))
+    manifest = encode_manifest([ManifestEntry("clip.bin", "file", len(content), mtime_ms)])
+    expected_id = compute_transfer_id(manifest, manifest + content)
+
+    # A tiny target: the single segment restarts (header first) every couple of frames.
+    wait = open_sender(browser, "&fountainRedundancy=0.01")
+    browser.find_element(By.ID, "fileInput").send_keys(str(payload))
+    wait.until(lambda d: d.find_element(By.ID, "startBtn").is_enabled())
+    assert debug(browser)["transfer"]["hex"] == f"{expected_id:016x}"
+    browser.find_element(By.ID, "startBtn").click()
+    wait.until(lambda d: label(d) == "Receiver ready? Press Enter")
+    browser.find_element(By.TAG_NAME, "body").send_keys(Keys.ENTER)
+    wait.until(lambda d: label(d) == "Transmitting")
+
+    profile = replace(PROFILES["balanced"], bits_per_channel=2)
+    protocol = get_protocol("segmented", profile=profile)
+    kinds = {}
+    for _ in range(60):
+        png = browser.execute_script("return document.getElementById('canvas').toDataURL().split(',')[1]")
+        frame = cv2.imdecode(np.frombuffer(base64.b64decode(png), dtype=np.uint8), cv2.IMREAD_COLOR)
+        result = protocol.decode_frame(sample_frame(frame, profile.rows, profile.cols, profile.block_size))
+        assert result.is_valid
+        kinds[result.segmented.kind] = result.segmented
+        if len(kinds) == 2:
+            break
+    stop(browser)
+
+    header = kinds["header"].header
+    assert (header.transfer_id, header.name, header.segment_count) == (expected_id, "clip.bin", 1)
+    assert header.total_size == len(manifest) + len(content)
+    data = kinds["data"].data
+    assert (data.transfer_id, data.segment_index, data.segment_count) == (expected_id, 0, 1)

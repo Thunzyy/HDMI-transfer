@@ -89,6 +89,7 @@ button:disabled,select:disabled{cursor:not-allowed}
 .file-name{font-size:14px;font-weight:600;color:var(--fg);overflow-wrap:anywhere}
 .file-meta{font-size:12px;color:var(--fg-lighter);margin-top:3px;display:flex;gap:12px;font-family:var(--font-mono)}
 .file-meta span{display:flex;align-items:center;gap:4px}
+.file-meta span[hidden]{display:none}
 .change-btn{
   position:relative;flex-shrink:0;margin-left:auto;
   display:inline-flex;align-items:center;height:30px;padding:0 12px;border-radius:var(--radius);
@@ -135,6 +136,12 @@ button:disabled,select:disabled{cursor:not-allowed}
 #stopBtn:hover:not(:disabled){background:var(--red-dim);border-color:var(--red)}
 #stopBtn:disabled{opacity:.35}
 #stopBtn svg{width:14px;height:14px;fill:currentColor}
+/* Offline resume: where a segmented transfer starts */
+.start-at{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--fg-light);margin-top:-6px}
+.start-at[hidden]{display:none}
+.start-at .side-input{width:84px}
+.start-at-hint{font-size:12px;color:var(--fg-lighter);font-family:var(--font-mono)}
+.start-at-hint[hidden]{display:none}
 .shortcut-hint{text-align:center;font-size:12px;color:var(--fg-lighter);margin-top:-6px}
 .shortcut-hint kbd{
   display:inline-flex;align-items:center;height:18px;padding:0 5px;border-radius:var(--radius-sm);
@@ -345,7 +352,7 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
       </div>
       <div class="dz-title">Drop files or a folder to send</div>
-      <div class="dz-hint">Click anywhere to browse files. Folders and multiple files are zipped.</div>
+      <div class="dz-hint">Click anywhere to browse files, or drop a whole folder.</div>
       <div class="change-btn">
         Choose folder
         <input type="file" id="folderInput" webkitdirectory aria-label="Choose a folder to send"/>
@@ -360,6 +367,7 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
           <div class="file-name" id="fileName">--</div>
           <div class="file-meta">
             <span id="fileSize">--</span>
+            <span id="fileCount" hidden></span>
             <span id="fileChunks">--</span>
           </div>
         </div>
@@ -388,6 +396,11 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
     <button id="stopBtn" type="button" disabled aria-label="Stop transmission" title="Stop transmission">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>
     </button>
+  </div>
+  <div class="start-at" id="startAtRow" hidden>
+    <label for="startSegment">Start at segment</label>
+    <input type="number" class="side-input" id="startSegment" min="1" step="1" value="1"/>
+    <span class="start-at-hint" id="lastSentHint" hidden></span>
   </div>
   <div class="shortcut-hint"><kbd>Space</kbd> start or stop &middot; <kbd>Esc</kbd> cancel</div>
   <div class="calibration-controls">
@@ -547,6 +560,8 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
     <h2 class="side-section-title" id="sessionTitle">Session <span class="session-status dim" id="statusLabel">Idle</span></h2>
     <div class="m-row"><span class="m-label">Frames</span><span class="m-value" id="headerFrames">0</span></div>
     <div class="m-row"><span class="m-label">Chunks</span><span class="m-value" id="headerK">--</span></div>
+    <div class="m-row" id="segmentRow" hidden><span class="m-label">Segment</span><span class="m-value" id="headerSegment">--</span></div>
+    <div class="m-row" id="etaRow" hidden><span class="m-label">ETA</span><span class="m-value" id="headerEta">--</span></div>
     <div class="m-row"><span class="m-label">Elapsed</span><span class="m-value" id="headerTime">00:00</span></div>
     <div class="m-row"><span class="m-label">FPS</span><span class="m-value" id="headerFps">--</span></div>
   </section>
@@ -562,6 +577,8 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
   <span>FPS: <span class="hv" id="hudFps">--</span></span>
   <span>Frames: <span class="hv" id="hudFrames">0</span></span>
   <span>K: <span class="hv" id="hudK">0</span></span>
+  <span><span class="hv" id="hudSegment"></span></span>
+  <span>ETA: <span class="hv" id="hudEta">--</span></span>
   <span><span class="hv" id="hudTime">00:00</span></span>
 </div>
 

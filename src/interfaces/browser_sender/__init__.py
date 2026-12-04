@@ -111,9 +111,10 @@ def render_sender_script_body() -> str:
     calibration_js = _read_asset_text("calibration.js").strip()
     archive_js = _read_asset_text("archive.js").strip()
     segments_js = _read_asset_text("segments.js").strip()
+    segmented_sender_js = _read_asset_text("segmented_sender.js").strip()
     return (
         f"{protocol_js}\n\n{calibration_js}\n\n{archive_js}\n\n"
-        f"{segments_js}\n\n{app_js}\n"
+        f"{segments_js}\n\n{segmented_sender_js}\n\n{app_js}\n"
     )
 
 
