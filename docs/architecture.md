@@ -71,7 +71,8 @@ zipped and there is no size limit. With the legacy Sequential protocol, a folder
 or several files are still packed offline by
 `interfaces/browser_sender/archive.js` (deflate through `CompressionStream` when
 it helps, stored otherwise, 65 535 entries max) into a single `<folder>.zip` or
-`files.zip`, and the 4 GB refusal applies.
+`files.zip`. Sequential keeps the old format, whose 32-bit size field limits a
+file to 4 GB.
 
 ## Receiving flow
 
@@ -150,7 +151,8 @@ entry's **Receive again** is used.
 `.partial/` is reloaded on restart.
 - Linked mode: before sending, the sender asks
   `GET /api/receive/transfers/<id>` for the missing segments and sends only
-  those. An unknown transfer (404) means everything is missing.
+  those, the segments holding the manifest first when they are missing. An
+  unknown transfer (404) means everything is missing.
 - Offline mode: the sender has no feedback channel. Each segment gets
   `ceil(K x redundancy)` droplets, and after the last segment the
   sender loops from its start segment. The user sets **Start at segment** from
@@ -166,6 +168,9 @@ entry's **Receive again** is used.
   ranges (404 if unknown). Indices are 0-based; the UI shows 1-based numbers.
 - `DELETE /api/receive/transfers/<id>` deletes a partial transfer (409 while it
   is being received).
+- `POST /api/history/<id>/receive-again` clears the completed-transfer record
+  of that history entry, so frames with its `transfer_id` are accepted again.
+  Returns `{"ok": true}`, or 404 for an unknown entry.
 
 The receiver still decodes Sequential and Fountain v1/v2. "Find best settings"
 trials and preflight keep using v2/Sequential.
