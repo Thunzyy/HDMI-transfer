@@ -116,6 +116,24 @@ If the banner shows no `Network` line, use `ipconfig` on Windows to find the rec
 
 The LAN serves the interface. The file is encoded in the browser and carried over HDMI. To avoid a shared LAN entirely, use the local HTML file described above.
 
+## Resume an interrupted transfer
+
+Fountain transfers are cut into segments of up to 32 MiB, so there is no size
+limit and a stopped transfer keeps what it already received. Finished segments
+are stored under `received_files/.partial/` until the transfer completes.
+
+- **Linked mode (sender connected to the receiver):** just select the same file
+  or folder again and press Start. The sender asks the receiver which segments
+  are missing and sends only those.
+- **Offline mode (HDMI only):** the receiver shows "If the transfer stops:
+  resume at segment N". Select the same file or folder on the sender, type N in
+  **Start at segment**, and press Start. The sender hints the last segment it
+  sent, but the number shown by the receiver is the one to trust.
+
+Partial transfers are listed in the receiver under **Partial transfers**, where
+they can be deleted. A transfer is only continued when the files are unchanged
+(same paths, sizes, modification times and start of data).
+
 ## Test with one PC
 
 A loopback test still requires an HDMI output connected to a capture input:

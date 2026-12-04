@@ -64,12 +64,14 @@ flowchart TD
 3. The selected renderer displays the frames.
 4. The browser sender follows the same wire protocol through generated assets.
 
-A folder or several files selected or dropped in the browser sender are packed
-offline by `interfaces/browser_sender/archive.js` (deflate through
-`CompressionStream` when it helps, stored otherwise, 65 535 entries max) into a
-single `<folder>.zip` or `files.zip`. The archive then follows the normal
-single-file path, so the receiver and the wire protocol are unchanged and the
-result is received as one `.zip`.
+With the Fountain protocol, the browser sender uses segmented protocol v3 for
+every file, folder or multi-file selection (see
+[Segmented transfers and resume](#segmented-transfers-and-resume)). Nothing is
+zipped and there is no size limit. With the legacy Sequential protocol, a folder
+or several files are still packed offline by
+`interfaces/browser_sender/archive.js` (deflate through `CompressionStream` when
+it helps, stored otherwise, 65 535 entries max) into a single `<folder>.zip` or
+`files.zip`, and the 4 GB refusal applies.
 
 ## Receiving flow
 
@@ -87,6 +89,86 @@ stored state and forced recalibration.
 Each completed reception is recorded in `HistoryStore` by the worker, except
 trials and a file identical to the previous one (same name, size and SHA-256),
 which is published as `duplicate` and not written again.
+
+## Segmented transfers and resume
+
+Protocol v3 (magic `0x5E67`, defined in `core/constants.json` and
+`core/protocols/segmented.py`, mirrored by `browser_sender/segments.js`) carries
+any size of file or folder as a stream cut into segments. All multi-byte fields
+are big-endian.
+
+**Stream.** The stream is a manifest followed by the file bytes. The manifest is
+`[version u8 = 1][entry_count u32]` then, per entry, `[type u8: 1 file, 2 empty
+folder][path_len u16][path UTF-8, "/" separated][size u64][last_modified u64
+ms]`, sorted by UTF-8 path bytes. File data follows in the same order. A single
+file is a one-entry manifest.
+
+**Segments.** The stream is cut into segments of at most 32 MiB (lowered so that
+a segment needs at most 60 000 chunks). Each segment is wrapped as
+`[content_length u32][SHA-256 of content][content]` and coded on its own as a
+Fountain code with `K = ceil(len(wrapped) / payload_size)`. A segment is
+accepted only when its SHA-256 matches.
+
+**Frames.** Two kinds, both ending their header with a CRC32 (zlib):
+- data (kind 1): magic, kind, `transfer_id` u64, segment index, segment count,
+  segment size, seed, K, CRC32, then one droplet (33-byte header);
+- header (kind 2): magic, kind, `transfer_id`, total size, manifest size,
+  segment size, segment count, name, CRC32.
+
+The sender emits one header frame first in each segment and then every 60 frames.
+The header frame is how the receiver learns the geometry without a handshake.
+
+**Identity.** `transfer_id` is the first 8 bytes of
+`SHA-256(manifest bytes + SHA-256 of segment 0)`, shown as 16 lowercase hex
+characters. Selecting the same file or folder again gives the same id, without
+reading all the data. The receiver compares total size, manifest size, segment
+size and segment count to its saved state; any difference is a different
+transfer.
+
+**Segment store.** `adapters.segment_store.SegmentStore` keeps partial transfers
+under the output folder:
+
+```
+<output>/.partial/<transfer_id hex>/
+  state.json      # header values, done segments, per-segment SHA-256, timestamps
+  manifest.bin    # once received
+  tree/           # files and folders, written in place at their offsets
+  spool/          # segments decoded before the manifest was known
+```
+
+A decoded segment is verified, written at its offsets in `tree/`, fsynced, then
+recorded in `state.json` (temp file and atomic rename). A crash only costs the
+segment in progress. Manifest paths are validated before anything is created
+(relative, no `..`, no drive letter, no reserved Windows names), and the free
+disk space is checked when a transfer is first seen. When every segment is done,
+the receiver moves `tree/` to the output folder with the usual duplicate naming,
+restores modification times, records history and deletes `.partial/<id>`. Frames
+whose `transfer_id` matches a completed history entry are ignored until the
+entry's **Receive again** is used.
+
+**Resume.** Stopping or resetting the receiver keeps finished segments, and
+`.partial/` is reloaded on restart.
+- Linked mode: before sending, the sender asks
+  `GET /api/receive/transfers/<id>` for the missing segments and sends only
+  those. An unknown transfer (404) means everything is missing.
+- Offline mode: the sender has no feedback channel. Each segment gets
+  `ceil(K x redundancy)` droplets, and after the last segment the
+  sender loops from its start segment. The user sets **Start at segment** from
+  the receiver's "resume at segment N". The receiver ignores segments it already
+  has.
+
+**Receiver API.**
+- `GET /api/receive/status` reports `transfer_id`, `segment_count`,
+  `segments_done`, `next_missing_segment` and the current segment progress for
+  an active v3 transfer.
+- `GET /api/receive/transfers` lists partial transfers.
+- `GET /api/receive/transfers/<id>` returns one, with `missing_segments` as
+  ranges (404 if unknown). Indices are 0-based; the UI shows 1-based numbers.
+- `DELETE /api/receive/transfers/<id>` deletes a partial transfer (409 while it
+  is being received).
+
+The receiver still decodes Sequential and Fountain v1/v2. "Find best settings"
+trials and preflight keep using v2/Sequential.
 
 ## Sender PCs and auto receive
 
