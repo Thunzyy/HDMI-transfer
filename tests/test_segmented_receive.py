@@ -229,6 +229,48 @@ def test_completed_id_is_ignored():
     assert asked == [enc.header.transfer_id]
 
 
+def test_receive_again_is_picked_up_without_restarting():
+    stream, enc = make_encoder()
+    store = FakeStore()
+    completed = {enc.header.transfer_id}
+    asked = []
+    now = [100.0]
+
+    def is_completed(tid):
+        asked.append(now[0])
+        return tid in completed
+
+    rx = SegmentedReceive(store, is_completed=is_completed, progress_due=always_due,
+                          clock=lambda: now[0])
+    events = feed_all(rx, frames_for(enc, 0))  # two header frames
+    assert [e.data["state"] for e in events] == ["already_received"]
+    assert asked == [100.0] and store.opened == []
+
+    completed.clear()  # "Receive again" in the history
+    now[0] += 2.0
+    events = feed_all(rx, frames_for(enc, 0))
+    assert events == [] and store.opened == [] and asked == [100.0]  # re-checked at most every 5 s
+
+    now[0] += 4.0
+    for i in range(enc.segment_count):
+        events += feed_all(rx, frames_for(enc, i))
+    assert len(store.opened) == 1
+    partial = store.partials[enc.header.transfer_id]
+    assert b"".join(partial.written[i] for i in range(enc.segment_count)) == stream
+    assert kinds(events, "complete")
+
+
+def test_already_received_is_not_announced_twice():
+    _, enc = make_encoder()
+    now = [0.0]
+    rx = SegmentedReceive(FakeStore(), is_completed=lambda _tid: True,
+                          progress_due=always_due, clock=lambda: now[0])
+    events = feed_all(rx, frames_for(enc, 0))
+    now[0] += 10.0
+    events += feed_all(rx, frames_for(enc, 1))
+    assert [e.data["state"] for e in events] == ["already_received"]
+
+
 def test_corrupt_segment_resets_decoder(monkeypatch):
     _, enc = make_encoder()
     store = FakeStore()

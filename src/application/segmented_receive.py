@@ -31,6 +31,9 @@ from hdmi_transfer.core.protocols.segmented import (
 
 MAX_LIVE_DECODERS = 2
 MAX_HELD_SEGMENTS = 2
+# An already-received id is asked about again at most this often, so a
+# "Receive again" in the history takes effect without restarting the receiver.
+ALREADY_RECEIVED_RECHECK_S = 5.0
 
 
 class PermanentTransferError(Exception):
@@ -107,12 +110,16 @@ class SegmentedReceive:
         *,
         is_completed: Callable[[int], bool] = lambda _id: False,
         progress_due: Callable[[bool], bool],
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._store = store
         self._is_completed = is_completed
         self._progress_due = progress_due
+        self._clock = clock
         self._partials: dict[int, PartialTransferPort] = {}
         self._ignored: set[int] = set()
+        # Already-received ids -> when is_completed() was last asked about them.
+        self._already: dict[int, float] = {}
         # Done sets of partials found on disk before their header arrived.
         self._known_done: dict[int, frozenset[int]] = {}
         self._decoders: OrderedDict[tuple[int, int], _LiveDecoder] = OrderedDict()
@@ -145,14 +152,23 @@ class SegmentedReceive:
         tid = header.transfer_id
         if tid in self._ignored or tid in self._partials:
             return []
+        checked_at = self._already.get(tid)
+        now = self._clock()
+        if checked_at is not None and now - checked_at < ALREADY_RECEIVED_RECHECK_S:
+            return []
         if self._is_completed(tid):
-            self._ignore(tid)
+            announced = checked_at is not None
+            self._forget(tid)
+            self._already[tid] = now
+            if announced:
+                return []
             return [ReceiveEvent(kind="status", data={
                 "state": "already_received",
                 "transfer_id": _hex(tid),
                 "name": header.name,
                 "message": f"Already received: {header.name}",
             })]
+        self._already.pop(tid, None)
         try:
             partial = self._store.open(header)
         except Exception as exc:  # noqa: BLE001 - any store failure stops this id
@@ -184,7 +200,7 @@ class SegmentedReceive:
     # -- data -----------------------------------------------------------
     def _on_data(self, d: DataFrameHeader, payload: bytes) -> list[ReceiveEvent]:
         tid = d.transfer_id
-        if tid in self._ignored:
+        if tid in self._ignored or tid in self._already:
             return []
         key = (tid, d.segment_index)
         partial = self._partials.get(tid)
@@ -355,6 +371,10 @@ class SegmentedReceive:
 
     def _ignore(self, tid: int) -> None:
         self._ignored.add(tid)
+        self._forget(tid)
+
+    def _forget(self, tid: int) -> None:
+        """Drop everything this session holds for ``tid``."""
         self._partials.pop(tid, None)
         self._known_done.pop(tid, None)
         for table in (self._decoders, self._held):
