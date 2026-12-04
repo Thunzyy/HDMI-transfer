@@ -322,3 +322,151 @@ def test_finalize_partial_from_find_without_tree(tmp_path):
     found = SegmentStore(tmp_path).find(header.transfer_id)
     assert found.is_complete() and not (partial_dir / "tree").exists()
     assert found.finalize().sha256 == hashlib.sha256(stream).hexdigest()
+
+
+# -- unreadable or corrupt partials are never deleted ---------------------------
+
+def _partial_dir(root, header):
+    return root / ".partial" / f"{header.transfer_id:016x}"
+
+
+@pytest.fixture
+def no_retry_delay(monkeypatch):
+    import hdmi_transfer.adapters.segment_store as mod
+    monkeypatch.setattr(mod, "_RETRY_DELAYS_S", (0.0, 0.0, 0.0, 0.0, 0.0))
+
+
+def test_open_reraises_os_error_and_keeps_the_partial(tmp_path, monkeypatch, no_retry_delay):
+    header, _, segs = sample()
+    SegmentStore(tmp_path).open(header).write_segment(0, segs[0])
+    real = Path.read_text
+
+    def locked(self, *args, **kwargs):
+        if self.name == "state.json":
+            raise PermissionError(32, "The process cannot access the file")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", locked)
+    with pytest.raises(PermissionError):
+        SegmentStore(tmp_path).open(header)
+    with pytest.raises(PermissionError):
+        SegmentStore(tmp_path).find(header.transfer_id)
+    monkeypatch.undo()
+    assert SegmentStore(tmp_path).open(header).done == {0}
+
+
+def test_state_read_is_retried_on_sharing_violation(tmp_path, monkeypatch, no_retry_delay):
+    header, _, segs = sample()
+    SegmentStore(tmp_path).open(header).write_segment(0, segs[0])
+    real = Path.read_text
+    failures = [2]
+
+    def flaky(self, *args, **kwargs):
+        if self.name == "state.json" and failures[0]:
+            failures[0] -= 1
+            raise PermissionError(32, "sharing violation")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", flaky)
+    assert SegmentStore(tmp_path).open(header).done == {0}
+
+
+def test_corrupt_state_is_renamed_not_deleted(tmp_path):
+    header, _, segs = sample()
+    SegmentStore(tmp_path).open(header).write_segment(0, segs[0])
+    partial_dir = _partial_dir(tmp_path, header)
+    (partial_dir / "state.json").write_text("{not json")
+
+    store = SegmentStore(tmp_path)
+    assert store.find(header.transfer_id) is None  # read-only: nothing moved
+    assert (partial_dir / "state.json").read_text() == "{not json"
+
+    fresh = store.open(header)
+    assert fresh.done == set()
+    kept = [p for p in (tmp_path / ".partial").iterdir() if ".corrupt-" in p.name]
+    assert len(kept) == 1 and kept[0].name.startswith(f"{header.transfer_id:016x}.corrupt-")
+    assert (kept[0] / "state.json").read_text() == "{not json"
+    assert (kept[0] / "spool" / "seg-0.bin").read_bytes() == segs[0]
+    # The kept copy is not listed as a resumable transfer.
+    assert [s.transfer_id for s in store.list()] == [f"{header.transfer_id:016x}"]
+
+
+def test_out_of_range_done_index_is_renamed_not_deleted(tmp_path):
+    import json
+    header, _, segs = sample()
+    SegmentStore(tmp_path).open(header).write_segment(0, segs[0])
+    state_path = _partial_dir(tmp_path, header) / "state.json"
+    data = json.loads(state_path.read_text())
+    data["done"].append(header.segment_count + 5)
+    state_path.write_text(json.dumps(data))
+
+    store = SegmentStore(tmp_path)
+    assert store.list() == []
+    assert store.open(header).done == set()
+    assert any(".corrupt-" in p.name for p in (tmp_path / ".partial").iterdir())
+
+
+def test_directory_without_state_is_replaced(tmp_path):
+    header, _, _ = sample()
+    partial_dir = _partial_dir(tmp_path, header)
+    (partial_dir / "spool").mkdir(parents=True)
+    assert SegmentStore(tmp_path).open(header).done == set()
+    assert (partial_dir / "state.json").exists() and not (partial_dir / "spool").exists()
+    assert [p.name for p in (tmp_path / ".partial").iterdir()] == [partial_dir.name]
+
+
+def test_state_replace_is_retried_on_sharing_violation(tmp_path, monkeypatch, no_retry_delay):
+    header, _, segs = sample()
+    p = SegmentStore(tmp_path).open(header)
+    real = os.replace
+    failures = [3]
+
+    def flaky(src, dst):
+        if failures[0]:
+            failures[0] -= 1
+            raise PermissionError(5, "Access is denied")
+        return real(src, dst)
+
+    monkeypatch.setattr(os, "replace", flaky)
+    p.write_segment(0, segs[0])
+    assert failures[0] == 0 and SegmentStore(tmp_path).find(header.transfer_id).done == {0}
+
+
+def test_state_replace_gives_up_after_retries(tmp_path, monkeypatch, no_retry_delay):
+    header, _, segs = sample()
+    p = SegmentStore(tmp_path).open(header)
+    calls = []
+
+    def locked(src, dst):
+        calls.append(src)
+        raise PermissionError(5, "Access is denied")
+
+    monkeypatch.setattr(os, "replace", locked)
+    with pytest.raises(PermissionError):
+        p.write_segment(0, segs[0])
+    assert len(calls) == 6  # first try + 5 retries
+    monkeypatch.undo()
+    assert 0 not in p.done
+    p.write_segment(0, segs[0])
+    assert p.done == {0}
+
+
+def test_place_open_is_retried_on_sharing_violation(tmp_path, monkeypatch, no_retry_delay):
+    import builtins
+    header, _, segs = sample()
+    p = SegmentStore(tmp_path).open(header)
+    manifest_segs = -(-header.manifest_size // header.segment_size)
+    for i in range(manifest_segs):
+        p.write_segment(i, segs[i])
+    real = builtins.open
+    failures = [2]
+
+    def flaky(file, mode="r", *args, **kwargs):
+        if mode == "r+b" and failures[0]:
+            failures[0] -= 1
+            raise PermissionError(32, "sharing violation")
+        return real(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", flaky)
+    p.write_segment(len(segs) - 1, segs[-1])
+    assert failures[0] == 0 and len(segs) - 1 in p.done

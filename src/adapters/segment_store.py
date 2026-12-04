@@ -17,11 +17,13 @@ and every resolved target is re-checked to live inside the tree.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import itertools
 import json
 import logging
 import os
+import re
 import shutil
 import threading
 import time
@@ -46,10 +48,18 @@ _tmp_counter = itertools.count()
 PARTIAL_DIRNAME = ".partial"
 _STATE_VERSION = 1
 _HASH_CHUNK = 1024 * 1024
+_PARTIAL_NAME = re.compile(r"[0-9a-f]{16}")
+# Pauses between retries of a Windows sharing violation (antivirus, indexer or
+# another thread holding the file for a moment). The last failure is raised.
+_RETRY_DELAYS_S = (0.05, 0.1, 0.1, 0.2, 0.2)
 
 
 class TransferMismatchError(Exception):
     """A partial with the same transfer id exists but its header differs."""
+
+
+class CorruptPartialError(Exception):
+    """A partial's state.json exists but cannot be parsed."""
 
 
 class InsufficientSpaceError(Exception):
@@ -87,6 +97,20 @@ def _default_free_space(path: Path) -> int:
 
 def _hex_id(transfer_id: int) -> str:
     return f"{transfer_id:016x}"
+
+
+def _retry_sharing(operation: Callable[[], object]):
+    """Run ``operation``, retrying a few times when another handle blocks the file.
+
+    On Windows a file briefly held by an antivirus, the indexer or another thread
+    raises PermissionError; that is transient, so it must not fail a transfer.
+    """
+    for delay in _RETRY_DELAYS_S:
+        try:
+            return operation()
+        except PermissionError:
+            time.sleep(delay)
+    return operation()
 
 
 def _fsync_write(path: Path, data: bytes) -> None:
@@ -199,7 +223,12 @@ class PartialTransfer:
         }
         tmp = self._dir / f"state.json.{os.getpid()}.{next(_tmp_counter)}.tmp"
         _fsync_write(tmp, json.dumps(payload).encode("utf-8"))
-        os.replace(tmp, self._state_path)
+        try:
+            _retry_sharing(lambda: os.replace(tmp, self._state_path))
+        except OSError:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+            raise
 
     def _destroy(self) -> None:
         shutil.rmtree(self._dir, ignore_errors=True)
@@ -300,7 +329,7 @@ class PartialTransfer:
         for span in file_spans(entries, h.manifest_size, seg_start, seg_start + len(content)):
             target = self._target(entries[span.entry_index])
             offset = span.stream_offset - seg_start
-            with open(target, "r+b") as f:
+            with _retry_sharing(lambda: open(target, "r+b")) as f:
                 f.seek(span.file_offset)
                 f.write(content[offset:offset + span.length])
                 f.flush()
@@ -401,8 +430,19 @@ class SegmentStore:
     # so another instance/thread may call them while a worker is writing.
     # Tree building happens on the write path and in open().
     def _load(self, directory: Path) -> PartialTransfer | None:
+        """The partial in ``directory``; None when it has no state.json at all.
+
+        An unreadable state.json raises OSError (transient: the caller retries
+        later) and an unparseable one raises CorruptPartialError.  Neither case
+        may delete anything: the folder can hold hours of received segments.
+        """
+        state_path = directory / "state.json"
         try:
-            raw = json.loads((directory / "state.json").read_text(encoding="utf-8"))
+            text = _retry_sharing(lambda: state_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        try:
+            raw = json.loads(text)
             h = raw["header"]
             header = TransferHeader(
                 int(h["transfer_id"]), int(h["total_size"]), int(h["manifest_size"]),
@@ -410,17 +450,34 @@ class SegmentStore:
             )
             done = {int(i) for i in raw["done"]}
             tree_ready = bool(raw["tree_ready"])
-        except (OSError, ValueError, KeyError, TypeError):
-            return None
+        except (ValueError, KeyError, TypeError) as exc:
+            raise CorruptPartialError(f"{state_path}: {exc}") from exc
         if any(not 0 <= i < header.segment_count for i in done):
-            return None
+            raise CorruptPartialError(f"{state_path}: segment index out of range")
         return PartialTransfer(directory, header, done, tree_ready)
 
     def find(self, transfer_id: int) -> PartialTransfer | None:
+        """The partial for ``transfer_id``, or None.  Raises OSError if unreadable."""
         directory = self._dir_for(transfer_id)
         if directory is None or not directory.is_dir():
             return None
-        return self._load(directory)
+        try:
+            return self._load(directory)
+        except CorruptPartialError:
+            log.warning("ignoring corrupt partial %s", directory, exc_info=True)
+            return None
+
+    @staticmethod
+    def _set_aside(directory: Path) -> None:
+        """Keep a corrupt partial as ``<id>.corrupt-<time>`` instead of deleting it."""
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        target = directory.with_name(f"{directory.name}.corrupt-{stamp}")
+        n = 1
+        while target.exists():
+            target = directory.with_name(f"{directory.name}.corrupt-{stamp}-{n}")
+            n += 1
+        directory.rename(target)
+        log.warning("corrupt partial %s kept as %s", directory, target)
 
     def open(self, header: TransferHeader) -> PartialTransfer:
         if (header.segment_size <= 0 or header.manifest_size > header.total_size
@@ -429,7 +486,12 @@ class SegmentStore:
         directory = self._dir_for(header.transfer_id)
         if directory is None:
             raise ValueError("transfer id out of range")
-        existing = self.find(header.transfer_id)
+        existing: PartialTransfer | None = None
+        if directory.is_dir():
+            try:
+                existing = self._load(directory)  # OSError propagates: nothing is removed
+            except CorruptPartialError:
+                self._set_aside(directory)
         if existing is not None:
             try:
                 existing.resume()
@@ -444,7 +506,7 @@ class SegmentStore:
         available = self._free_space(self._output_dir)
         if available < header.total_size:
             raise InsufficientSpaceError(header.total_size, available)
-        if directory.exists():  # unreadable leftovers
+        if directory.exists():  # a folder without state.json holds no acknowledged segment
             shutil.rmtree(directory, ignore_errors=True)
         directory.mkdir(parents=True)
         partial = PartialTransfer(directory, header, set(), False)
@@ -460,11 +522,11 @@ class SegmentStore:
         if not self._partial_root.is_dir():
             return summaries
         for directory in sorted(self._partial_root.iterdir()):
-            if not directory.is_dir():
-                continue
+            if not directory.is_dir() or not _PARTIAL_NAME.fullmatch(directory.name):
+                continue  # e.g. a corrupt partial set aside
             try:
                 partial = self._load(directory)
-            except OSError:
+            except (OSError, CorruptPartialError):
                 log.warning("skipping unreadable partial %s", directory, exc_info=True)
                 continue
             if partial is None:

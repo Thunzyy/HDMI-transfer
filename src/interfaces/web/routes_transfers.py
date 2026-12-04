@@ -48,7 +48,11 @@ def register_transfer_routes(app: Flask) -> None:
     def api_get_transfer(transfer_id: str):
         if not _ID_RE.fullmatch(transfer_id):
             return _reply({"error": "invalid transfer id"}, 400)
-        partial = _store().find(int(transfer_id, 16))
+        try:
+            partial = _store().find(int(transfer_id, 16))
+        except OSError as exc:  # locked for a moment: the caller retries later
+            log.warning("cannot read partial %s: %s", transfer_id, exc)
+            return _reply({"error": "transfer state is busy, try again"}, 503)
         if partial is None:
             return _reply({"error": "unknown transfer"}, 404)
         header = partial.header

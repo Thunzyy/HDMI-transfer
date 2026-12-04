@@ -135,3 +135,25 @@ def test_delete_fails_closed_when_worker_state_raises(app) -> None:
     client = app.test_client()
     assert client.delete(f"/api/receive/transfers/{tid}").status_code == 409
     assert client.get(f"/api/receive/transfers/{tid}").status_code == 200
+
+
+def test_detail_unreadable_state_is_503_and_kept(app, monkeypatch) -> None:
+    from pathlib import Path
+
+    import hdmi_transfer.adapters.segment_store as store_mod
+
+    tid, _ = make_partial(app, "busy", b"c" * 100, (0,))
+    monkeypatch.setattr(store_mod, "_RETRY_DELAYS_S", ())
+    real = Path.read_text
+
+    def locked(self, *args, **kwargs):
+        if self.name == "state.json":
+            raise PermissionError(32, "sharing violation")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", locked)
+    response = app.test_client().get(f"/api/receive/transfers/{tid}")
+    assert response.status_code == 503
+    assert response.headers["Access-Control-Allow-Origin"] == "*"
+    monkeypatch.undo()
+    assert app.test_client().get(f"/api/receive/transfers/{tid}").status_code == 200
