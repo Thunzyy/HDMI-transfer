@@ -217,13 +217,67 @@ def test_finalize_duplicate_name(tmp_path):
 
 def test_missing_ranges(tmp_path):
     seg = 16
-    header = TransferHeader(5, 7 * seg, 5, seg, 7, "x")
+    # manifest spans 4 segments, so writing {0, 1, 4} never completes it
+    header = TransferHeader(5, 7 * seg, 50, seg, 7, "x")
     p = SegmentStore(tmp_path).open(header)
-    # no valid manifest, so keep segments from completing the manifest: write 4 first
-    for i in (4, 1):
-        p.write_segment(i, b"\0" * seg)
-    assert p.missing_ranges() == [(0, 0), (2, 3), (5, 6)]
-    assert p.next_missing() == 0
+    for i in (0, 1, 4):
+        p.write_segment(i, bytes(seg))
+    assert p.done == {0, 1, 4}
+    assert p.missing_ranges() == [(2, 3), (5, 6)]
+    assert p.next_missing() == 2
+
+
+def test_list_and_find_are_read_only(tmp_path):
+    header, _, segs = sample()
+    manifest_segs = -(-header.manifest_size // header.segment_size)
+    p = SegmentStore(tmp_path).open(header)
+    # Simulate a crash after the manifest segments were spooled but before the tree was built.
+    for i in range(manifest_segs - 1):
+        p.write_segment(i, segs[i])
+    partial_dir = tmp_path / ".partial" / f"{header.transfer_id:016x}"
+    spool = partial_dir / "spool"
+    spool.mkdir(exist_ok=True)
+    (spool / f"seg-{manifest_segs - 1}.bin").write_bytes(segs[manifest_segs - 1])
+    state = (partial_dir / "state.json").read_text()
+    import json
+    data = json.loads(state)
+    data["done"].append(manifest_segs - 1)
+    (partial_dir / "state.json").write_text(json.dumps(data))
+
+    def snapshot():
+        return sorted((str(q.relative_to(tmp_path)), q.stat().st_mtime_ns)
+                      for q in tmp_path.rglob("*"))
+
+    before = snapshot()
+    other = SegmentStore(tmp_path)
+    assert other.list()[0].segments_done == manifest_segs
+    assert other.find(header.transfer_id).done == set(range(manifest_segs))
+    assert snapshot() == before and not (partial_dir / "tree").exists()
+    # the write path (or open) builds it
+    reopened = other.open(header)
+    assert (partial_dir / "tree").exists()
+    for i in range(manifest_segs, len(segs)):
+        reopened.write_segment(i, segs[i])
+    assert reopened.is_complete()
+
+
+def test_list_skips_partial_that_raises_oserror(tmp_path, monkeypatch):
+    header, _, _ = sample()
+    store = SegmentStore(tmp_path)
+    store.open(header)
+    store.open(build({"b.txt": b"b"}, name="b.txt")[0])
+    import hdmi_transfer.adapters.segment_store as mod
+    real = mod.SegmentStore._load
+    calls = []
+
+    def flaky(self, directory):
+        calls.append(directory)
+        if len(calls) == 1:
+            raise PermissionError("locked")
+        return real(self, directory)
+
+    monkeypatch.setattr(mod.SegmentStore, "_load", flaky)
+    assert len(store.list()) == 1
 
 
 def test_list_and_delete(tmp_path):

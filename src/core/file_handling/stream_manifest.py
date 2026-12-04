@@ -146,9 +146,9 @@ def _check_canonical(entries: Sequence[ManifestEntry]) -> None:
             raise ManifestError(f"case-insensitive duplicate path {e.path!r}")
         folded.add(key)
         if e.kind == "file":
-            files.add(e.path)
+            files.add(e.path.casefold())
     for e in entries:
-        parts = e.path.split("/")
+        parts = e.path.casefold().split("/")
         for i in range(1, len(parts)):
             if "/".join(parts[:i]) in files:
                 raise ManifestError(f"{e.path!r} lies inside a file entry")

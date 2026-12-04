@@ -69,6 +69,7 @@ def _raw_manifest(items):
     [("file", "a.txt"), ("file", "A.TXT")],              # case-insensitive twin
     [("file", "a"), ("file", "a-x"), ("file", "a/b")],   # file is prefix-folder
     [("file", "a"), ("dir", "a/b")],
+    [("file", "A"), ("file", "a/b")],                    # case-colliding prefix
 ])
 def test_decode_rejects_non_canonical(items):
     with pytest.raises(ManifestError):

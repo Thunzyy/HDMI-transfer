@@ -18,7 +18,9 @@ and every resolved target is re-checked to live inside the tree.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
+import logging
 import os
 import shutil
 import threading
@@ -37,6 +39,9 @@ from hdmi_transfer.core.file_handling.stream_manifest import (
     validate_manifest_path,
 )
 from hdmi_transfer.core.protocols.segmented import TransferHeader, segment_count
+
+log = logging.getLogger(__name__)
+_tmp_counter = itertools.count()
 
 PARTIAL_DIRNAME = ".partial"
 _STATE_VERSION = 1
@@ -192,7 +197,7 @@ class PartialTransfer:
             "tree_ready": tree_ready,
             "updated_at": time.time(),
         }
-        tmp = self._dir / "state.json.tmp"
+        tmp = self._dir / f"state.json.{os.getpid()}.{next(_tmp_counter)}.tmp"
         _fsync_write(tmp, json.dumps(payload).encode("utf-8"))
         os.replace(tmp, self._state_path)
 
@@ -214,6 +219,7 @@ class PartialTransfer:
                 f"expected {self._expected_length(index)}"
             )
         with self._lock:
+            self.resume()  # no-op unless a loaded partial still needs its tree
             if index in self._done:
                 return
             try:
@@ -390,6 +396,9 @@ class SegmentStore:
             return None
         return self._partial_root / _hex_id(transfer_id)
 
+    # find()/list() are read-only: they never build the tree or touch files,
+    # so another instance/thread may call them while a worker is writing.
+    # Tree building happens on the write path and in open().
     def _load(self, directory: Path) -> PartialTransfer | None:
         try:
             raw = json.loads((directory / "state.json").read_text(encoding="utf-8"))
@@ -404,12 +413,7 @@ class SegmentStore:
             return None
         if any(not 0 <= i < header.segment_count for i in done):
             return None
-        partial = PartialTransfer(directory, header, done, tree_ready)
-        try:
-            partial.resume()
-        except ManifestError:
-            return None  # resume() already removed the unusable partial
-        return partial
+        return PartialTransfer(directory, header, done, tree_ready)
 
     def find(self, transfer_id: int) -> PartialTransfer | None:
         directory = self._dir_for(transfer_id)
@@ -425,6 +429,11 @@ class SegmentStore:
         if directory is None:
             raise ValueError("transfer id out of range")
         existing = self.find(header.transfer_id)
+        if existing is not None:
+            try:
+                existing.resume()
+            except ManifestError:
+                existing = None  # resume() removed the unusable partial
         if existing is not None:
             if existing.header != header:
                 raise TransferMismatchError(
@@ -452,7 +461,11 @@ class SegmentStore:
         for directory in sorted(self._partial_root.iterdir()):
             if not directory.is_dir():
                 continue
-            partial = self._load(directory)
+            try:
+                partial = self._load(directory)
+            except OSError:
+                log.warning("skipping unreadable partial %s", directory, exc_info=True)
+                continue
             if partial is None:
                 continue
             h = partial.header
