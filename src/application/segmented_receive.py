@@ -29,7 +29,11 @@ from hdmi_transfer.core.protocols.segmented import (
     unwrap_segment,
 )
 
-MAX_LIVE_DECODERS = 2
+# Unfinished per-segment decoders kept, least recently used evicted first.  An
+# offline sender loops over every segment, so a segment missed in one pass gets
+# more droplets (fresh seeds) in the next: keeping its decoder lets both passes
+# add up.  Worst-case memory is about MAX_LIVE_DECODERS x segment size (8 x 32 MiB).
+MAX_LIVE_DECODERS = 8
 MAX_HELD_SEGMENTS = 2
 # An already-received id is asked about again at most this often, so a
 # "Receive again" in the history takes effect without restarting the receiver.
@@ -131,7 +135,7 @@ class SegmentedReceive:
 
     @property
     def live_segments(self) -> list[tuple[int, int]]:
-        """(transfer_id, segment_index) of live decoders, oldest first."""
+        """(transfer_id, segment_index) of live decoders, least recently used first."""
         return list(self._decoders)
 
     @property
@@ -227,6 +231,8 @@ class SegmentedReceive:
             if len(self._decoders) >= MAX_LIVE_DECODERS:
                 self._decoders.popitem(last=False)
             live = self._decoders[key] = _LiveDecoder(FountainDecoder(d.k, len(payload)))
+        else:
+            self._decoders.move_to_end(key)
         self._current = key
 
         if d.seed not in live.seen_seeds:

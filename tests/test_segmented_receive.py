@@ -303,14 +303,59 @@ def test_corrupt_segment_resets_decoder(monkeypatch):
     assert not kinds(events, "complete")
 
 
-def test_at_most_two_live_decoders():
-    _, enc = make_encoder()
+def _first_data(enc, index, seed=1):
+    return next(f for f in frames_for(enc, index, count=2, first_seed=seed) if f.kind == "data")
+
+
+def test_live_decoders_are_kept_in_a_bounded_lru():
+    _, enc = make_encoder(size=SEG * 10)
+    tid = enc.header.transfer_id
     rx = SegmentedReceive(FakeStore(), progress_due=always_due)
     rx.feed(frames_for(enc, 0, count=1)[0])  # header
-    for i in range(3):
-        first_data = next(f for f in frames_for(enc, i, count=2) if f.kind == "data")
-        rx.feed(first_data)
-    assert rx.live_segments == [(enc.header.transfer_id, 1), (enc.header.transfer_id, 2)]
+    limit = segmented_receive.MAX_LIVE_DECODERS
+    assert limit == 8
+    for i in range(limit):
+        rx.feed(_first_data(enc, i))
+    rx.feed(_first_data(enc, 0, seed=2))  # segment 0 used again: most recent
+    rx.feed(_first_data(enc, limit))  # evicts the least recently used: segment 1
+    assert rx.live_segments == [(tid, i) for i in [*range(2, limit), 0, limit]]
+
+
+def _data_frames(enc, index, count, first_seed):
+    frames = frames_for(enc, index, count=count + count // 59 + 2, first_seed=first_seed)
+    return [f for f in frames if f.kind == "data"][:count]
+
+
+def test_offline_passes_accumulate_droplets_across_interleaved_segments():
+    seg_size = PAYLOAD * 40
+    stream = np.random.default_rng(7).integers(0, 256, seg_size * 4 - 100, dtype=np.uint8).tobytes()
+    enc = SegmentedStreamEncoder(stream, "data.bin", PAYLOAD, seg_size)
+    header = frames_for(enc, 0, count=1)[0]
+
+    def needed(index):
+        store = FakeStore()
+        rx = SegmentedReceive(store, progress_due=always_due)
+        rx.feed(header)
+        for n, frame in enumerate(_data_frames(enc, index, 400, 1), start=1):
+            rx.feed(frame)
+            if index in store.partials[enc.header.transfer_id].written:
+                return n
+        raise AssertionError("segment never decoded")
+
+    store = FakeStore()
+    rx = SegmentedReceive(store, progress_due=always_due)
+    events = rx.feed(header)
+    per_pass = {i: -(-needed(i) * 6 // 10) for i in range(enc.segment_count)}
+    # Pass 1: about 60 % of what each segment needs, segments one after another.
+    for i in range(enc.segment_count):
+        events += feed_all(rx, _data_frames(enc, i, per_pass[i], 1))
+    partial = store.partials[enc.header.transfer_id]
+    assert partial.written == {}
+    # Pass 2: fresh seeds (pass * target + 1 on the sender), again about 60 %.
+    for i in range(enc.segment_count):
+        events += feed_all(rx, _data_frames(enc, i, per_pass[i], 10_000 + 1))
+    assert b"".join(partial.written[i] for i in range(enc.segment_count)) == stream
+    assert kinds(events, "complete")
 
 
 class NoSpace(segmented_receive.PermanentTransferError):
