@@ -94,8 +94,9 @@ function buildStreamManifest(items) {
   return { bytes, entries, manifestSize, totalSize: offset, rootName: segmentsRootName(entries) };
 }
 
-function planSegmentSize(payloadSize) {
-  return Math.min(SEG_DEFAULT_SEGMENT_SIZE, SEG_MAX_CHUNKS * payloadSize - SEG_WRAP_PREFIX_LEN);
+// `limit` lowers the default 32 MiB, e.g. for tests over slow capture links.
+function planSegmentSize(payloadSize, limit = SEG_DEFAULT_SEGMENT_SIZE) {
+  return Math.min(limit, SEG_DEFAULT_SEGMENT_SIZE, SEG_MAX_CHUNKS * payloadSize - SEG_WRAP_PREFIX_LEN);
 }
 
 function segmentCount(totalSize, segmentSize) {

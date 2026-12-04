@@ -119,6 +119,23 @@ def test_large_fake_file_loads_without_reading_everything(browser):
     assert reads and max(end for _, end in reads) <= SEGMENT_SIZE
 
 
+def test_segment_size_param_caps_segments_for_slow_links(browser):
+    wait = open_sender(browser, "&segmentSize=1048576")
+    info = drop_fake_file(browser, wait, 9 * GIB)
+
+    assert info["transfer"]["segmentSize"] == 1048576
+    assert info["transfer"]["segmentCount"] == -(-info["stream"]["totalSize"] // 1048576)
+    reads = browser.execute_script("return window.__reads")
+    assert reads and max(end for _, end in reads) <= 1048576
+
+
+@pytest.mark.parametrize("value", ["1000", "abc", str(64 * 1024 * 1024)])
+def test_segment_size_param_ignores_out_of_range_values(browser, value):
+    wait = open_sender(browser, f"&segmentSize={value}")
+    info = drop_fake_file(browser, wait, 9 * GIB)
+    assert info["transfer"]["segmentSize"] == SEGMENT_SIZE
+
+
 def test_folder_in_fountain_mode_is_not_zipped(browser, tmp_path):
     folder = tmp_path / "photos"
     (folder / "nested").mkdir(parents=True)

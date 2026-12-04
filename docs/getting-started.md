@@ -134,6 +134,9 @@ are stored under `received_files/.partial/` until the transfer completes.
   sent, but the number shown by the receiver is the one to trust. After the
   last segment the sender starts over; each new pass sends new droplets, so a
   segment missed in one pass adds up with the next one.
+- **Slow links:** segments are 32 MiB by default. Add `&segmentSize=<bytes>`
+  (65536 to 33554432) to the sender URL for smaller segments, so less is lost
+  per interruption. Resume with the same value: it changes the transfer id.
 
 Partial transfers are listed in the receiver under **Partial transfers**, where
 they can be deleted. A transfer is only continued when the files are unchanged

@@ -20,6 +20,9 @@
     receiverApi: false,
     apiBaseUrl: "",
     debugTitle: false,
+    // Optional `segmentSize` URL parameter: smaller segments make resume
+    // testable over slow links. Range 64 KiB..32 MiB, else the default.
+    segmentSizeLimit: SEG_DEFAULT_SEGMENT_SIZE,
     // Sender PC chosen on this page ("This PC"), when it was opened from the
     // receiver. Turns on the receiver API: Start arms the receiver itself.
     senderPc: null,
@@ -311,7 +314,7 @@
       startBtn.disabled = !valid;
       // The segment size (hence the transfer id) only depends on the frame size
       // for tiny frames; plan again in that case.
-      if (planSegmentSize(segPayloadSize()) !== state.transfer.segmentSize && state.selection) {
+      if (planSegmentSize(segPayloadSize(), runtimeOptions.segmentSizeLimit) !== state.transfer.segmentSize && state.selection) {
         loadSelection(state.selection);
       }
     } else { startBtn.disabled = true; }
@@ -450,6 +453,11 @@
     runtimeOptions.apiBaseUrl = apiBaseUrl ? apiBaseUrl.trim() : "";
     runtimeOptions.receiverApi = receiverApi === true || runtimeOptions.apiBaseUrl.length > 0;
     runtimeOptions.debugTitle = parseBoolParam(params.get("debugTitle")) === true;
+    const segmentSizeParam = Number(params.get("segmentSize"));
+    if (Number.isInteger(segmentSizeParam) && segmentSizeParam >= 65536
+        && segmentSizeParam <= SEG_DEFAULT_SEGMENT_SIZE) {
+      runtimeOptions.segmentSizeLimit = segmentSizeParam;
+    }
 
     return {
       payloadUrl: params.get("payload") || params.get("payloadUrl") || "",
@@ -1836,7 +1844,7 @@
         ? { path: e.path.slice(0, -1), isDir: true, lastModified: e.lastModified }
         : e));
       const stream = buildStreamManifest(items);
-      const transfer = await planSegmentedTransfer(stream, segPayloadSize());
+      const transfer = await planSegmentedTransfer(stream, segPayloadSize(), runtimeOptions.segmentSizeLimit);
       if (token !== state.loadToken) return;
       applySegmentedStream(stream, transfer, !selection.single);
     } catch (err) {

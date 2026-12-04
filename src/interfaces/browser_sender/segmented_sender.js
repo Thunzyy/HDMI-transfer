@@ -2,8 +2,8 @@
 // Builds on segments.js; the render loop and UI that use it live in app.js. No DOM access.
 
 // Reads segment 0 only: the transfer id needs its SHA-256, never the whole stream.
-async function planSegmentedTransfer(stream, payloadSize) {
-  const segmentSize = planSegmentSize(payloadSize);
+async function planSegmentedTransfer(stream, payloadSize, segmentSizeLimit = SEG_DEFAULT_SEGMENT_SIZE) {
+  const segmentSize = planSegmentSize(payloadSize, segmentSizeLimit);
   const count = segmentCount(stream.totalSize, segmentSize);
   const segment0 = await readStreamRange(stream, 0, Math.min(segmentSize, stream.totalSize));
   const { id, hex } = await computeTransferId(stream.bytes, await computeSHA256(segment0));

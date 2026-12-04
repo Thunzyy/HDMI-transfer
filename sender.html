@@ -885,8 +885,9 @@ function buildStreamManifest(items) {
   return { bytes, entries, manifestSize, totalSize: offset, rootName: segmentsRootName(entries) };
 }
 
-function planSegmentSize(payloadSize) {
-  return Math.min(SEG_DEFAULT_SEGMENT_SIZE, SEG_MAX_CHUNKS * payloadSize - SEG_WRAP_PREFIX_LEN);
+// `limit` lowers the default 32 MiB, e.g. for tests over slow capture links.
+function planSegmentSize(payloadSize, limit = SEG_DEFAULT_SEGMENT_SIZE) {
+  return Math.min(limit, SEG_DEFAULT_SEGMENT_SIZE, SEG_MAX_CHUNKS * payloadSize - SEG_WRAP_PREFIX_LEN);
 }
 
 function segmentCount(totalSize, segmentSize) {
@@ -1016,8 +1017,8 @@ function buildSegmentedHeaderFrame(frameSize, h) {
 // Builds on segments.js; the render loop and UI that use it live in app.js. No DOM access.
 
 // Reads segment 0 only: the transfer id needs its SHA-256, never the whole stream.
-async function planSegmentedTransfer(stream, payloadSize) {
-  const segmentSize = planSegmentSize(payloadSize);
+async function planSegmentedTransfer(stream, payloadSize, segmentSizeLimit = SEG_DEFAULT_SEGMENT_SIZE) {
+  const segmentSize = planSegmentSize(payloadSize, segmentSizeLimit);
   const count = segmentCount(stream.totalSize, segmentSize);
   const segment0 = await readStreamRange(stream, 0, Math.min(segmentSize, stream.totalSize));
   const { id, hex } = await computeTransferId(stream.bytes, await computeSHA256(segment0));
@@ -1097,6 +1098,9 @@ function fmtDuration(seconds) {
     receiverApi: false,
     apiBaseUrl: "",
     debugTitle: false,
+    // Optional `segmentSize` URL parameter: smaller segments make resume
+    // testable over slow links. Range 64 KiB..32 MiB, else the default.
+    segmentSizeLimit: SEG_DEFAULT_SEGMENT_SIZE,
     // Sender PC chosen on this page ("This PC"), when it was opened from the
     // receiver. Turns on the receiver API: Start arms the receiver itself.
     senderPc: null,
@@ -1388,7 +1392,7 @@ function fmtDuration(seconds) {
       startBtn.disabled = !valid;
       // The segment size (hence the transfer id) only depends on the frame size
       // for tiny frames; plan again in that case.
-      if (planSegmentSize(segPayloadSize()) !== state.transfer.segmentSize && state.selection) {
+      if (planSegmentSize(segPayloadSize(), runtimeOptions.segmentSizeLimit) !== state.transfer.segmentSize && state.selection) {
         loadSelection(state.selection);
       }
     } else { startBtn.disabled = true; }
@@ -1527,6 +1531,11 @@ function fmtDuration(seconds) {
     runtimeOptions.apiBaseUrl = apiBaseUrl ? apiBaseUrl.trim() : "";
     runtimeOptions.receiverApi = receiverApi === true || runtimeOptions.apiBaseUrl.length > 0;
     runtimeOptions.debugTitle = parseBoolParam(params.get("debugTitle")) === true;
+    const segmentSizeParam = Number(params.get("segmentSize"));
+    if (Number.isInteger(segmentSizeParam) && segmentSizeParam >= 65536
+        && segmentSizeParam <= SEG_DEFAULT_SEGMENT_SIZE) {
+      runtimeOptions.segmentSizeLimit = segmentSizeParam;
+    }
 
     return {
       payloadUrl: params.get("payload") || params.get("payloadUrl") || "",
@@ -2913,7 +2922,7 @@ function fmtDuration(seconds) {
         ? { path: e.path.slice(0, -1), isDir: true, lastModified: e.lastModified }
         : e));
       const stream = buildStreamManifest(items);
-      const transfer = await planSegmentedTransfer(stream, segPayloadSize());
+      const transfer = await planSegmentedTransfer(stream, segPayloadSize(), runtimeOptions.segmentSizeLimit);
       if (token !== state.loadToken) return;
       applySegmentedStream(stream, transfer, !selection.single);
     } catch (err) {
