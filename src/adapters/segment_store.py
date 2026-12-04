@@ -31,6 +31,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from hdmi_transfer.application.segmented_receive import PermanentTransferError
 from hdmi_transfer.core.file_handling.stream_manifest import (
     ManifestEntry,
     ManifestError,
@@ -54,7 +55,7 @@ _PARTIAL_NAME = re.compile(r"[0-9a-f]{16}")
 _RETRY_DELAYS_S = (0.05, 0.1, 0.1, 0.2, 0.2)
 
 
-class TransferMismatchError(Exception):
+class TransferMismatchError(PermanentTransferError):
     """A partial with the same transfer id exists but its header differs."""
 
 
@@ -62,7 +63,11 @@ class CorruptPartialError(Exception):
     """A partial's state.json exists but cannot be parsed."""
 
 
-class InsufficientSpaceError(Exception):
+class InvalidTransferHeaderError(PermanentTransferError, ValueError):
+    """The header frame's fields do not describe a consistent transfer."""
+
+
+class InsufficientSpaceError(PermanentTransferError):
     def __init__(self, needed: int, available: int) -> None:
         super().__init__(f"need {needed} bytes, only {available} available")
         self.needed = needed
@@ -482,7 +487,7 @@ class SegmentStore:
     def open(self, header: TransferHeader) -> PartialTransfer:
         if (header.segment_size <= 0 or header.manifest_size > header.total_size
                 or header.segment_count != segment_count(header.total_size, header.segment_size)):
-            raise ValueError("inconsistent transfer header")
+            raise InvalidTransferHeaderError("inconsistent transfer header")
         directory = self._dir_for(header.transfer_id)
         if directory is None:
             raise ValueError("transfer id out of range")

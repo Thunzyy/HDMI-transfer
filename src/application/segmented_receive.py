@@ -3,9 +3,11 @@
 Each segment is fountain-decoded on its own, checked against its SHA-256
 (``unwrap_segment``) and handed to a segment store that keeps progress on
 disk.  The store is reached only through :class:`SegmentStorePort`, so this
-layer never imports adapters; any exception a store call raises (no space,
-unsafe manifest path, header mismatch, I/O) becomes an ``error`` status and
-the transfer id is ignored for the rest of the session.
+layer never imports adapters.  Any exception a store call raises becomes an
+``error`` status.  A permanent one (:class:`PermanentTransferError` raised by
+the store, or a bad manifest) ignores the transfer id for the rest of the
+session; anything else (I/O, a file locked for a moment) only drops the
+partial from this session's cache, so the next header frame reopens it.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from hdmi_transfer.application.events import ReceiveEvent
+from hdmi_transfer.core.file_handling.stream_manifest import ManifestError
 from hdmi_transfer.core.protocols.fountain import FountainDecoder
 from hdmi_transfer.core.protocols.segmented import (
     DataFrameHeader,
@@ -28,6 +31,18 @@ from hdmi_transfer.core.protocols.segmented import (
 
 MAX_LIVE_DECODERS = 2
 MAX_HELD_SEGMENTS = 2
+
+
+class PermanentTransferError(Exception):
+    """A store failure that retrying cannot fix (no space, header mismatch...).
+
+    Store implementations derive their permanent errors from this class; any
+    other exception is treated as transient.
+    """
+
+
+def is_permanent(exc: BaseException) -> bool:
+    return isinstance(exc, (PermanentTransferError, ManifestError))
 
 
 class FinalizedTransferPort(Protocol):
@@ -212,7 +227,7 @@ class SegmentedReceive:
         if content is None:
             return []  # SHA-256 mismatch: the next frame starts a fresh decoder
         if partial is None:
-            self._hold(key, d, content)
+            self._hold(key, d.segment_count, d.segment_size, content)
             return []
         if len(content) != _segment_length(partial.header, d.segment_index):
             return []
@@ -229,10 +244,11 @@ class SegmentedReceive:
             self._known_done[tid] = done
         return done
 
-    def _hold(self, key: tuple[int, int], d: DataFrameHeader, content: bytes) -> None:
-        if len(self._held) >= MAX_HELD_SEGMENTS:
+    def _hold(self, key: tuple[int, int], segment_count: int, segment_size: int,
+              content: bytes) -> None:
+        if key not in self._held and len(self._held) >= MAX_HELD_SEGMENTS:
             self._held.popitem(last=False)
-        self._held[key] = _HeldSegment(content, d.segment_count, d.segment_size)
+        self._held[key] = _HeldSegment(content, segment_count, segment_size)
 
     def _store_segment(
         self, partial: PartialTransferPort, index: int, content: bytes,
@@ -242,7 +258,11 @@ class SegmentedReceive:
             partial.write_segment(index, content)
             complete = partial.is_complete()
         except Exception as exc:  # noqa: BLE001
-            return [self._fail(tid, partial.header.name, exc)]
+            event = self._fail(tid, partial.header.name, exc)
+            if not is_permanent(exc):  # keep the decoded bytes for the reopen
+                h = partial.header
+                self._hold((tid, index), h.segment_count, h.segment_size, content)
+            return [event]
         self._bytes_written += len(content)
         if complete:
             return self._complete(partial)
@@ -317,11 +337,20 @@ class SegmentedReceive:
         })]
 
     def _fail(self, tid: int, name: str, exc: Exception) -> ReceiveEvent:
-        self._ignore(tid)
+        permanent = is_permanent(exc)
+        if permanent:
+            self._ignore(tid)
+        else:  # transient: the next header frame reopens the partial
+            self._partials.pop(tid, None)
+            self._known_done.pop(tid, None)
+        message = f"Cannot receive {name}: {exc}"
+        if not permanent:
+            message += ". Retrying when the next header frame arrives."
         return ReceiveEvent(kind="status", data={
             "state": "error",
             "transfer_id": _hex(tid),
-            "message": f"Cannot receive {name}: {exc}",
+            "message": message,
+            "retrying": not permanent,
         })
 
     def _ignore(self, tid: int) -> None:

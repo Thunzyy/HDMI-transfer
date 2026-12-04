@@ -271,16 +271,83 @@ def test_at_most_two_live_decoders():
     assert rx.live_segments == [(enc.header.transfer_id, 1), (enc.header.transfer_id, 2)]
 
 
-def test_store_error_emits_error_and_ignores_id():
+class NoSpace(segmented_receive.PermanentTransferError):
+    pass
+
+
+def test_permanent_store_error_emits_error_and_ignores_id():
     _, enc = make_encoder()
-    store = FakeStore(open_error=OSError("need 900 bytes, only 10 available"))
+    store = FakeStore(open_error=NoSpace("need 900 bytes, only 10 available"))
     rx = SegmentedReceive(store, progress_due=always_due)
     events = feed_all(rx, frames_for(enc, 0) + frames_for(enc, 1))
     errors = kinds(events, "status", "error")
     assert len(errors) == 1 and len(events) == 1
     assert "need 900 bytes" in errors[0].data["message"]
     assert errors[0].data["transfer_id"] == f"{enc.header.transfer_id:016x}"
+    assert errors[0].data["retrying"] is False
     assert len(store.opened) == 1
+
+
+def test_manifest_error_is_permanent():
+    from hdmi_transfer.core.file_handling.stream_manifest import UnsafePathError
+
+    _, enc = make_encoder()
+    store = FakeStore(open_error=UnsafePathError("../evil"))
+    rx = SegmentedReceive(store, progress_due=always_due)
+    events = feed_all(rx, frames_for(enc, 0) + frames_for(enc, 1))
+    assert len(kinds(events, "status", "error")) == 1 and len(store.opened) == 1
+
+
+def test_real_store_permanent_errors_subclass_the_port_contract():
+    from hdmi_transfer.adapters import segment_store
+
+    for exc in (segment_store.TransferMismatchError, segment_store.InsufficientSpaceError,
+                segment_store.InvalidTransferHeaderError):
+        assert issubclass(exc, segmented_receive.PermanentTransferError)
+
+
+def test_transient_open_error_retries_on_the_next_header():
+    stream, enc = make_encoder()
+    store = FakeStore(open_error=PermissionError(32, "sharing violation"))
+    rx = SegmentedReceive(store, progress_due=always_due)
+    events = feed_all(rx, frames_for(enc, 0, count=60))  # one header frame
+    errors = kinds(events, "status", "error")
+    assert len(errors) == 1 and errors[0].data["retrying"] is True
+    assert "sharing violation" in errors[0].data["message"]
+
+    store._open_error = None  # the lock is gone
+    for i in range(enc.segment_count):
+        events += feed_all(rx, frames_for(enc, i))
+    assert len(store.opened) == 2
+    partial = store.partials[enc.header.transfer_id]
+    assert b"".join(partial.written[i] for i in range(enc.segment_count)) == stream
+    assert kinds(events, "complete")
+
+
+def test_transient_write_error_drops_the_partial_and_reopens():
+    stream, enc = make_encoder()
+    store = FakeStore()
+    rx = SegmentedReceive(store, progress_due=always_due)
+    events = feed_all(rx, frames_for(enc, 0))
+    partial = store.partials[enc.header.transfer_id]
+    real_write = partial.write_segment
+    failures = [1]
+
+    def flaky(index, content):
+        if failures[0]:
+            failures[0] -= 1
+            raise PermissionError(5, "Access is denied")
+        real_write(index, content)
+
+    partial.write_segment = flaky
+    events += feed_all(rx, frames_for(enc, 1))
+    errors = kinds(events, "status", "error")
+    assert len(errors) == 1 and errors[0].data["retrying"] is True
+    for i in range(1, enc.segment_count):
+        events += feed_all(rx, frames_for(enc, i, first_seed=500))
+    assert len(store.opened) == 2
+    assert b"".join(partial.written[i] for i in range(enc.segment_count)) == stream
+    assert kinds(events, "complete")
 
 
 def test_real_store_end_to_end(tmp_path):

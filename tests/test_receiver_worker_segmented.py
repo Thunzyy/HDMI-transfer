@@ -14,7 +14,7 @@ import pytest
 import hdmi_transfer.interfaces.web.app_factory as server
 from hdmi_transfer.adapters.history_store import HistoryStore
 from hdmi_transfer.adapters.receive_worker import ReceiverWorker
-from hdmi_transfer.adapters.segment_store import SegmentStore
+from hdmi_transfer.adapters.segment_store import InsufficientSpaceError, SegmentStore
 from hdmi_transfer.application.receive_session import ReceiveSession
 from hdmi_transfer.application.send_session import SendSession
 from hdmi_transfer.core.capture.sampler import sample_frame
@@ -198,7 +198,7 @@ class _FlakyStore(SegmentStore):
     def open(self, header):
         if self.failures:
             self.failures -= 1
-            raise OSError("Not enough space")
+            raise InsufficientSpaceError(10**12, 10)  # permanent: ignored this session
         return super().open(header)
 
 
