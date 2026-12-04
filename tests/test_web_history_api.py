@@ -57,3 +57,14 @@ def test_import_browser_entries(app) -> None:
     assert first.get_json() == {"imported": 1}
     assert again.get_json() == {"imported": 0}
     assert client.post("/api/history/import", json={"entries": "nope"}).status_code == 400
+
+
+def test_receive_again_endpoint(app) -> None:
+    entry_id = app._history_store.record_received(_complete() | {"transfer_id": "00000000000000ff"}, timestamp_ms=10)
+    client = app.test_client()
+    assert app._history_store.is_completed_transfer(0xFF)
+    response = client.post(f"/api/history/{entry_id}/receive-again")
+    assert response.status_code == 200
+    assert response.get_json() == {"ok": True}
+    assert not app._history_store.is_completed_transfer(0xFF)
+    assert client.post("/api/history/9999/receive-again").status_code == 404
