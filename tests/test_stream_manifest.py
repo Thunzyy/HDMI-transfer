@@ -77,8 +77,8 @@ def test_decode_rejects_non_canonical(items):
 
 
 def test_decode_rejects_backslash_in_wire_path():
-    with pytest.raises(ManifestError):
-        decode_manifest(_raw_manifest([("file", "a\b")]))
+    with pytest.raises(ManifestError, match="backslash"):
+        decode_manifest(_raw_manifest([("file", "a" + chr(92) + "b")]))
 
 
 def test_decode_accepts_canonical_with_dir_and_files():

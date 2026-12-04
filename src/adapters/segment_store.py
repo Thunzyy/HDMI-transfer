@@ -324,6 +324,7 @@ class PartialTransfer:
         with self._lock:
             if not self.is_complete():
                 raise RuntimeError("transfer is not complete")
+            self.resume()  # a partial from find() may still need its tree
             entries = self._load_entries()
             files = [e for e in entries if e.kind == "file"]
             digest = hashlib.sha256()

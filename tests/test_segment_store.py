@@ -301,3 +301,24 @@ def test_wrong_length_or_index_rejected(tmp_path):
         p.write_segment(0, segs[0][:-1])
     with pytest.raises(ValueError):
         p.write_segment(header.segment_count, b"")
+
+
+def test_finalize_partial_from_find_without_tree(tmp_path):
+    header, stream, segs = sample()
+    manifest_segs = -(-header.manifest_size // header.segment_size)
+    p = SegmentStore(tmp_path).open(header)
+    # Everything arrives out of order but the last manifest segment, so all of it is spooled.
+    order = [i for i in range(len(segs)) if i != manifest_segs - 1] + [manifest_segs - 1]
+    for i in order[:-1]:
+        p.write_segment(i, segs[i])
+    # Crash between "last segment durable" and "tree built": mark it done by hand.
+    partial_dir = tmp_path / ".partial" / f"{header.transfer_id:016x}"
+    (partial_dir / "spool").mkdir(exist_ok=True)
+    (partial_dir / "spool" / f"seg-{manifest_segs - 1}.bin").write_bytes(segs[manifest_segs - 1])
+    import json
+    data = json.loads((partial_dir / "state.json").read_text())
+    data["done"].append(manifest_segs - 1)
+    (partial_dir / "state.json").write_text(json.dumps(data))
+    found = SegmentStore(tmp_path).find(header.transfer_id)
+    assert found.is_complete() and not (partial_dir / "tree").exists()
+    assert found.finalize().sha256 == hashlib.sha256(stream).hexdigest()
