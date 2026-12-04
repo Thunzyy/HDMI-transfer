@@ -275,8 +275,9 @@
     stream: null, transfer: null,
     segmented: false, // the current run sends v3 frames
     segQueue: [], segPos: 0,
-    seg: null, // { index, K, chunks, sent, target, pos, seed, payloadSize, wrappedLength }
+    seg: null, // { index, K, chunks, sent, target, pos, seed, pass, payloadSize, wrappedLength }
     segLinked: false, // the run asks the receiver which segments it has
+    segPasses: new Map(), // offline: segment index -> passes started, for fresh seeds
     nextSegPromise: null, // { index, promise } read ahead while the current segment is sent
   };
 
@@ -1096,13 +1097,23 @@
 
   // Cuts a wrapped segment into chunks for the current frame size; called again
   // if a renegotiated encoding changes the payload size during the segment.
-  function chunkSegment(index, wrapped) {
+  function chunkSegment(index, wrapped, pass) {
     const payloadSize = segPayloadSize();
     const { K, chunks } = segmentChunks(wrapped, payloadSize);
+    const target = segmentTarget(K);
     return {
       index, K, chunks, payloadSize, wrappedLength: wrapped.length,
-      sent: 0, target: segmentTarget(K), pos: 0, seed: 1,
+      sent: 0, target, pos: 0, pass, seed: segmentFirstSeed(pass, target),
     };
+  }
+
+  // Offline passes over a segment: 0 the first time, then 1, 2... Linked runs
+  // never come back to a segment, so they always start at pass 0.
+  function startSegmentPass(index) {
+    if (state.segLinked) return 0;
+    const pass = state.segPasses.get(index) || 0;
+    state.segPasses.set(index, pass + 1);
+    return pass;
   }
 
   function segmentHeaderFrame() {
@@ -1155,7 +1166,7 @@
     showSegmentStatus(`Reading segment ${index + 1}…`);
     read.then(({ wrapped }) => {
       if (!state.running || state.runId !== runId) return;
-      state.seg = chunkSegment(index, wrapped);
+      state.seg = chunkSegment(index, wrapped, startSegmentPass(index));
       updateSegmentHud();
       const nextIndex = nextQueuedIndex();
       if (nextIndex !== null && nextIndex !== index) {
@@ -1177,6 +1188,8 @@
       // A single-segment queue: send the segment again without reading it again.
       state.seg.sent = 0;
       state.seg.pos = 0;
+      state.seg.pass = startSegmentPass(state.seg.index);
+      state.seg.seed = segmentFirstSeed(state.seg.pass, state.seg.target);
       updateSegmentHud();
       return;
     }
@@ -1227,7 +1240,7 @@
     let seg = state.seg;
     if (!seg) return false;
     if (seg.payloadSize !== segPayloadSize()) {
-      seg = state.seg = chunkSegment(seg.index, new Uint8Array(seg.chunks[0].buffer, 0, seg.wrappedLength));
+      seg = state.seg = chunkSegment(seg.index, new Uint8Array(seg.chunks[0].buffer, 0, seg.wrappedLength), seg.pass);
     }
     const t = state.transfer;
     let frameBytes;
@@ -1394,6 +1407,7 @@
     state.segmented = !calibrateOnly && !state.trial && isSegmentedLoaded();
     state.segLinked = isReceiverApiEnabled();
     state.segQueue = []; state.segPos = 0; state.seg = null; state.nextSegPromise = null;
+    state.segPasses = new Map();
     segmentRow.hidden = !state.segmented;
     etaRow.hidden = !state.segmented;
     showSegmentStatus("--");
@@ -2389,6 +2403,10 @@
   if (runtimeOptions.debugTitle) {
     window.__senderDebug = () => ({
       segQueue: state.segQueue.slice(),
+      seg: state.seg && {
+        index: state.seg.index, seed: state.seg.seed, sent: state.seg.sent,
+        target: state.seg.target, pass: state.seg.pass,
+      },
       frame: state.frame,
       transfer: state.transfer && {
         hex: state.transfer.hex, segmentCount: state.transfer.segmentCount,

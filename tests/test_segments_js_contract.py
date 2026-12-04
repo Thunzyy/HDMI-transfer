@@ -159,3 +159,27 @@ def test_root_name_rules() -> None:
     assert root(["d/a"]) == "d"
     assert root(["a.txt", "b.txt"]) == "files"
     assert root(["d/a", "e/b"]) == "files"
+
+
+def _run_node_snippet(body: str):
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is needed for the segments.js contract test")
+    script = (
+        render_protocol_javascript() + "\n" + _app_prelude() + "\n"
+        + (SENDER / "segments.js").read_text(encoding="utf-8") + "\n"
+        + "(async () => {\n" + body + "\n})().catch((e) => { console.error(e); process.exit(1); });"
+    )
+    result = subprocess.run([node, "-"], input=script, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_segment_first_seed_per_pass() -> None:
+    got = _run_node_snippet("""
+      process.stdout.write(JSON.stringify([
+        segmentFirstSeed(0, 50), segmentFirstSeed(1, 50), segmentFirstSeed(2, 50),
+        segmentFirstSeed(1, 0xFFFFFFFF), segmentFirstSeed(3, 0x80000000),
+      ]));
+    """)
+    assert got == [1, 51, 101, 1, 0x80000001]

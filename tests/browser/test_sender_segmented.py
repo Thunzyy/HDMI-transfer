@@ -300,3 +300,36 @@ def test_canvas_carries_v3_frames_with_the_python_transfer_id(browser, tmp_path)
     assert header.total_size == len(manifest) + len(content)
     data = kinds["data"].data
     assert (data.transfer_id, data.segment_index, data.segment_count) == (expected_id, 0, 1)
+
+
+def _start_offline(browser, wait):
+    browser.find_element(By.ID, "startBtn").click()
+    wait.until(lambda d: label(d) == "Receiver ready? Press Enter")
+    browser.find_element(By.TAG_NAME, "body").send_keys(Keys.ENTER)
+    wait.until(lambda d: label(d) == "Transmitting")
+
+
+def _wait_for_pass(browser, wait, wanted_pass):
+    def reached(d):
+        seg = d.execute_script("return window.__senderDebug().seg")
+        return seg if seg and seg["pass"] >= wanted_pass and seg["sent"] > 0 else False
+    return wait.until(reached)
+
+
+@pytest.mark.parametrize("size, segments, redundancy", [
+    (2 * SEGMENT_SIZE + 10, 3, 0.002),
+    (4000, 1, 4),  # the single-segment loop; K is 1, so a target of 4 droplets
+])
+def test_offline_later_passes_send_fresh_seeds(browser, size, segments, redundancy):
+    wait = open_sender(browser, f"&fountainRedundancy={redundancy}")
+    info = drop_fake_file(browser, wait, size)
+    assert info["transfer"]["segmentCount"] == segments
+    _start_offline(browser, wait)
+
+    first = _wait_for_pass(browser, wait, 0)
+    # Pass 0 is unchanged (seeds 1, 2, ...); pass p starts at seed p * target + 1.
+    assert first["seed"] - first["sent"] == first["pass"] * first["target"] + 1
+    later = _wait_for_pass(browser, wait, max(2, first["pass"] + 1))
+    # Pass p of a segment starts at seed p * target + 1: no droplet repeats a pass.
+    assert later["seed"] - later["sent"] == later["pass"] * later["target"] + 1
+    stop(browser)

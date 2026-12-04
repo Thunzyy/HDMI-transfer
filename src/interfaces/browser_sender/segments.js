@@ -130,6 +130,14 @@ function wrapSegment(content, sha256) {
   return wrapped;
 }
 
+// First droplet seed of a segment's pass (0-based). An offline sender loops over the
+// segments; each later pass starts past the seeds already sent so the receiver gets
+// new droplets that add up with the earlier ones. Pass 0 starts at 1. Seeds are u32
+// and never 0.
+function segmentFirstSeed(pass, target) {
+  return ((pass * target + 1) % 0x100000000) || 1;
+}
+
 function segmentChunks(wrapped, payloadSize) {
   const K = Math.max(1, Math.ceil(wrapped.length / payloadSize));
   const padded = new Uint8Array(K * payloadSize);
