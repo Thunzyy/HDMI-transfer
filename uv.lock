@@ -451,6 +451,7 @@ all = [
     { name = "screeninfo" },
 ]
 dev = [
+    { name = "cryptography" },
     { name = "flask" },
     { name = "hypothesis" },
     { name = "inquirerpy" },
@@ -482,6 +483,7 @@ web = [
 [package.metadata]
 requires-dist = [
     { name = "cryptography", marker = "extra == 'all'", specifier = ">=42" },
+    { name = "cryptography", marker = "extra == 'dev'", specifier = ">=42" },
     { name = "cryptography", marker = "extra == 'web'", specifier = ">=42" },
     { name = "flask", marker = "extra == 'all'", specifier = ">=3.0" },
     { name = "flask", marker = "extra == 'dev'", specifier = ">=3.0" },
