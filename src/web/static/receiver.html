@@ -1214,7 +1214,26 @@ body.right-collapsed #panel{display:none}
     return (b/1073741824).toFixed(2) + " GB";
   }
 
+  // System notification for a received file, when enabled in Settings for this browser.
+  function notifyComplete(d) {
+    if (d.trial || d.duplicate) return;
+    if (!("Notification" in window) || Notification.permission !== "granted") return;
+    let enabled = false;
+    try { enabled = !!JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}").browserNotify; } catch {}
+    if (!enabled || (document.visibilityState === "visible" && document.hasFocus())) return;
+    const failed = d.sha256_available !== false && d.sha256_ok === false;
+    try {
+      const n = new Notification(failed ? "Received, verification failed" : "Transfer complete", {
+        body: d.filename + " · " + fmtBytes(d.size) + (failed ? " · SHA-256 mismatch" : ""),
+        icon: "/static/images/logo.svg",
+        tag: "hdmi-transfer-complete",
+      });
+      n.onclick = () => { window.focus(); n.close(); };
+    } catch {}
+  }
+
   function showComplete(d) {
+    notifyComplete(d);
     const protocol = getDisplayProtocol(d);
     setLink("idle");
     if (d.trial) {

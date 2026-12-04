@@ -79,6 +79,17 @@ progress snapshots are rate-limited, and JPEG previews are produced only while a
 viewer is connected. See [calibration](calibration.md) for offline confirmation,
 stored state and forced recalibration.
 
+## Completion notifications
+
+When `ReceiverWorker` publishes `complete` for a new file (not a trial, not a
+duplicate), it records the history entry and calls
+`adapters.notifier.TransferNotifier`, which sends the email on a background
+thread when SMTP is enabled. A failed send is only logged. The Receive page
+also shows a browser notification on the same `complete` event when it is
+enabled in Settings for that browser; browsers only allow this on `https` or
+`localhost`, so a receiver opened over plain `http` from another LAN machine
+can only use email.
+
 ## Persistent state
 
 - `HDMI_TRANSFER_STATE_DIR` (default `~/.hdmi-transfer`) holds `settings.json`
@@ -88,6 +99,9 @@ stored state and forced recalibration.
   keyed by a hash of device, source, backend, profile and capture shape). Both
   files are replaced atomically; calibration entries are hints that are always
   revalidated against live frames.
+- `notifications.json` (`adapters.notifier.NotificationStore`) holds the SMTP
+  settings for the completion email. The password is stored in clear text there
+  and is never returned by `/api/notifications/email`.
 - Received files are written to `received_files/` (configurable output).
 - In Docker, `compose.yaml` mounts the `received-files` and `calibration-state`
   volumes on `/app/received_files` and `/app/state`, and sets
@@ -97,6 +111,7 @@ stored state and forced recalibration.
 
 - `hdmi_transfer.interfaces.web.app_factory.create_app` creates the Flask application.
 - `routes_devices.py`, `routes_receive.py` and `routes_files.py` define HTTP routes.
+- `routes_notifications.py` reads and saves the SMTP settings and sends a test email.
 - `preview_stream.py` belongs to the interface layer because it serves an HTTP stream; it uses `CaptureManager` for capture.
 
 ## Quality checks
