@@ -446,6 +446,9 @@
       if (canOpenLocation) {
         actionButtons.push(`<button class="icon-btn" data-action="open" data-index="${index}" type="button" data-tooltip="Open location" aria-label="Open location of ${fileLabel}">${ICONS.folder}</button>`);
       }
+      if (item.transfer_id && Number.isInteger(item.historyId)) {
+        actionButtons.push(`<button class="ui-btn" data-action="receive-again" data-index="${index}" type="button" aria-label="Receive again: ${fileLabel}">Receive again</button>`);
+      }
       actionButtons.push(`<button class="icon-btn is-danger" data-action="delete" data-index="${index}" type="button" data-tooltip="${escapeHtml(deleteLabel)}" aria-label="${escapeHtml(deleteLabel)}: ${fileLabel}">${canDeleteFile ? ICONS.trash : ICONS.remove}</button>`);
 
       const row = document.createElement("tr");
@@ -699,6 +702,19 @@
     setNotice(data.opened === "directory" ? "Output folder opened." : "File location opened.");
   }
 
+  async function receiveAgain(index) {
+    const item = viewItems[index];
+    if (!item || !item.transfer_id || !Number.isInteger(item.historyId)) return;
+    const response = await fetch("/api/history/" + item.historyId + "/receive-again", { method: "POST" }).catch(() => null);
+    const data = response ? await parseJsonSafe(response) : {};
+    if (!response || !response.ok) {
+      setNotice(data.error || "Unable to prepare this transfer to be received again.", true);
+      return;
+    }
+    await refreshServerFiles({ silent: true });
+    setNotice("Ready to receive \"" + (item.filename || "this transfer") + "\" again.");
+  }
+
   els.refreshBtn.addEventListener("click", () => {
     setNotice("Refreshing receiver files...");
     refreshServerFiles().then(() => setNotice("History refreshed."));
@@ -757,6 +773,7 @@
     const index = Number(button.dataset.index);
     if (!Number.isInteger(index)) return;
     if (button.dataset.action === "open") return void openLocation(index);
+    if (button.dataset.action === "receive-again") return void receiveAgain(index);
     if (button.dataset.action === "delete") deleteEntry(index);
   });
 

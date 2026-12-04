@@ -63,6 +63,19 @@ body.right-collapsed #panel{display:none}
 #startBtn{min-width:96px}
 #statusMsg{font-size:13px;color:var(--fg-light);padding:0 20px 8px}
 #statusMsg:empty{display:none}
+.segment-info{display:flex;flex-direction:column;gap:6px}
+.segment-info[hidden],.partial[hidden]{display:none}
+.seg-progress{font-size:13px;color:var(--fg-light);font-variant-numeric:tabular-nums}
+.resume-hint{font-size:20px;font-weight:600;color:var(--fg);letter-spacing:-0.01em;line-height:1.3}
+.resume-hint:empty{display:none}
+.partial{border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface-100);padding:10px 14px;max-height:170px;overflow:auto;flex-shrink:0}
+.partial-title{font-size:12px;font-weight:600;color:var(--fg-light);margin-bottom:6px}
+.partial-error{font-size:12px;color:var(--red);margin-bottom:6px}
+.partial-error:empty{display:none}
+#partialList{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.partial-row{display:flex;align-items:center;gap:12px;font-size:13px;color:var(--fg-light);min-width:0}
+.partial-row .p-name{flex:1;min-width:0;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.partial-row .p-meta{white-space:nowrap;font-variant-numeric:tabular-nums}
 #calibrationStatus{font-size:12px;color:var(--fg-lighter);padding:0 20px 10px;line-height:1.5}
 
 .center-body{flex:1;display:flex;flex-direction:column;gap:12px;padding:0 20px 16px;overflow:hidden;min-height:0}
@@ -354,6 +367,15 @@ body.right-collapsed #panel{display:none}
           <div class="tb-fill" id="tbFill"></div>
         </div>
       </div>
+      <div class="segment-info" id="segmentInfo" hidden>
+        <div class="seg-progress" id="segmentProgress"></div>
+        <div class="resume-hint" id="resumeHint"></div>
+      </div>
+      <section class="partial" id="partialTransfers" aria-label="Partial transfers" hidden>
+        <div class="partial-title">Partial transfers</div>
+        <div class="partial-error" id="partialError" role="alert"></div>
+        <ul id="partialList"></ul>
+      </section>
       <div id="log">
         <div class="log-resize" id="logResize" role="separator" aria-orientation="horizontal" aria-label="Resize log" aria-valuemin="90" aria-valuemax="800" aria-valuenow="150" tabindex="0"></div>
         <div class="log-bar">
@@ -466,6 +488,12 @@ body.right-collapsed #panel{display:none}
   const tbFill         = document.getElementById("tbFill");
   const downloadArea   = document.getElementById("downloadArea");
   const downloadBtn    = document.getElementById("downloadBtn");
+  const segmentInfo    = document.getElementById("segmentInfo");
+  const segmentProgress = document.getElementById("segmentProgress");
+  const resumeHint     = document.getElementById("resumeHint");
+  const partialBox     = document.getElementById("partialTransfers");
+  const partialList    = document.getElementById("partialList");
+  const partialError   = document.getElementById("partialError");
 
   let sse = null, totalChunks = 0, speedHistory = [];
   let expectedDroplets = null;
@@ -931,6 +959,7 @@ body.right-collapsed #panel{display:none}
     totalChunks = 0;
     speedHistory = [];
     expectedDroplets = null;
+    hideSegmentInfo();
     activeProtocol = modeSelect.value === "auto" ? null : modeSelect.value;
 
     pctBig.textContent = "0.0";
@@ -1030,6 +1059,17 @@ body.right-collapsed #panel{display:none}
       const d = JSON.parse(e.data);
       const protocol = getDisplayProtocol(d);
       markPreviewHeartbeat();
+      if (d.state === "already_received") {
+        hideSegmentInfo();
+        statusMsg.textContent = "Already received: " + d.name;
+        log("info", "Already received: " + d.name);
+        return;
+      }
+      if (d.protocol === "segmented") {
+        initGrid(Math.min(Number(d.segment_count || 0), GRID_N));
+        totalChunks = Number(d.segment_count || 0);
+        showSegmentInfo(d);
+      }
       setLink(d.state);
       // While waiting for the sender, the calibration line below says it all.
       statusMsg.textContent = d.state === "preflight_wait" ? "" : (d.message || "");
@@ -1086,6 +1126,7 @@ body.right-collapsed #panel{display:none}
 
     sse.addEventListener("progress", e => {
       const d = JSON.parse(e.data);
+      if (d.protocol === "segmented") { renderSegmentedProgress(d); return; }
       const protocol = getDisplayProtocol(d);
       markPreviewHeartbeat();
       const decoded = Number(d.chunks_decoded || 0);
@@ -1156,6 +1197,7 @@ body.right-collapsed #panel{display:none}
   function cleanup() {
     if (sse) { sse.close(); sse = null; }
     calibrateOnlyRun = false;
+    loadPartialTransfers();
     // A receive releases the capture it used; reopen it for the idle preview.
     warmDevice(deviceSelect.value);
     startBtn.disabled = !deviceSelect.value; stopBtn.disabled = true;
@@ -1233,6 +1275,10 @@ body.right-collapsed #panel{display:none}
   }
 
   function showComplete(d) {
+    if (d.segmented) {
+      d = { ...d, sha256_available: true };
+      hideSegmentInfo();
+    }
     notifyComplete(d);
     const protocol = getDisplayProtocol(d);
     setLink("idle");
@@ -1278,13 +1324,107 @@ body.right-collapsed #panel{display:none}
     metricDuration.textContent = d.duration_s.toFixed(2) + "s";
     metricSpeed.textContent = d.speed_mbps.toFixed(2) + " Mbps";
     metricEta.textContent = fmtEtaDhm(0);
-    if (!d.trial) {
+    if (d.segmented && d.save_path) log("info", "Saved to " + d.save_path);
+    if (!d.trial && d.download_url) {
       downloadBtn.href = d.download_url; downloadBtn.download = d.filename;
       downloadArea.classList.add("visible");
     }
     previewIdle.classList.remove("hidden");
     previewIdle.textContent = "Transfer complete";
     // The receiver records this transfer (duration, speed, checksum) in its SQLite history.
+  }
+
+  /* ── Segmented transfers ───────────────── */
+  function hideSegmentInfo() {
+    segmentInfo.hidden = true;
+    segmentProgress.textContent = "";
+    resumeHint.textContent = "";
+  }
+
+  function showSegmentInfo(d, current) {
+    const count = Number(d.segment_count || 0);
+    const done = Number(d.segments_done || 0);
+    const next = d.next_missing_segment;
+    const shown = current ?? d.current_segment ?? next ?? Math.max(0, count - 1);
+    segmentProgress.textContent = "Segment " + (Number(shown) + 1) + " / " + count + " · " + done + " done";
+    resumeHint.textContent = next == null
+      ? ""
+      : "If the transfer stops: resume at segment " + (Number(next) + 1);
+    segmentInfo.hidden = false;
+  }
+
+  function renderSegmentedProgress(d) {
+    const count = Number(d.total_chunks || d.segment_count || 0);
+    const pct = Number.isFinite(Number(d.percent)) ? Number(d.percent) : 0;
+    totalChunks = count;
+    pctBig.textContent = pct.toFixed(1);
+    fountainPct.textContent = pct.toFixed(0) + "%";
+    fountainRcvd.textContent = "Segments done: " + Number(d.segments_done || 0).toLocaleString();
+    fountainTarget.textContent = "Segments: " + count.toLocaleString();
+    fountainSenderTarget.textContent = "Current segment: " + Number(d.current_segment_percent || 0).toFixed(0) + "%";
+    fountainRxValid.textContent = "Skipped frames: " + Number(d.skipped_frames || 0).toLocaleString();
+    fountainRxUnique.textContent = "";
+    showSegmentInfo(d);
+    setTransferBar(pct, -1, "Receiving " + d.name + ": " + Number(d.segments_done || 0) + " / " + count + " segments");
+    if (d.decoded_indices && count) {
+      if (fountainGrid.children.length === 0) initGrid(Math.min(count, GRID_N));
+      updateGrid(d.decoded_indices, count);
+      if (canvas.style.display !== "none") drawCanvas(d.decoded_indices, count);
+    }
+  }
+
+  function partialRow(t) {
+    const li = document.createElement("li");
+    li.className = "partial-row";
+    li.dataset.transferId = t.transfer_id;
+    const cell = (cls, text) => {
+      const span = document.createElement("span");
+      span.className = cls;
+      span.textContent = text;
+      li.appendChild(span);
+      return span;
+    };
+    cell("p-name", t.name).title = t.name;
+    cell("p-meta", fmtBytes(Number(t.total_size || 0)));
+    cell("p-meta", t.segments_done + "/" + t.segment_count + " segments");
+    if (t.next_missing_segment != null) cell("p-meta", "Resume at segment " + (Number(t.next_missing_segment) + 1));
+    const when = new Date(Number(t.updated_at || 0) * 1000);
+    if (Number.isFinite(when.getTime())) cell("p-meta", when.toLocaleString());
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "ui-btn ui-btn-danger-hover";
+    del.textContent = "Delete";
+    del.addEventListener("click", () => deletePartialTransfer(t));
+    li.appendChild(del);
+    return li;
+  }
+
+  async function loadPartialTransfers() {
+    try {
+      const r = await fetch("/api/receive/transfers", {cache: "no-store"});
+      if (!r.ok) return;
+      const list = await r.json();
+      partialList.replaceChildren(...list.map(partialRow));
+      partialBox.hidden = list.length === 0;
+      if (list.length === 0) partialError.textContent = "";
+    } catch {}
+  }
+
+  async function deletePartialTransfer(t) {
+    if (!confirm('Delete partial transfer "' + t.name + '"? Received segments will be lost.')) return;
+    partialError.textContent = "";
+    try {
+      const r = await fetch("/api/receive/transfers/" + encodeURIComponent(t.transfer_id), {method: "DELETE"});
+      if (!r.ok) {
+        const e = await r.json().catch(() => ({}));
+        partialError.textContent = e.error || ("Delete failed (" + r.status + ")");
+        return;
+      }
+    } catch (e) {
+      partialError.textContent = "Delete failed: " + e.message;
+      return;
+    }
+    loadPartialTransfers();
   }
 
   /* ── Speed graph ────────────────────────── */
@@ -1586,6 +1726,7 @@ body.right-collapsed #panel{display:none}
   });
   refreshBtn.addEventListener("click", () => loadDevices(true));
   checkActiveWorker();
+  loadPartialTransfers();
   loadSenderProfiles().then(pollReceiverState);
   setInterval(pollReceiverState, 2000);
 })();
