@@ -141,6 +141,50 @@ def test_loopback_segmented_folder_with_interruption(tmp_path):
     assert not any((out / ".partial").iterdir())
 
 
+def test_loopback_js_built_frames_decode_into_segment_store(tmp_path):
+    """Frames built by the browser sender (Node) are rendered by Python and received end to end."""
+    from pathlib import Path
+
+    from hdmi_transfer.adapters.segment_store import SegmentStore
+    from hdmi_transfer.application.receive_session import ReceiveSession
+    from hdmi_transfer.core.config import PROFILES
+    from hdmi_transfer.core.protocols.segmented import SegmentedProtocol
+    from tests.test_segments_js_contract import _run_node
+
+    profile = PROFILES["balanced"]
+    proto = SegmentedProtocol(profile)
+    frame_size = profile.bits_per_frame // 8
+    files = {
+        "pack/a.bin": os.urandom(2500),
+        "pack/b.bin": os.urandom(3000),
+        "pack/sub/c.bin": os.urandom(900),
+    }
+    layout = [(p, d, 1_700_000_000_000) for p, d in files.items()]
+    layout.append(("pack/empty", None, 1_700_000_000_000))
+    got = _run_node(layout, proto.payload_size, 2048, frame_size, "pack",
+                    indices=[0, 1, 2, 3], count=12)
+    assert got["segment_count"] == 4
+
+    out = tmp_path / "out"
+    session = ReceiveSession(mode="auto", profile=profile, segment_store=SegmentStore(out))
+    events = []
+    for index in ("0", "1", "2", "3"):
+        for raw_hex in got["raw"][index]:
+            img = proto.encode_frame(b"", 0, 0, frame=bytes.fromhex(raw_hex))
+            grid = sample_frame(img, profile.rows, profile.cols, profile.block_size)
+            events += session.feed_sampled_grid(grid)
+    assert session.detected_protocol == "segmented"
+    complete = [e for e in events if e.kind == "complete"]
+    assert len(complete) == 1
+    root = Path(complete[0].data["save_path"])
+    assert root == out / "pack"
+    received = {
+        p.relative_to(out).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()
+    }
+    assert received == files
+    assert (root / "empty").is_dir()
+
+
 # ---------------------------------------------------------------------------
 # Hardware loopback helpers
 # ---------------------------------------------------------------------------

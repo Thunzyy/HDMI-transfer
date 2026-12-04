@@ -88,7 +88,7 @@ const sha = (u) => require('crypto').createHash('sha256').update(u).digest('hex'
   const P = %(payload)d, S = %(segsize)d, F = %(frame)d;
   const segCount = segmentCount(stream.totalSize, S);
   const out = { manifest: hex(stream.bytes), stream_size: stream.totalSize,
-    segment_count: segCount, rootName: stream.rootName, frames: {}, k: {},
+    segment_count: segCount, rootName: stream.rootName, frames: {}, raw: {}, k: {},
     plan: planSegmentSize(P) };
   const seg0 = await readStreamRange(stream, 0, Math.min(S, stream.totalSize));
   const seg0Sha = await computeSHA256(seg0);
@@ -96,26 +96,29 @@ const sha = (u) => require('crypto').createHash('sha256').update(u).digest('hex'
   out.transfer_id = tid.hex;
   const header = { transferId: tid.id, totalSize: stream.totalSize, manifestSize: stream.manifestSize,
     segmentSize: S, segmentCount: segCount, name: %(name)s };
-  for (const index of [0, segCount - 1]) {
+  for (const index of (%(indices)s || [0, segCount - 1])) {
     const content = await readStreamRange(stream, index * S, Math.min((index + 1) * S, stream.totalSize));
     const wrapped = wrapSegment(content, await computeSHA256(content));
     const { K, chunks } = segmentChunks(wrapped, P);
     out.k[index] = K;
-    const frames = []; let seed = 1;
-    for (let pos = 0; pos < 6; pos++) {
-      if (pos %% SEG_HEADER_INTERVAL_FRAMES === 0) { frames.push(sha(buildSegmentedHeaderFrame(F, header))); continue; }
+    const frames = [], raw = []; let seed = 1;
+    for (let pos = 0; pos < %(count)d; pos++) {
+      if (pos %% SEG_HEADER_INTERVAL_FRAMES === 0) {
+        const f = buildSegmentedHeaderFrame(F, header); raw.push(hex(f)); frames.push(sha(f)); continue;
+      }
       const meta = { transferId: tid.id, segmentIndex: index, segmentCount: segCount, segmentSize: S, seed, K };
-      frames.push(sha(buildSegmentedDataFrame(F, meta, buildSegmentedDroplet(chunks, seed))));
+      const f = buildSegmentedDataFrame(F, meta, buildSegmentedDroplet(chunks, seed));
+      raw.push(hex(f)); frames.push(sha(f));
       seed++;
     }
-    out.frames[index] = frames;
+    out.frames[index] = frames; out.raw[index] = raw;
   }
   process.stdout.write(JSON.stringify(out));
 })().catch((e) => { console.error(e); process.exit(1); });
 """
 
 
-def _run_node(layout, payload, segsize, frame, name) -> dict:
+def _run_node(layout, payload, segsize, frame, name, indices=None, count=6) -> dict:
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js is needed for the segments.js contract test")
@@ -125,6 +128,7 @@ def _run_node(layout, payload, segsize, frame, name) -> dict:
         + _DRIVER % {
             "layout": json.dumps([[p, None if c is None else c.hex(), m] for p, c, m in layout]),
             "payload": payload, "segsize": segsize, "frame": frame, "name": json.dumps(name),
+            "indices": json.dumps(indices), "count": count,
         }
     )
     result = subprocess.run([node, "-"], input=script, capture_output=True, text=True, timeout=60)
