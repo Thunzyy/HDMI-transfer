@@ -163,7 +163,7 @@ def test_worker_receives_segmented_file_and_records_history(tmp_path, mode):
     assert done["protocol"] == "segmented" and "file_content" not in done
     assert Path(done["save_path"]).read_bytes() == content
     assert done["download_url"] == f"/api/receive/download/{done['filename']}"
-    assert done["sha256"] == hashlib.sha256(stream).hexdigest()
+    assert done["sha256"] == hashlib.sha256(content).hexdigest()  # Get-FileHash of the file
     assert history.is_completed_transfer(enc.header.transfer_id)
     assert worker.completed_identity == (done["filename"], done["size"], done["sha256"])
     state = worker.get_runtime_state()

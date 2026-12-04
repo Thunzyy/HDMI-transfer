@@ -514,7 +514,7 @@ def test_real_store_end_to_end(tmp_path):
     out = Path(complete[0].data["save_path"])
     assert out == tmp_path / "hello.bin"
     assert out.read_bytes() == content
-    assert complete[0].data["sha256"] == hashlib.sha256(stream).hexdigest()
+    assert complete[0].data["sha256"] == hashlib.sha256(content).hexdigest()
     assert not any((tmp_path / ".partial").iterdir())
 
 

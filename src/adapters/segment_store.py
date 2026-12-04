@@ -90,6 +90,7 @@ class FinalizedTransfer:
     save_path: str
     name: str
     size: int
+    # A single file: its content's SHA-256. A folder: the whole stream's.
     sha256: str
     is_folder: bool
     file_count: int
@@ -361,20 +362,27 @@ class PartialTransfer:
             self.resume()  # a partial from find() may still need its tree
             entries = self._load_entries()
             files = [e for e in entries if e.kind == "file"]
-            digest = hashlib.sha256()
-            digest.update(self._manifest_path.read_bytes())
+            single_file = len(entries) == 1 and entries[0].kind == "file" \
+                and "/" not in entries[0].path
+            # A folder reports the SHA-256 of the whole stream (manifest + files);
+            # a single file reports its own content's SHA-256, the value a user
+            # gets from Get-FileHash. Both come from the same read.
+            stream_digest = hashlib.sha256()
+            stream_digest.update(self._manifest_path.read_bytes())
+            file_digest = hashlib.sha256() if single_file else None
             for e in files:
                 target = self._target(e)
                 if target.stat().st_size != e.size:
                     raise RuntimeError(f"{e.path} has the wrong size on disk")
                 with open(target, "rb") as f:
                     while chunk := f.read(_HASH_CHUNK):
-                        digest.update(chunk)
+                        stream_digest.update(chunk)
+                        if file_digest is not None:
+                            file_digest.update(chunk)
+            digest = file_digest if file_digest is not None else stream_digest
             self._restore_mtimes(entries)
 
             output_dir = self._dir.parent.parent
-            single_file = len(entries) == 1 and entries[0].kind == "file" \
-                and "/" not in entries[0].path
             top = sorted(p for p in self._tree.iterdir())
             if single_file:
                 source, is_folder = top[0], False

@@ -149,6 +149,9 @@ def test_single_file(tmp_path):
     assert not result.is_folder and result.file_count == 1 and result.size == 100
     assert Path(result.save_path) == tmp_path / "note.txt"
     assert (tmp_path / "note.txt").read_bytes() == data
+    # A single file reports its own SHA-256 (what Get-FileHash shows), not the stream's.
+    assert result.sha256 == hashlib.sha256(data).hexdigest()
+    assert result.sha256 != hashlib.sha256(stream).hexdigest()
 
 
 def test_unsafe_manifest_rejects_and_cleans(tmp_path):
