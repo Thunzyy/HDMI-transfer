@@ -473,3 +473,86 @@ def test_place_open_is_retried_on_sharing_violation(tmp_path, monkeypatch, no_re
     monkeypatch.setattr(builtins, "open", flaky)
     p.write_segment(len(segs) - 1, segs[-1])
     assert failures[0] == 0 and len(segs) - 1 in p.done
+
+
+# -- stream offsets above 2**32 (no GBs are written) --------------------------------
+
+BIG_A = 5 * 1024 ** 3 + 123  # a.bin: 5 GiB, so b.bin starts past 2**32
+BIG_B = 10_000
+
+
+def _big_layout(seg=4096):
+    entries = [ManifestEntry("big/a.bin", "file", BIG_A, MTIME_MS),
+               ManifestEntry("big/b.bin", "file", BIG_B, MTIME_MS)]
+    manifest = encode_manifest(entries)
+    total = len(manifest) + BIG_A + BIG_B
+    header = TransferHeader(0xB16, total, len(manifest), seg, segment_count(total, seg), "big")
+    return entries, manifest, header
+
+
+def test_file_spans_beyond_4_gib():
+    from hdmi_transfer.core.file_handling.stream_manifest import file_spans
+
+    entries, manifest, header = _big_layout()
+    m, seg = len(manifest), header.segment_size
+    index = (m + BIG_A) // seg  # the segment where a.bin ends and b.bin starts
+    start = index * seg
+    assert start > 2 ** 32
+    spans = file_spans(entries, m, start, start + seg)
+    assert [(s.entry_index, s.file_offset, s.stream_offset, s.length) for s in spans] == [
+        (0, start - m, start, m + BIG_A - start),
+        (1, 0, m + BIG_A, start + seg - (m + BIG_A)),
+    ]
+    assert spans[0].file_offset > 2 ** 32
+    last = header.segment_count - 1
+    [tail] = file_spans(entries, m, last * seg, header.total_size)
+    assert (tail.entry_index, tail.file_offset + tail.length) == (1, BIG_B)
+    assert tail.stream_offset > 2 ** 32 and tail.file_offset > 0
+
+
+def test_place_writes_at_offsets_beyond_4_gib(tmp_path, monkeypatch):
+    import hdmi_transfer.adapters.segment_store as mod
+
+    entries, manifest, header = _big_layout()
+    m, seg = len(manifest), header.segment_size
+    store = SegmentStore(tmp_path, free_space=lambda _p: 2 ** 50)
+    p = store.open(header)
+    p.write_segment(0, (manifest + bytes(seg))[:seg])  # the manifest: the tree is built
+    tree = tmp_path / ".partial" / f"{header.transfer_id:016x}" / "tree" / "big"
+
+    writes = []
+
+    class Recorder:
+        def __init__(self, path):
+            self.path, self.pos = Path(path), 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def seek(self, pos):
+            self.pos = pos
+
+        def write(self, data):
+            writes.append((self.path.name, self.pos, bytes(data)))
+
+        def flush(self):
+            pass
+
+        def fileno(self):
+            return -1
+
+    monkeypatch.setattr(mod, "open", lambda path, mode="r", *a, **k: Recorder(path)
+                        if mode == "r+b" else open(path, mode, *a, **k), raising=False)
+    monkeypatch.setattr(mod.os, "fsync", lambda _fd: None)
+    index = (m + BIG_A) // seg
+    start = index * seg
+    content = bytes((i * 7) & 0xFF for i in range(seg))
+    p.write_segment(index, content)
+    split = m + BIG_A - start
+    assert writes == [("a.bin", start - m, content[:split]), ("b.bin", 0, content[split:])]
+    assert writes[0][1] > 2 ** 32
+    assert index in p.done
+    assert (tree / "a.bin").stat().st_size < seg  # nothing near 5 GiB was written

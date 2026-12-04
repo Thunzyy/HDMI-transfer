@@ -183,3 +183,43 @@ def test_segment_first_seed_per_pass() -> None:
       ]));
     """)
     assert got == [1, 51, 101, 1, 0x80000001]
+
+
+def test_read_stream_range_beyond_4_gib_slices_exact_bounds() -> None:
+    big_a, big_b, seg = 5 * 1024 ** 3 + 123, 10_000, 4096
+    got = _run_node_snippet("""
+      const reads = [];
+      const fake = (name, size, fill) => {
+        const file = new Blob([new Uint8Array(1)]);
+        Object.defineProperty(file, 'size', { value: size });
+        file.slice = (start, end) => {
+          reads.push([name, start, end]);
+          return new Blob([new Uint8Array(end - start).fill(fill)]);
+        };
+        return file;
+      };
+      const stream = buildStreamManifest([
+        { path: 'big/b.bin', file: fake('b', %(b)d, 2), lastModified: 1 },
+        { path: 'big/a.bin', file: fake('a', %(a)d, 1), lastModified: 1 },
+      ]);
+      const aEnd = stream.manifestSize + %(a)d;
+      const start = Math.floor(aEnd / %(seg)d) * %(seg)d;
+      const out = await readStreamRange(stream, start, start + %(seg)d);
+      const tail = await readStreamRange(stream, stream.totalSize - 7, stream.totalSize);
+      process.stdout.write(JSON.stringify({
+        manifestSize: stream.manifestSize, totalSize: stream.totalSize, start, reads,
+        length: out.length, split: out.indexOf(2), lastA: out[out.indexOf(2) - 1],
+        tail: Array.from(tail),
+      }));
+    """ % {"a": big_a, "b": big_b, "seg": seg})
+    m, start = got["manifestSize"], got["start"]
+    a_end = m + big_a
+    assert got["totalSize"] == m + big_a + big_b
+    assert start > 2 ** 32 and start - m > 2 ** 32
+    assert got["reads"] == [
+        ["a", start - m, big_a],
+        ["b", 0, start + seg - a_end],
+        ["b", big_b - 7, big_b],
+    ]
+    assert got["length"] == seg and got["split"] == a_end - start and got["lastA"] == 1
+    assert got["tail"] == [2] * 7
