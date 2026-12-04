@@ -333,3 +333,99 @@ def test_offline_later_passes_send_fresh_seeds(browser, size, segments, redundan
     # Pass p of a segment starts at seed p * target + 1: no droplet repeats a pass.
     assert later["seed"] - later["sent"] == later["pass"] * later["target"] + 1
     stop(browser)
+
+
+def _start_linked(browser, wait, reply, size=5 * SEGMENT_SIZE, query=""):
+    wait_ = open_sender(browser, LINKED + query)
+    browser.execute_script(LINKED_STUB)
+    browser.execute_script("window.transferReply = arguments[0]", reply)
+    info = drop_fake_file(browser, wait_, size)
+    browser.find_element(By.ID, "startBtn").click()
+    wait_.until(lambda d: "[PREFLIGHT]" in d.title)
+    browser.execute_script(
+        "window.receiverState = {active:true, preflight_required:true, preflight_state:'ok', transfer_bpc:2}")
+    return wait_, info["transfer"]["hex"]
+
+
+def _warning(browser) -> str:
+    return text(browser, "configWarning")
+
+
+def test_linked_all_segments_received_sends_headers_until_receiver_finishes(browser):
+    wait, hex_id = _start_linked(browser, None, {"status": 200, "body": {"missing_segments": []}})
+    wait.until(lambda d: label(d) == "Transmitting")
+    info = debug(browser)
+    assert info["segQueue"] == [] and info["segHeaderOnly"] is True
+    frames = info["frame"]
+    wait.until(lambda d: d.execute_script("return window.__senderDebug().frame") > frames + 30)
+    assert label(browser) == "Transmitting"
+    assert text(browser, "headerSegment") == "Finishing on the receiver"
+
+    browser.execute_script(
+        "window.receiverState = {active: true, state: 'receiving', transfer_id: arguments[0],"
+        " preflight_required: true, preflight_state: 'ok'}", hex_id)
+    browser.execute_script(
+        "window.receiverState = {active: false, state: 'complete', transfer_id: arguments[0],"
+        " preflight_required: true, preflight_state: 'ok'}", hex_id)
+    wait.until(lambda d: label(d) == "Completed")
+
+
+def test_linked_all_segments_received_times_out_with_a_message(browser):
+    wait, _ = _start_linked(browser, None, {"status": 200, "body": {"missing_segments": []}})
+    wait.until(lambda d: label(d) == "Transmitting")
+    browser.execute_script("""
+      const real = performance.now.bind(performance);
+      performance.now = () => real() + 60 * 60 * 1000;
+    """)
+    wait.until(lambda d: label(d) == "Receiver did not finish")
+    assert "has every segment" in _warning(browser)
+
+
+def test_linked_stops_on_receiver_error_for_its_transfer(browser):
+    wait, hex_id = _start_linked(browser, None, {"status": 404, "body": {}})
+    wait.until(lambda d: label(d) == "Transmitting")
+    # A transient error (the receiver retries by itself) does not stop the sender.
+    browser.execute_script(
+        "window.receiverState = {active: true, state: 'error', transfer_id: arguments[0], retrying: true,"
+        " message: 'Cannot receive big.bin: locked. Retrying', preflight_required: true, preflight_state: 'ok'}",
+        hex_id)
+    frames = debug(browser)["frame"]
+    wait.until(lambda d: d.execute_script("return window.__senderDebug().frame") > frames + 90)
+    assert label(browser) == "Transmitting"
+    # Another transfer's error is not ours either.
+    browser.execute_script(
+        "window.receiverState = {active: true, state: 'error', transfer_id: '0123456789abcdef',"
+        " retrying: false, message: 'other', preflight_required: true, preflight_state: 'ok'}")
+    frames = debug(browser)["frame"]
+    wait.until(lambda d: d.execute_script("return window.__senderDebug().frame") > frames + 90)
+    assert label(browser) == "Transmitting"
+
+    browser.execute_script(
+        "window.receiverState = {active: true, state: 'error', transfer_id: arguments[0], retrying: false,"
+        " message: 'Cannot receive big.bin: need 900 bytes, only 10 available',"
+        " preflight_required: true, preflight_state: 'ok'}", hex_id)
+    wait.until(lambda d: label(d) == "Receiver error")
+    assert "need 900 bytes, only 10 available" in _warning(browser)
+
+
+def test_linked_stops_when_receiver_already_has_the_transfer(browser):
+    wait, hex_id = _start_linked(browser, None, {"status": 404, "body": {}})
+    wait.until(lambda d: label(d) == "Transmitting")
+    browser.execute_script(
+        "window.receiverState = {active: true, state: 'already_received', transfer_id: arguments[0],"
+        " message: 'Already received: big.bin', preflight_required: true, preflight_state: 'ok'}", hex_id)
+    wait.until(lambda d: label(d) == "Already received")
+    warning = _warning(browser)
+    assert "Already received: big.bin" in warning and "Receive again" in warning
+
+
+def test_linked_receiver_that_finished_the_transfer_at_start_is_a_success(browser):
+    wait = open_sender(browser, LINKED)
+    browser.execute_script(LINKED_STUB)
+    info = drop_fake_file(browser, wait, 5 * SEGMENT_SIZE)
+    browser.find_element(By.ID, "startBtn").click()
+    wait.until(lambda d: "[PREFLIGHT]" in d.title)
+    browser.execute_script(
+        "window.receiverState = {active: false, state: 'complete', transfer_id: arguments[0],"
+        " preflight_required: true, preflight_state: 'waiting'}", info["transfer"]["hex"])
+    wait.until(lambda d: label(d) == "Completed")

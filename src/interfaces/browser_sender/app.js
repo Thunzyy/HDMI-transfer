@@ -234,6 +234,9 @@
   const receiverStatusRequests = new Set();
   let lastReceiverStatus = {};
   const FOUNTAIN_RECEIVER_WAIT_POLL_MS = 300;
+  // Linked, every segment already on the receiver: header frames until it has
+  // finished the transfer (finalize hashes everything: about a minute for 9 GB).
+  const SEG_FINALIZE_WAIT_MAX_MS = 5 * 60 * 1000;
   const FOUNTAIN_RECEIVER_WAIT_MIN_MS = 30000;
   const TRIAL_PREFLIGHT_TIMEOUT_MS = 12000;
   const TRIAL_MIN_WAIT_MS = 15000;
@@ -278,6 +281,7 @@
     seg: null, // { index, K, chunks, sent, target, pos, seed, pass, payloadSize, wrappedLength }
     segLinked: false, // the run asks the receiver which segments it has
     segPasses: new Map(), // offline: segment index -> passes started, for fresh seeds
+    segHeaderOnly: false, // linked: nothing missing, header frames until the receiver finishes
     nextSegPromise: null, // { index, promise } read ahead while the current segment is sent
   };
 
@@ -717,6 +721,11 @@
         if (status.preflight_state === "ok" && state.preflightFrames >= 3) {
           const negotiated = Number(status.transfer_bpc);
           if ([1, 2, 3].includes(negotiated)) return { ok: true, transferBpc: negotiated };
+        }
+        // A receiver that finished this very transfer when it started (every
+        // segment was already on disk) has ended: that is a success.
+        if (status.active === false && status.state === "complete" && stopOnReceiverVerdict(status)) {
+          return { ok: false, reason: "stopped" };
         }
         if (status.active === false) return { ok: false, reason: "receiver_inactive" };
         if (status.preflight_required !== true) {
@@ -1202,6 +1211,28 @@
     else advanceSegment();
   }
 
+  // Linked: the receiver's final word on this transfer (finished, already received,
+  // or an error it will not retry). Stops the run and returns true when there is one.
+  function stopOnReceiverVerdict(status) {
+    if (!state.segmented || !state.transfer || status.transfer_id !== state.transfer.hex) return false;
+    if (status.state === "complete") {
+      stopSending({ statusText: "Completed", saveHistory: true });
+      return true;
+    }
+    if (status.state === "already_received") {
+      stopSending({ saveHistory: false, statusText: "Already received",
+        warningText: `${status.message || "The receiver already has this transfer."} `
+          + "To receive it again, use \"Receive again\" on it in the receiver's History, then start again." });
+      return true;
+    }
+    if (status.state === "error" && status.retrying !== true) {
+      stopSending({ saveHistory: false, statusText: "Receiver error",
+        warningText: status.message || "The receiver stopped this transfer with an error." });
+      return true;
+    }
+    return false;
+  }
+
   // Linked: droplets of this segment keep going until the receiver has decoded it.
   async function confirmSegment(runId, pos, seg) {
     const hex = state.transfer.hex;
@@ -1213,10 +1244,7 @@
         const status = await getReceiverStatus();
         if (!current()) return;
         const ours = status.transfer_id === hex;
-        if (ours && status.state === "complete") {
-          stopSending({ statusText: "Completed", saveHistory: true });
-          return;
-        }
+        if (stopOnReceiverVerdict(status)) return;
         if (status.active === false) break;
         if (!last && ours && Array.isArray(status.decoded_indices)
             && status.decoded_indices.includes(seg.index)) {
@@ -1234,9 +1262,35 @@
       warningText: `The receiver did not confirm segment ${seg.index + 1}. Start again: segments it already has are skipped.` });
   }
 
+  // Linked, nothing missing: the receiver has every segment but has not finished
+  // the transfer (it stopped before finalizing). Header frames make it finish.
+  async function awaitReceiverFinalize(runId) {
+    const deadline = performance.now() + SEG_FINALIZE_WAIT_MAX_MS;
+    const current = () => state.running && state.runId === runId;
+    while (current()) {
+      try {
+        const status = await getReceiverStatus();
+        if (!current()) return;
+        if (stopOnReceiverVerdict(status)) return;
+      } catch {
+        // Keep sending headers while the receiver finishes or reconnects.
+      }
+      if (performance.now() >= deadline) break;
+      await sleep(FOUNTAIN_RECEIVER_WAIT_POLL_MS);
+    }
+    if (!current()) return;
+    stopSending({ saveHistory: false, statusText: "Receiver did not finish",
+      warningText: "The receiver has every segment of this transfer but did not finish it. "
+        + "Check the receiver (disk, errors), then start again." });
+  }
+
   // One header frame at each segment start and every SEG_HEADER_INTERVAL_FRAMES,
   // droplets otherwise. Returns false (the last frame stays up) while reading.
   function renderSegmentedFrame() {
+    if (state.segHeaderOnly) {
+      bytesToValues(segmentHeaderFrame(), config.bpc); drawValues(state.vals, config.bpc);
+      return true;
+    }
     let seg = state.seg;
     if (!seg) return false;
     if (seg.payloadSize !== segPayloadSize()) {
@@ -1262,6 +1316,7 @@
     return true;
   }
 
+  // Missing ranges for the transfer, or null when the receiver does not know it.
   async function getReceiverMissingSegments(hex) {
     const controller = new AbortController();
     receiverStatusRequests.add(controller);
@@ -1408,6 +1463,7 @@
     state.segLinked = isReceiverApiEnabled();
     state.segQueue = []; state.segPos = 0; state.seg = null; state.nextSegPromise = null;
     state.segPasses = new Map();
+    state.segHeaderOnly = false;
     segmentRow.hidden = !state.segmented;
     etaRow.hidden = !state.segmented;
     showSegmentStatus("--");
@@ -1518,10 +1574,9 @@
         // negotiated encoding is the one in use.
         const queue = await planSegmentQueue(receiverConnected);
         if (!state.running || state.runId !== runId) return;
-        if (!queue.length) {
-          stopSending({ saveHistory: false, statusText: "Already received" });
-          return;
-        }
+        // An empty linked queue: the receiver knows the transfer and has every
+        // segment, but has not finished it yet. Send header frames until it does.
+        state.segHeaderOnly = queue.length === 0;
         state.segQueue = queue;
         state.segPos = 0;
       }
@@ -1540,7 +1595,10 @@
         configWarningEl.style.display = "none";
         configWarningEl.textContent = "";
       }
-      if (state.segmented) activateSegment(runId);
+      if (state.segHeaderOnly) {
+        showSegmentStatus("Finishing on the receiver");
+        void awaitReceiverFinalize(runId);
+      } else if (state.segmented) activateSegment(runId);
       if (!state.raf) renderLoop(0);
       if (receiverConnected) watchReceiverCalibration(runId);
     };
@@ -1574,6 +1632,7 @@
       let status;
       try { status = await getReceiverStatus(); } catch { continue; }
       if (!state.running || state.runId !== runId) return;
+      if (stopOnReceiverVerdict(status)) return;
       if (status.active !== true || status.preflight_state !== "waiting") continue;
       const resumePhase = state.phase;
       state.phase = "preflight";
@@ -1654,6 +1713,7 @@
     startBtn.disabled = !hasPayload(); stopBtn.disabled = true;
     setSettingsEnabled(true);
     state.segmented = false;
+    state.segHeaderOnly = false;
     state.seg = null;
     state.nextSegPromise = null;
     updateStartSegmentUi();
@@ -2403,6 +2463,7 @@
   if (runtimeOptions.debugTitle) {
     window.__senderDebug = () => ({
       segQueue: state.segQueue.slice(),
+      segHeaderOnly: state.segHeaderOnly,
       seg: state.seg && {
         index: state.seg.index, seed: state.seg.seed, sent: state.seg.sent,
         target: state.seg.target, pass: state.seg.pass,
