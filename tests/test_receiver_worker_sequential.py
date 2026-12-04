@@ -540,3 +540,31 @@ def test_history_failure_does_not_block_complete_event() -> None:
     queue_ = worker.subscribe()
     worker._publish("complete", {"filename": "a.bin"})
     assert queue_.get_nowait()["type"] == "complete"
+
+
+class _RecordingNotifier:
+    def __init__(self, fail: bool = False) -> None:
+        self.notified: list[str] = []
+        self.fail = fail
+
+    def notify_complete(self, data: dict) -> None:
+        if self.fail:
+            raise RuntimeError("notifier down")
+        self.notified.append(data["filename"])
+
+
+def test_complete_event_notifies_but_not_trials_or_duplicates() -> None:
+    notifier = _RecordingNotifier()
+    worker = ReceiverWorker(device=0, profile=PROFILES["balanced"], notifier=notifier)
+    worker._publish("complete", {"filename": "a.bin"})
+    worker._publish("complete", {"filename": "b.bin", "duplicate": True})
+    worker._publish("complete", {"filename": "c.bin", "trial": True})
+    assert notifier.notified == ["a.bin"]
+
+
+def test_notifier_failure_does_not_block_complete_event() -> None:
+    worker = ReceiverWorker(device=0, profile=PROFILES["balanced"],
+                            notifier=_RecordingNotifier(fail=True))
+    queue_ = worker.subscribe()
+    worker._publish("complete", {"filename": "a.bin"})
+    assert queue_.get_nowait()["type"] == "complete"

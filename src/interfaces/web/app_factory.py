@@ -93,6 +93,16 @@ def _register_page_routes(app: Flask, static_dir: Path) -> None:
     def sender_app():
         return _send_sender_html()
 
+    @app.route("/certificate")
+    def certificate():
+        # Public certificate of --https, for other PCs to trust it once. Never the key.
+        path = app.config.get("TLS_CERT")
+        if not path or not os.path.isfile(path):
+            return Response("HTTPS is not enabled on this receiver.\n", status=404,
+                            mimetype="text/plain")
+        return send_file(path, mimetype="application/x-x509-ca-cert",
+                         as_attachment=True, download_name="hdmi-transfer.crt")
+
     @app.route("/favicon.ico")
     def favicon():
         return send_from_directory(
@@ -106,12 +116,14 @@ def create_app(
     runtime: bool = True,
 ) -> Flask:
     from hdmi_transfer.adapters.history_store import HistoryStore
+    from hdmi_transfer.adapters.notifier import NotificationStore, TransferNotifier
     from hdmi_transfer.adapters.profile_store import ProfileStore
     from hdmi_transfer.application.auto_receive import AutoReceiveSupervisor
 
     from .routes_devices import register_device_routes
     from .routes_files import register_file_routes
     from .routes_history import register_history_routes
+    from .routes_notifications import register_notification_routes
     from .routes_profiles import register_profile_routes
     from .routes_receive import register_receive_routes, start_worker_for_profile
 
@@ -124,6 +136,8 @@ def create_app(
     app._receiver_control_lock = threading.Lock()
     app._history_store = HistoryStore()
     app._profile_store = ProfileStore()
+    app._notification_store = NotificationStore()
+    app._notifier = TransferNotifier(app._notification_store)
     app._auto_receive = AutoReceiveSupervisor(
         app._profile_store,
         lambda profile: start_worker_for_profile(app, profile),
@@ -179,6 +193,7 @@ def create_app(
     register_file_routes(app)
     register_history_routes(app)
     register_profile_routes(app)
+    register_notification_routes(app)
     if runtime:
         app._auto_receive.start()
     return app

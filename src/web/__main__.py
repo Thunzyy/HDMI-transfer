@@ -6,6 +6,12 @@ Usage::
     python -m hdmi_transfer.web --port 8080
     python -m hdmi_transfer.web --host 127.0.0.1
     python -m hdmi_transfer.web --no-banner
+    python -m hdmi_transfer.web --https
+
+``--https`` serves the same application over HTTPS (port 5443 by default) with
+a self-signed certificate kept in the state folder, or with ``--cert`` and
+``--key``. Browser notifications need it when the page is opened from another
+PC; that PC trusts the certificate once by installing ``/certificate``.
 
 The server listens on every network interface by default, so other computers
 on the LAN can open it; ``--host 127.0.0.1`` keeps it on this computer.
@@ -48,7 +54,7 @@ def _quiet_server(debug: bool) -> None:
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
 
 
-def main() -> None:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="hdmi-web",
         description="HDMI Transfer web application",
@@ -58,26 +64,57 @@ def main() -> None:
         default="0.0.0.0",  # reachable from the LAN on purpose
         help="address to listen on (default: every interface; 127.0.0.1 for this PC only)",
     )
-    parser.add_argument("--port", type=int, default=5000)
+    parser.add_argument("--port", type=int, default=None,
+                        help="port to listen on (default: 5000, or 5443 with --https)")
     parser.add_argument("--debug", action="store_true")
     parser.add_argument(
         "--no-banner",
         action="store_true",
         help="do not print the logo banner at startup",
     )
-    args = parser.parse_args()
+    parser.add_argument(
+        "--https",
+        action="store_true",
+        help="serve over HTTPS with a self-signed certificate (needed for browser "
+             "notifications from other PCs)",
+    )
+    parser.add_argument("--cert", help="certificate PEM file to use with --https instead of the generated one")
+    parser.add_argument("--key", help="private key PEM file for --cert")
+    args = parser.parse_args(argv)
+    if (args.cert or args.key) and not (args.cert and args.key):
+        parser.error("--cert and --key go together")
+    if args.cert:
+        args.https = True
+    if args.port is None:
+        args.port = 5443 if args.https else 5000
+    return args
+
+
+def main() -> None:
+    args = parse_args()
 
     _quiet_server(args.debug)
     from hdmi_transfer.interfaces.web import create_app
 
     app = create_app()
-    links = network.server_links(args.host, args.port)
+    ssl_context = None
+    if args.https:
+        if args.cert:
+            cert_path, key_path = args.cert, args.key
+        else:
+            from hdmi_transfer.web.tls import ensure_certificate
+
+            cert_path, key_path = ensure_certificate()
+        app.config["TLS_CERT"] = str(cert_path)
+        ssl_context = (str(cert_path), str(key_path))
+    links = network.server_links(args.host, args.port, scheme="https" if args.https else "http")
     received = _display_path(app.config["OUTPUT_DIR"])
     if args.no_banner or not banner.show(links, received):
         for label, url in links:
             print(f"HDMI Transfer {label}: {url}")
     try:
-        app.run(host=args.host, port=args.port, debug=args.debug, threaded=True)
+        app.run(host=args.host, port=args.port, debug=args.debug, threaded=True,
+                ssl_context=ssl_context)
     except KeyboardInterrupt:
         print("\nStopping HDMI Transfer web server...")
     finally:

@@ -145,6 +145,17 @@ sequenceDiagram
     Sup->>W: re-arm after 1 s
 ```
 
+## Completion notifications
+
+When `ReceiverWorker` publishes `complete` for a new file (not a trial, not a
+duplicate), it records the history entry and calls
+`adapters.notifier.TransferNotifier`, which sends the email on a background
+thread when SMTP is enabled. A failed send is only logged. The Receive page
+also shows a browser notification on the same `complete` event when it is
+enabled in Settings for that browser; browsers only allow this on `https` or
+`localhost`, so a receiver opened over plain `http` from another LAN machine
+can only use email.
+
 ## Persistent state
 
 - `HDMI_TRANSFER_STATE_DIR` (default `~/.hdmi-transfer`) holds `settings.json`
@@ -161,6 +172,11 @@ sequenceDiagram
   history page can import entries kept by older browser versions through
   `/api/history/import`) and `profiles.sqlite3` (`adapters.profile_store`;
   columns added later are created by `ALTER TABLE` on open).
+- `notifications.json` (`adapters.notifier.NotificationStore`) holds the SMTP
+  settings for the completion email. The password is stored in clear text there
+  and is never returned by `/api/notifications/email`.
+- `tls/cert.pem` and `tls/key.pem` hold the self-signed certificate of
+  `hdmi-web --https` (`web.tls`), renewed when the LAN address changes.
 - Received files are written to `received_files/` (configurable output).
 - In Docker, `compose.yaml` mounts the `received-files` and `calibration-state`
   volumes on `/app/received_files` and `/app/state`, and sets
@@ -214,16 +230,22 @@ erDiagram
 ## Web application
 
 - `hdmi_transfer.interfaces.web.app_factory.create_app` creates the Flask
-  application, the `HistoryStore`, the `ProfileStore` and the auto receive
-  supervisor.
+  application, the `HistoryStore`, the `ProfileStore`, the `NotificationStore`
+  with its `TransferNotifier` and the auto receive supervisor.
 - Pages: `/` (receiver), `/history`, `/settings` (sender PCs card), `/sender`,
-  `/sender/app` (generated sender), `/sender/test`.
+  `/sender/app` (generated sender), `/sender/test`, `/certificate` (public certificate in HTTPS mode).
 - `routes_devices.py`, `routes_receive.py`, `routes_files.py`,
   `routes_history.py` (`GET|DELETE /api/history`, `DELETE /api/history/<id>`,
   `POST /api/history/import`) and `routes_profiles.py`
   (`GET|POST /api/sender-profiles`, `PUT|DELETE /api/sender-profiles/<id>`,
   `POST /api/sender-profiles/<id>/activate`, `POST /api/sender-profiles/active`,
   `GET|POST /api/receive/auto`) define HTTP routes.
+- `routes_notifications.py` (`GET|PUT /api/notifications/email`,
+  `POST /api/notifications/email/test`) reads and saves the SMTP settings and
+  sends a test email.
+- `hdmi-web --https` (`start-https.bat` / `start-https.sh`) serves the same
+  application over HTTPS on port 5443 with the certificate from `web.tls`, or
+  `--cert`/`--key`.
 - `preview_stream.py` belongs to the interface layer because it serves an HTTP stream; it uses `CaptureManager` for capture.
 - `python -m hdmi_transfer.web` listens on `0.0.0.0` by default so the sender
   PC can open `/sender` from the LAN (`--host 127.0.0.1` keeps it local);

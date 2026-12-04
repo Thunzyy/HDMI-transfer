@@ -162,6 +162,7 @@ def start_receiver_worker(
         on_calibrated=save_calibrated_bpc if calibrate_only else None,
         device_identity=str((device_info or {}).get("name") or decode_device),
         history_store=app._history_store,
+        notifier=getattr(app, "_notifier", None),
         sender_profile_id=profile_id,
         fallback_profile_ids=fallback_profile_ids,
         skip_identity=skip_identity,
