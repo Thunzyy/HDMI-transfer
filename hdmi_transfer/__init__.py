@@ -7,4 +7,4 @@ from pathlib import Path
 _SOURCE_ROOT = Path(__file__).resolve().parent.parent / "src"
 
 __path__ = [str(_SOURCE_ROOT)]
-__version__ = "0.1.0"
+__version__ = "0.3.0"
