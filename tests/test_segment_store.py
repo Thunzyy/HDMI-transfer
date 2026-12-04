@@ -1,0 +1,249 @@
+import hashlib
+import os
+from pathlib import Path
+
+import pytest
+
+from hdmi_transfer.adapters.segment_store import (
+    InsufficientSpaceError,
+    SegmentStore,
+    TransferMismatchError,
+)
+from hdmi_transfer.core.file_handling.stream_manifest import (
+    ManifestEntry,
+    UnsafePathError,
+    encode_manifest,
+)
+from hdmi_transfer.core.protocols.segmented import (
+    TransferHeader,
+    compute_transfer_id,
+    segment_count,
+)
+
+MTIME_MS = 1_700_000_000_000
+
+
+def build(files: dict[str, bytes], dirs=(), seg=16, name="photos", raw_manifest=None):
+    """Return (header, stream bytes, segment contents)."""
+    entries = [ManifestEntry(p, "file", len(d), MTIME_MS) for p, d in files.items()]
+    entries += [ManifestEntry(d, "dir", 0, MTIME_MS) for d in dirs]
+    manifest = raw_manifest if raw_manifest is not None else encode_manifest(entries)
+    by_path = dict(files)
+    ordered = sorted(files, key=lambda p: p.encode())
+    stream = manifest + b"".join(by_path[p] for p in ordered)
+    segs = [stream[i:i + seg] for i in range(0, len(stream), seg)] or [b""]
+    tid = compute_transfer_id(manifest, segs[0])
+    header = TransferHeader(tid, len(stream), len(manifest), seg,
+                            segment_count(len(stream), seg), name)
+    return header, stream, segs
+
+
+def sample():
+    files = {
+        "photos/one.bin": b"x",
+        "photos/zero.bin": b"",
+        "photos/sub/data.bin": bytes(range(200)) * 2,
+        "photos/z.txt": b"end" * 7,
+    }
+    return build(files, dirs=["photos/empty"])
+
+
+def test_resume_after_reopen(tmp_path):
+    header, _, segs = sample()
+    p = SegmentStore(tmp_path).open(header)
+    p.write_segment(0, segs[0])
+    p.write_segment(2, segs[2])
+    again = SegmentStore(tmp_path).open(header)
+    assert again.done == {0, 2}
+    assert SegmentStore(tmp_path).find(header.transfer_id).done == {0, 2}
+
+
+def test_crash_between_write_and_state(tmp_path, monkeypatch):
+    header, stream, segs = sample()
+    p = SegmentStore(tmp_path).open(header)
+    p.write_segment(0, segs[0])
+    real = os.replace
+
+    def boom(src, dst):
+        raise OSError("power cut")
+
+    monkeypatch.setattr(os, "replace", boom)
+    with pytest.raises(OSError):
+        p.write_segment(1, segs[1])
+    monkeypatch.setattr(os, "replace", real)
+    reopened = SegmentStore(tmp_path).open(header)
+    assert 1 not in reopened.done and 0 in reopened.done
+    for i, s in enumerate(segs):
+        reopened.write_segment(i, s)
+    result = reopened.finalize()
+    assert result.sha256 == hashlib.sha256(stream).hexdigest()
+
+
+def test_crash_after_tree_data_before_state(tmp_path, monkeypatch):
+    header, stream, segs = sample()
+    p = SegmentStore(tmp_path).open(header)
+    for i in range(len(segs) - 1):
+        p.write_segment(i, segs[i])
+    monkeypatch.setattr(os, "replace", lambda a, b: (_ for _ in ()).throw(OSError("cut")))
+    with pytest.raises(OSError):
+        p.write_segment(len(segs) - 1, segs[-1])
+    monkeypatch.undo()
+    reopened = SegmentStore(tmp_path).open(header)
+    assert not reopened.is_complete()
+    reopened.write_segment(len(segs) - 1, segs[-1])
+    assert reopened.finalize().sha256 == hashlib.sha256(stream).hexdigest()
+
+
+def test_segments_before_manifest_are_spooled(tmp_path):
+    header, _, segs = sample()
+    manifest_segs = -(-header.manifest_size // header.segment_size)
+    last = len(segs) - 1
+    assert last >= manifest_segs
+    p = SegmentStore(tmp_path).open(header)
+    p.write_segment(last, segs[last])
+    partial_dir = tmp_path / ".partial" / f"{header.transfer_id:016x}"
+    assert (partial_dir / "spool" / f"seg-{last}.bin").exists()
+    assert not (partial_dir / "tree").exists()
+    for i in range(manifest_segs):
+        p.write_segment(i, segs[i])
+    assert (partial_dir / "tree").exists() and not (partial_dir / "spool").exists()
+    tree = tmp_path / ".partial" / f"{header.transfer_id:016x}" / "tree"
+    assert (tree / "photos" / "empty").is_dir()
+    for i in range(manifest_segs, last):
+        p.write_segment(i, segs[i])
+    assert p.is_complete()
+    assert (tree / "photos" / "z.txt").read_bytes() == b"end" * 7
+    assert (tree / "photos" / "sub" / "data.bin").read_bytes() == bytes(range(200)) * 2
+
+
+def test_folder_tree_exact(tmp_path):
+    files = {
+        "t/one.bin": b"1",
+        "t/zero.bin": b"",
+        "t/boundary.bin": b"b" * 16,
+        "t/sub/more.bin": b"m" * 40,
+    }
+    header, stream, segs = build(files, dirs=["t/emptydir"], seg=16, name="t")
+    p = SegmentStore(tmp_path).open(header)
+    for i in reversed(range(len(segs))):
+        p.write_segment(i, segs[i])
+    assert p.is_complete() and p.next_missing() is None
+    result = p.finalize()
+    root = Path(result.save_path)
+    assert result.is_folder and root.name == "t" and result.file_count == 4
+    for path, data in files.items():
+        assert (tmp_path / path).read_bytes() == data
+    assert (root / "emptydir").is_dir()
+    assert result.sha256 == hashlib.sha256(stream).hexdigest()
+    assert int(os.stat(root / "one.bin").st_mtime * 1000) == MTIME_MS
+    assert not (tmp_path / ".partial" / f"{header.transfer_id:016x}").exists()
+
+
+def test_single_file(tmp_path):
+    data = os.urandom(100)
+    header, stream, segs = build({"note.txt": data}, name="note.txt")
+    p = SegmentStore(tmp_path).open(header)
+    for i, s in enumerate(segs):
+        p.write_segment(i, s)
+    result = p.finalize()
+    assert not result.is_folder and result.file_count == 1 and result.size == 100
+    assert Path(result.save_path) == tmp_path / "note.txt"
+    assert (tmp_path / "note.txt").read_bytes() == data
+
+
+def test_unsafe_manifest_rejects_and_cleans(tmp_path):
+    out = tmp_path / "out"
+    good = encode_manifest([ManifestEntry("okaaaa.txt", "file", 4, 0)])
+    bad = good.replace(b"okaaaa.txt", b"../evil.tx")
+    seg = 16
+    stream = bad + b"data"
+    header = TransferHeader(0xABCDEF, len(stream), len(bad), seg,
+                            segment_count(len(stream), seg), "x")
+    segs = [stream[i:i + seg] for i in range(0, len(stream), seg)]
+    p = SegmentStore(out).open(header)
+    with pytest.raises(UnsafePathError):
+        for i, s in enumerate(segs):
+            p.write_segment(i, s)
+    assert not (tmp_path / "evil.tx").exists()
+    assert not (out / ".partial" / f"{header.transfer_id:016x}").exists()
+    assert SegmentStore(out).find(header.transfer_id) is None
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["out"]
+
+
+def test_non_canonical_manifest_rejects_and_cleans(tmp_path):
+    from tests.test_stream_manifest import _raw_manifest
+    raw = _raw_manifest([("file", "b"), ("file", "a")])
+    stream = raw + b"zz"
+    header = TransferHeader(77, len(stream), len(raw), 64, segment_count(len(stream), 64), "x")
+    p = SegmentStore(tmp_path).open(header)
+    with pytest.raises(Exception) as info:
+        for i in range(0, header.segment_count):
+            p.write_segment(i, stream[i * 64:(i + 1) * 64])
+    assert "sorted" in str(info.value)
+    assert not (tmp_path / ".partial" / f"{77:016x}").exists()
+
+
+def test_insufficient_space(tmp_path):
+    header, _, _ = sample()
+    store = SegmentStore(tmp_path / "out", free_space=lambda p: 10)
+    with pytest.raises(InsufficientSpaceError) as info:
+        store.open(header)
+    assert info.value.needed == header.total_size and info.value.available == 10
+    assert not (tmp_path / "out").exists()
+
+
+def test_mismatch_same_id(tmp_path):
+    header, _, _ = sample()
+    store = SegmentStore(tmp_path)
+    store.open(header)
+    other = TransferHeader(header.transfer_id, header.total_size + 1, header.manifest_size,
+                           header.segment_size, segment_count(header.total_size + 1, header.segment_size),
+                           header.name)
+    with pytest.raises(TransferMismatchError):
+        store.open(other)
+
+
+def test_finalize_duplicate_name(tmp_path):
+    (tmp_path / "photos").mkdir()
+    header, stream, segs = sample()
+    p = SegmentStore(tmp_path).open(header)
+    for i, s in enumerate(segs):
+        p.write_segment(i, s)
+    result = p.finalize()
+    assert Path(result.save_path) == tmp_path / "photos (1)"
+    assert result.sha256 == hashlib.sha256(stream).hexdigest()
+    assert (tmp_path / "photos (1)" / "z.txt").read_bytes() == b"end" * 7
+
+
+def test_missing_ranges(tmp_path):
+    seg = 16
+    header = TransferHeader(5, 7 * seg, 5, seg, 7, "x")
+    p = SegmentStore(tmp_path).open(header)
+    # no valid manifest, so keep segments from completing the manifest: write 4 first
+    for i in (4, 1):
+        p.write_segment(i, b"\0" * seg)
+    assert p.missing_ranges() == [(0, 0), (2, 3), (5, 6)]
+    assert p.next_missing() == 0
+
+
+def test_list_and_delete(tmp_path):
+    header, _, segs = sample()
+    store = SegmentStore(tmp_path)
+    p = store.open(header)
+    p.write_segment(3, segs[3])
+    [summary] = store.list()
+    assert summary.transfer_id == f"{header.transfer_id:016x}"
+    assert summary.segments_done == 1 and summary.next_missing_segment == 0
+    assert summary.segment_count == header.segment_count and summary.name == "photos"
+    assert store.delete(header.transfer_id) is True
+    assert store.delete(header.transfer_id) is False
+    assert store.list() == []
+
+
+def test_wrong_length_or_index_rejected(tmp_path):
+    header, _, segs = sample()
+    p = SegmentStore(tmp_path).open(header)
+    with pytest.raises(ValueError):
+        p.write_segment(0, segs[0][:-1])
+    with pytest.raises(ValueError):
+        p.write_segment(header.segment_count, b"")

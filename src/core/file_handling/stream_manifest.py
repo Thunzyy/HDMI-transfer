@@ -122,10 +122,36 @@ def decode_manifest(data: bytes) -> list[ManifestEntry]:
         kind = "file" if type_byte == _TYPE_FILE else "dir"
         if kind == "dir" and size != 0:
             raise ManifestError("folder entry with non-zero size")
+        if "\\" in path:
+            raise ManifestError(f"backslash in wire path: {path!r}")
         entries.append(ManifestEntry(validate_manifest_path(path), kind, size, mtime))
     if pos != len(data):
         raise ManifestError("trailing bytes after manifest")
+    _check_canonical(entries)
     return entries
+
+
+def _check_canonical(entries: Sequence[ManifestEntry]) -> None:
+    """Reject manifests no honest sender could produce."""
+    previous: bytes | None = None
+    folded: set[str] = set()
+    files: set[str] = set()
+    for e in entries:
+        raw = e.path.encode("utf-8")
+        if previous is not None and raw <= previous:
+            raise ManifestError(f"entries not strictly sorted at {e.path!r}")
+        previous = raw
+        key = e.path.casefold()
+        if key in folded:
+            raise ManifestError(f"case-insensitive duplicate path {e.path!r}")
+        folded.add(key)
+        if e.kind == "file":
+            files.add(e.path)
+    for e in entries:
+        parts = e.path.split("/")
+        for i in range(1, len(parts)):
+            if "/".join(parts[:i]) in files:
+                raise ManifestError(f"{e.path!r} lies inside a file entry")
 
 
 def stream_size(entries: Sequence[ManifestEntry], manifest_size: int) -> int:

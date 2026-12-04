@@ -52,6 +52,39 @@ def test_decode_rejects_unsafe_entry():
         decode_manifest(data)
 
 
+def _raw_manifest(items):
+    """Build manifest bytes verbatim (no sorting or validation)."""
+    import struct
+    out = bytearray(struct.pack(">BI", 1, len(items)))
+    for kind, path in items:
+        raw = path.encode("utf-8")
+        out += struct.pack(">BH", 1 if kind == "file" else 2, len(raw)) + raw
+        out += struct.pack(">QQ", 1 if kind == "file" else 0, 0)
+    return bytes(out)
+
+
+@pytest.mark.parametrize("items", [
+    [("file", "b"), ("file", "a")],                      # not sorted
+    [("file", "a"), ("file", "a")],                      # duplicate
+    [("file", "a.txt"), ("file", "A.TXT")],              # case-insensitive twin
+    [("file", "a"), ("file", "a-x"), ("file", "a/b")],   # file is prefix-folder
+    [("file", "a"), ("dir", "a/b")],
+])
+def test_decode_rejects_non_canonical(items):
+    with pytest.raises(ManifestError):
+        decode_manifest(_raw_manifest(items))
+
+
+def test_decode_rejects_backslash_in_wire_path():
+    with pytest.raises(ManifestError):
+        decode_manifest(_raw_manifest([("file", "a\b")]))
+
+
+def test_decode_accepts_canonical_with_dir_and_files():
+    items = [("dir", "a"), ("file", "a-x"), ("file", "a/b")]
+    assert [e.path for e in decode_manifest(_raw_manifest(items))] == ["a", "a-x", "a/b"]
+
+
 def test_decode_rejects_bad_version_truncation_trailing():
     good = encode_manifest([ManifestEntry("ok.txt", "file", 1, 0)])
     with pytest.raises(ManifestError):

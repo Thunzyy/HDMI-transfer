@@ -1,0 +1,473 @@
+"""Persistent on-disk store for segmented (v3) transfers.
+
+Layout under the output directory::
+
+    .partial/<transfer_id as 16 hex chars>/
+        state.json      header + set of completed segments (atomic updates)
+        manifest.bin    the stream manifest, once its segments are done
+        tree/           the reconstructed files and folders
+        spool/          seg-<i>.bin for segments received before the manifest
+
+A segment is marked done in ``state.json`` only after its bytes were written
+and fsynced, so a crash or power cut can only lose segments that were not yet
+acknowledged.  Nothing is ever written outside ``.partial/<id>/tree`` while a
+transfer is in progress; manifest paths are validated before the tree is built
+and every resolved target is re-checked to live inside the tree.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from hdmi_transfer.core.file_handling.stream_manifest import (
+    ManifestEntry,
+    ManifestError,
+    UnsafePathError,
+    decode_manifest,
+    file_spans,
+    stream_size,
+    validate_manifest_path,
+)
+from hdmi_transfer.core.protocols.segmented import TransferHeader, segment_count
+
+PARTIAL_DIRNAME = ".partial"
+_STATE_VERSION = 1
+_HASH_CHUNK = 1024 * 1024
+
+
+class TransferMismatchError(Exception):
+    """A partial with the same transfer id exists but its header differs."""
+
+
+class InsufficientSpaceError(Exception):
+    def __init__(self, needed: int, available: int) -> None:
+        super().__init__(f"need {needed} bytes, only {available} available")
+        self.needed = needed
+        self.available = available
+
+
+@dataclass
+class PartialSummary:
+    transfer_id: str
+    name: str
+    total_size: int
+    segment_count: int
+    segments_done: int
+    next_missing_segment: int | None
+    updated_at: float
+
+
+@dataclass
+class FinalizedTransfer:
+    save_path: str
+    name: str
+    size: int
+    sha256: str
+    is_folder: bool
+    file_count: int
+
+
+def _default_free_space(path: Path) -> int:
+    path.mkdir(parents=True, exist_ok=True)
+    return shutil.disk_usage(path).free
+
+
+def _hex_id(transfer_id: int) -> str:
+    return f"{transfer_id:016x}"
+
+
+def _fsync_write(path: Path, data: bytes) -> None:
+    with open(path, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def _unique_destination(directory: Path, name: str, is_file: bool) -> Path:
+    candidate = directory / name
+    if not candidate.exists():
+        return candidate
+    stem, suffix = (Path(name).stem, Path(name).suffix) if is_file else (name, "")
+    n = 1
+    while True:
+        candidate = directory / f"{stem} ({n}){suffix}"
+        if not candidate.exists():
+            return candidate
+        n += 1
+
+
+def _header_to_json(h: TransferHeader) -> dict:
+    return {
+        "transfer_id": h.transfer_id, "total_size": h.total_size,
+        "manifest_size": h.manifest_size, "segment_size": h.segment_size,
+        "segment_count": h.segment_count, "name": h.name,
+    }
+
+
+class PartialTransfer:
+    """One in-progress transfer on disk.  Methods are thread-safe."""
+
+    def __init__(self, directory: Path, header: TransferHeader,
+                 done: set[int], tree_ready: bool) -> None:
+        self._dir = directory
+        self.header = header
+        self._done = set(done)
+        self._tree_ready = tree_ready
+        self._entries: list[ManifestEntry] | None = None
+        self._lock = threading.RLock()
+        self._manifest_segments = -(-header.manifest_size // header.segment_size)
+
+    # -- paths ---------------------------------------------------------
+    @property
+    def _state_path(self) -> Path:
+        return self._dir / "state.json"
+
+    @property
+    def _manifest_path(self) -> Path:
+        return self._dir / "manifest.bin"
+
+    @property
+    def _tree(self) -> Path:
+        return self._dir / "tree"
+
+    @property
+    def _spool(self) -> Path:
+        return self._dir / "spool"
+
+    def _spool_file(self, index: int) -> Path:
+        return self._spool / f"seg-{index}.bin"
+
+    # -- public state --------------------------------------------------
+    @property
+    def done(self) -> frozenset[int]:
+        with self._lock:
+            return frozenset(self._done)
+
+    def is_complete(self) -> bool:
+        with self._lock:
+            return len(self._done) == self.header.segment_count
+
+    def next_missing(self) -> int | None:
+        with self._lock:
+            for i in range(self.header.segment_count):
+                if i not in self._done:
+                    return i
+            return None
+
+    def missing_ranges(self) -> list[tuple[int, int]]:
+        with self._lock:
+            ranges: list[tuple[int, int]] = []
+            start: int | None = None
+            for i in range(self.header.segment_count):
+                if i in self._done:
+                    if start is not None:
+                        ranges.append((start, i - 1))
+                        start = None
+                elif start is None:
+                    start = i
+            if start is not None:
+                ranges.append((start, self.header.segment_count - 1))
+            return ranges
+
+    def updated_at(self) -> float:
+        try:
+            return self._state_path.stat().st_mtime
+        except OSError:
+            return 0.0
+
+    # -- persistence ---------------------------------------------------
+    def _save_state(self, done: set[int], tree_ready: bool) -> None:
+        payload = {
+            "version": _STATE_VERSION,
+            "header": _header_to_json(self.header),
+            "done": sorted(done),
+            "tree_ready": tree_ready,
+            "updated_at": time.time(),
+        }
+        tmp = self._dir / "state.json.tmp"
+        _fsync_write(tmp, json.dumps(payload).encode("utf-8"))
+        os.replace(tmp, self._state_path)
+
+    def _destroy(self) -> None:
+        shutil.rmtree(self._dir, ignore_errors=True)
+
+    # -- writing -------------------------------------------------------
+    def _expected_length(self, index: int) -> int:
+        h = self.header
+        return min(h.segment_size, h.total_size - index * h.segment_size)
+
+    def write_segment(self, index: int, content: bytes) -> None:
+        h = self.header
+        if not 0 <= index < h.segment_count:
+            raise ValueError(f"segment index {index} out of range")
+        if len(content) != self._expected_length(index):
+            raise ValueError(
+                f"segment {index} has {len(content)} bytes, "
+                f"expected {self._expected_length(index)}"
+            )
+        with self._lock:
+            if index in self._done:
+                return
+            try:
+                if self._tree_ready:
+                    self._place(index, content)
+                    self._mark_done(index)
+                else:
+                    self._spool.mkdir(parents=True, exist_ok=True)
+                    _fsync_write(self._spool_file(index), content)
+                    self._mark_done(index)
+                    if all(i in self._done for i in range(self._manifest_segments)):
+                        self._build_tree()
+            except ManifestError:
+                self._destroy()
+                raise
+
+    def _mark_done(self, index: int) -> None:
+        new_done = self._done | {index}
+        self._save_state(new_done, self._tree_ready)
+        self._done = new_done
+
+    # -- manifest and tree ---------------------------------------------
+    def _read_spooled_manifest(self) -> bytes:
+        parts = [self._spool_file(i).read_bytes() for i in range(self._manifest_segments)]
+        return b"".join(parts)[: self.header.manifest_size]
+
+    def _target(self, entry: ManifestEntry) -> Path:
+        tree = self._tree.resolve()
+        target = (tree / validate_manifest_path(entry.path)).resolve()
+        try:
+            target.relative_to(tree)
+        except ValueError:
+            raise UnsafePathError(f"path escapes the transfer tree: {entry.path!r}")
+        if target == tree:
+            raise UnsafePathError(f"path resolves to the tree itself: {entry.path!r}")
+        return target
+
+    def _build_tree(self) -> None:
+        """Decode the manifest, create the tree and place spooled segments.
+
+        Idempotent: safe to re-run after a crash at any point.
+        """
+        h = self.header
+        manifest = self._read_spooled_manifest()
+        entries = decode_manifest(manifest)  # before anything is created
+        if stream_size(entries, h.manifest_size) != h.total_size:
+            raise ManifestError("manifest sizes do not match the transfer total size")
+        targets = [self._target(e) for e in entries]  # containment check first
+        _fsync_write(self._manifest_path, manifest)
+        self._tree.mkdir(exist_ok=True)
+        for entry, target in zip(entries, targets):
+            if entry.kind == "dir":
+                target.mkdir(parents=True, exist_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if not target.exists():
+                    target.touch()
+        self._entries = entries
+        for index in sorted(self._done):
+            spool_file = self._spool_file(index)
+            if not spool_file.exists():  # lost spool: ask for it again
+                self._done = self._done - {index}
+                continue
+            self._place(index, spool_file.read_bytes())
+        self._save_state(self._done, True)
+        self._tree_ready = True
+        shutil.rmtree(self._spool, ignore_errors=True)
+
+    def _load_entries(self) -> list[ManifestEntry]:
+        if self._entries is None:
+            self._entries = decode_manifest(self._manifest_path.read_bytes())
+        return self._entries
+
+    def _place(self, index: int, content: bytes) -> None:
+        h = self.header
+        entries = self._entries if self._entries is not None else self._load_entries()
+        seg_start = index * h.segment_size
+        for span in file_spans(entries, h.manifest_size, seg_start, seg_start + len(content)):
+            target = self._target(entries[span.entry_index])
+            offset = span.stream_offset - seg_start
+            with open(target, "r+b") as f:
+                f.seek(span.file_offset)
+                f.write(content[offset:offset + span.length])
+                f.flush()
+                os.fsync(f.fileno())
+
+    def resume(self) -> None:
+        """Finish a tree build interrupted by a crash (called when opening)."""
+        with self._lock:
+            if self._tree_ready or not all(
+                i in self._done for i in range(self._manifest_segments)
+            ):
+                return
+            try:
+                self._build_tree()
+            except ManifestError:
+                self._destroy()
+                raise
+
+    # -- finalize ------------------------------------------------------
+    def finalize(self) -> FinalizedTransfer:
+        with self._lock:
+            if not self.is_complete():
+                raise RuntimeError("transfer is not complete")
+            entries = self._load_entries()
+            files = [e for e in entries if e.kind == "file"]
+            digest = hashlib.sha256()
+            digest.update(self._manifest_path.read_bytes())
+            for e in files:
+                target = self._target(e)
+                if target.stat().st_size != e.size:
+                    raise RuntimeError(f"{e.path} has the wrong size on disk")
+                with open(target, "rb") as f:
+                    while chunk := f.read(_HASH_CHUNK):
+                        digest.update(chunk)
+            self._restore_mtimes(entries)
+
+            output_dir = self._dir.parent.parent
+            single_file = len(entries) == 1 and entries[0].kind == "file" \
+                and "/" not in entries[0].path
+            top = sorted(p for p in self._tree.iterdir())
+            if single_file:
+                source, is_folder = top[0], False
+            elif len(top) == 1 and top[0].is_dir():
+                source, is_folder = top[0], True
+            else:
+                source, is_folder = self._tree, True
+            name = source.name if source != self._tree else self._folder_name()
+            dest = _unique_destination(output_dir, name, is_file=not is_folder)
+            shutil.move(str(source), str(dest))
+            self._destroy()
+            return FinalizedTransfer(
+                save_path=str(dest), name=dest.name,
+                size=sum(e.size for e in files), sha256=digest.hexdigest(),
+                is_folder=is_folder, file_count=len(files),
+            )
+
+    def _folder_name(self) -> str:
+        try:
+            name = validate_manifest_path(self.header.name)
+            if "/" not in name:
+                return name
+        except UnsafePathError:
+            pass
+        return f"transfer-{_hex_id(self.header.transfer_id)}"
+
+    def _restore_mtimes(self, entries: list[ManifestEntry]) -> None:
+        # Files first, then folders deepest-first so creating children never
+        # disturbs a parent's timestamp afterwards.
+        ordered = [e for e in entries if e.kind == "file"] + sorted(
+            (e for e in entries if e.kind == "dir"),
+            key=lambda e: e.path.count("/"), reverse=True,
+        )
+        for e in ordered:
+            seconds = e.last_modified_ms / 1000
+            try:
+                os.utime(self._target(e), (seconds, seconds))
+            except OSError:
+                pass  # timestamps are best effort
+
+
+class SegmentStore:
+    def __init__(self, output_dir: str | Path, *,
+                 free_space: Callable[[Path], int] = _default_free_space) -> None:
+        self._output_dir = Path(output_dir)
+        self._free_space = free_space
+
+    @property
+    def _partial_root(self) -> Path:
+        return self._output_dir / PARTIAL_DIRNAME
+
+    def _dir_for(self, transfer_id: int) -> Path | None:
+        if not 0 <= transfer_id < 2 ** 64:
+            return None
+        return self._partial_root / _hex_id(transfer_id)
+
+    def _load(self, directory: Path) -> PartialTransfer | None:
+        try:
+            raw = json.loads((directory / "state.json").read_text(encoding="utf-8"))
+            h = raw["header"]
+            header = TransferHeader(
+                int(h["transfer_id"]), int(h["total_size"]), int(h["manifest_size"]),
+                int(h["segment_size"]), int(h["segment_count"]), str(h["name"]),
+            )
+            done = {int(i) for i in raw["done"]}
+            tree_ready = bool(raw["tree_ready"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        if any(not 0 <= i < header.segment_count for i in done):
+            return None
+        partial = PartialTransfer(directory, header, done, tree_ready)
+        try:
+            partial.resume()
+        except ManifestError:
+            return None  # resume() already removed the unusable partial
+        return partial
+
+    def find(self, transfer_id: int) -> PartialTransfer | None:
+        directory = self._dir_for(transfer_id)
+        if directory is None or not directory.is_dir():
+            return None
+        return self._load(directory)
+
+    def open(self, header: TransferHeader) -> PartialTransfer:
+        if (header.segment_size <= 0 or header.manifest_size > header.total_size
+                or header.segment_count != segment_count(header.total_size, header.segment_size)):
+            raise ValueError("inconsistent transfer header")
+        directory = self._dir_for(header.transfer_id)
+        if directory is None:
+            raise ValueError("transfer id out of range")
+        existing = self.find(header.transfer_id)
+        if existing is not None:
+            if existing.header != header:
+                raise TransferMismatchError(
+                    f"transfer {_hex_id(header.transfer_id)} exists with a different header"
+                )
+            return existing
+        available = self._free_space(self._output_dir)
+        if available < header.total_size:
+            raise InsufficientSpaceError(header.total_size, available)
+        if directory.exists():  # unreadable leftovers
+            shutil.rmtree(directory, ignore_errors=True)
+        directory.mkdir(parents=True)
+        partial = PartialTransfer(directory, header, set(), False)
+        try:
+            partial._save_state(set(), False)
+        except OSError:
+            shutil.rmtree(directory, ignore_errors=True)
+            raise
+        return partial
+
+    def list(self) -> list[PartialSummary]:
+        summaries: list[PartialSummary] = []
+        if not self._partial_root.is_dir():
+            return summaries
+        for directory in sorted(self._partial_root.iterdir()):
+            if not directory.is_dir():
+                continue
+            partial = self._load(directory)
+            if partial is None:
+                continue
+            h = partial.header
+            summaries.append(PartialSummary(
+                transfer_id=_hex_id(h.transfer_id), name=h.name,
+                total_size=h.total_size, segment_count=h.segment_count,
+                segments_done=len(partial.done),
+                next_missing_segment=partial.next_missing(),
+                updated_at=partial.updated_at(),
+            ))
+        return summaries
+
+    def delete(self, transfer_id: int) -> bool:
+        directory = self._dir_for(transfer_id)
+        if directory is None or not directory.is_dir():
+            return False
+        shutil.rmtree(directory)
+        return True
