@@ -135,10 +135,6 @@ def test_progress_updates_line_hint_and_grid(browser, server):
     assert _text(browser, "resumeHint") == "If the transfer stops: resume at segment 4"
     decoded = browser.execute_script("return document.querySelectorAll('#fountainGrid .fblock.decoded').length")
     assert decoded == 3
-    browser.save_screenshot(
-        r"C:\Users\poign\Desktop\Archive\HDMI_transfer\.worktrees\segmented-resume"
-        r"\.superpowers\sdd\2026-12-04-segmented-fountain-resume\task-9-receiving.png"
-    )
 
 
 def test_all_segments_done_hides_resume_hint(browser, server):
