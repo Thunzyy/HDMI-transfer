@@ -29,6 +29,7 @@ import cv2
 from hdmi_transfer.application.preflight import is_calibration_frame_valid, is_preflight_start_result
 from hdmi_transfer.adapters.calibration_store import CalibrationStore, calibration_key
 from hdmi_transfer.adapters.history_store import HistoryStore
+from hdmi_transfer.adapters.notifier import TransferNotifier
 from hdmi_transfer.application.receive_geometry import (
     build_geometry_candidates,
     decode_with_sampling_fallbacks,
@@ -104,6 +105,7 @@ class ReceiverWorker(threading.Thread):
         device_identity: str | None = None,
         calibration_store: CalibrationStore | None = None,
         history_store: HistoryStore | None = None,
+        notifier: TransferNotifier | None = None,
         sender_profile_id: int | None = None,
         fallback_profile_ids: list[int] | None = None,
         skip_identity: tuple[str, int, str] | None = None,
@@ -161,6 +163,7 @@ class ReceiverWorker(threading.Thread):
         self._device_identity = device_identity or str(device)
         self._calibration_store = calibration_store or CalibrationStore()
         self._history_store = history_store
+        self._notifier = notifier
         self._stop_event = threading.Event()
         self._subscribers: list[queue.Queue] = []
         self._lock = threading.Lock()
@@ -213,6 +216,7 @@ class ReceiverWorker(threading.Thread):
         self._mirror_runtime_state(event_type, data)
         if event_type == "complete":
             self._record_history(data)
+            self._notify_complete(data)
         event = {"type": event_type, "data": data}
         with self._lock:
             for q in self._subscribers:
@@ -244,6 +248,14 @@ class ReceiverWorker(threading.Thread):
             self._history_store.record_received(data)
         except Exception:  # History is best effort; never lose the complete event.
             log.exception("Unable to record transfer history")
+
+    def _notify_complete(self, data: dict) -> None:
+        if self._notifier is None or data.get("duplicate") or data.get("trial"):
+            return
+        try:
+            self._notifier.notify_complete(data)
+        except Exception:  # Notifications are best effort; never lose the complete event.
+            log.exception("Unable to send the transfer notification")
 
     def stop(self, reason: str = "user") -> None:
         """Stop the worker. ``reason`` is "user", "supervisor" or "replaced"."""

@@ -92,6 +92,17 @@
 .profile-form-error{margin-top:10px;font-size:12.5px;color:var(--red)}
 .profile-form-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
 
+/* Notifications card */
+.email-fields{padding:0 18px 18px;border-top:1px solid var(--border-muted);padding-top:14px}
+.email-status{margin-top:10px;font-size:12.5px;color:var(--fg-lighter);min-height:1em}
+.email-status:empty{display:none}
+.email-status.ok{color:var(--green)}
+.email-status.error{color:var(--red)}
+.setting-hint.warn{color:var(--yellow)}
+.pf-label-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.link-btn{background:none;border:none;padding:0;font:inherit;font-size:12px;color:var(--fg-lighter);cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.link-btn:hover{color:var(--red)}
+
 @media (max-width: 760px) {
   .profile-form-grid{grid-template-columns:1fr}
   .pf-wide{grid-column:auto}
@@ -261,6 +272,86 @@
           </div>
         </section>
 
+        <section class="setting-group" id="notifications" aria-labelledby="notificationsTitle">
+          <h2 class="setting-group-title" id="notificationsTitle">Notifications</h2>
+          <div class="setting-row">
+            <div class="setting-copy">
+              <div class="setting-head">
+                <div class="setting-label">Browser notification</div>
+                <span class="help-tip" tabindex="0">?
+                  <span class="help-bubble">Shows a system notification when a file is received while this browser has the Receive page open, even in a background tab. Saved for this browser only.</span>
+                </span>
+              </div>
+              <div class="setting-hint" id="browserNotifyHint">Applies to this browser</div>
+            </div>
+            <select class="ui-field setting-select" id="browserNotify">
+              <option value="0">Disabled</option>
+              <option value="1">Enabled</option>
+            </select>
+          </div>
+          <form class="email-form" id="emailForm" novalidate>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <div class="setting-head">
+                  <div class="setting-label">Email when a transfer completes</div>
+                  <span class="help-tip" tabindex="0">?
+                    <span class="help-bubble">The receiver sends the email itself, so it works with Auto receive and no browser open. The password is kept in the receiver's state folder and never shown again.</span>
+                  </span>
+                </div>
+                <div class="setting-hint">Through your SMTP server. Saved on the receiver.</div>
+              </div>
+              <select class="ui-field setting-select" id="emailEnabled">
+                <option value="0">Disabled</option>
+                <option value="1">Enabled</option>
+              </select>
+            </div>
+            <div class="email-fields">
+              <div class="profile-form-grid">
+                <div class="pf-field pf-wide">
+                  <label for="smtpHost">SMTP server</label>
+                  <input class="ui-field" id="smtpHost" autocomplete="off" spellcheck="false" placeholder="smtp.gmail.com"/>
+                </div>
+                <div class="pf-field">
+                  <label for="smtpPort">Port</label>
+                  <input class="ui-field" id="smtpPort" type="number" min="1" max="65535" inputmode="numeric" value="587"/>
+                </div>
+                <div class="pf-field">
+                  <label for="smtpSecurity">Security</label>
+                  <select class="ui-field" id="smtpSecurity">
+                    <option value="starttls">STARTTLS</option>
+                    <option value="ssl">SSL/TLS</option>
+                    <option value="none">None</option>
+                  </select>
+                </div>
+                <div class="pf-field pf-wide">
+                  <label for="smtpUser">Username</label>
+                  <input class="ui-field" id="smtpUser" autocomplete="off" spellcheck="false" placeholder="Leave empty if not required"/>
+                </div>
+                <div class="pf-field pf-wide">
+                  <div class="pf-label-row">
+                    <label for="smtpPassword">Password</label>
+                    <button class="link-btn" id="smtpForgetPassword" type="button" hidden>Forget saved password</button>
+                  </div>
+                  <input class="ui-field" id="smtpPassword" type="password" autocomplete="new-password"/>
+                </div>
+                <div class="pf-field pf-wide">
+                  <label for="smtpFrom">From</label>
+                  <input class="ui-field" id="smtpFrom" type="email" autocomplete="off" spellcheck="false" placeholder="Defaults to the username"/>
+                </div>
+                <div class="pf-field pf-wide">
+                  <label for="smtpTo">To</label>
+                  <input class="ui-field" id="smtpTo" autocomplete="off" spellcheck="false" placeholder="you@example.com, other@example.com"/>
+                </div>
+              </div>
+              <p class="email-status" id="emailStatus" role="status" aria-live="polite"></p>
+              <div class="profile-form-actions">
+                <button class="ui-btn ui-btn-outline" id="emailTestBtn" type="button">Send test email</button>
+                <button class="ui-btn ui-btn-primary" id="emailSaveBtn" type="submit">Save email settings</button>
+              </div>
+            </div>
+          </form>
+        </section>
+
         <details class="setting-group defaults-group">
           <summary class="setting-group-title">Without a sender PC
             <span class="summary-hint">Used when Receive has no sender PC selected, and by an offline sender</span>
@@ -410,6 +501,7 @@
 
   saveBtn.addEventListener("click", () => {
     const s = {
+      ...loadSettings(), // keeps keys saved elsewhere, such as browserNotify
       defaultDevice: defaultDevice.value ? Number(defaultDevice.value) : null,
       defaultDeviceName: defaultDevice.value
         ? defaultDevice.selectedOptions[0].dataset.name
@@ -455,6 +547,149 @@
   }
   autoDeviceScan.addEventListener("change", loadDevices);
   loadDevices();
+})();
+
+// Notifications: browser (per browser, localStorage) and email (receiver, /api/notifications/email)
+(() => {
+  const SETTINGS_KEY = "hdmi_transfer_settings";
+  const browserNotify = document.getElementById("browserNotify");
+  const browserNotifyHint = document.getElementById("browserNotifyHint");
+  const form = document.getElementById("emailForm");
+  const enabled = document.getElementById("emailEnabled");
+  const status = document.getElementById("emailStatus");
+  const testBtn = document.getElementById("emailTestBtn");
+  const saveBtn = document.getElementById("emailSaveBtn");
+  const f = {
+    host: document.getElementById("smtpHost"),
+    port: document.getElementById("smtpPort"),
+    security: document.getElementById("smtpSecurity"),
+    username: document.getElementById("smtpUser"),
+    password: document.getElementById("smtpPassword"),
+    sender: document.getElementById("smtpFrom"),
+    recipients: document.getElementById("smtpTo"),
+  };
+  const forgetBtn = document.getElementById("smtpForgetPassword");
+  const HEADERS = {"Content-Type": "application/json"};
+  const DEFAULT_PORTS = {starttls: "587", ssl: "465", none: "25"};
+
+  function stored() {
+    try { return JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}") || {}; } catch { return {}; }
+  }
+  function store(patch) {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({...stored(), ...patch}));
+  }
+
+  function renderBrowserHint() {
+    let text = "Applies to this browser";
+    let warn = false;
+    if (!("Notification" in window) || !window.isSecureContext) {
+      text = "Unavailable here: browsers only allow notifications on https or localhost. Open Receive at http://localhost on the receiver, or use email.";
+      warn = true;
+    } else if (Notification.permission === "denied") {
+      text = "Blocked in this browser's site settings. Allow notifications for this site, then enable again.";
+      warn = true;
+    } else if (browserNotify.value === "1" && Notification.permission === "granted") {
+      text = "On. Keep the Receive page open, a background tab is fine.";
+    }
+    browserNotifyHint.textContent = text;
+    browserNotifyHint.classList.toggle("warn", warn);
+  }
+
+  browserNotify.value = stored().browserNotify ? "1" : "0";
+  browserNotify.addEventListener("change", async () => {
+    let on = browserNotify.value === "1";
+    if (on && "Notification" in window && window.isSecureContext && Notification.permission !== "granted") {
+      try { on = (await Notification.requestPermission()) === "granted"; } catch { on = false; }
+    }
+    if (on && !(("Notification" in window) && window.isSecureContext)) on = false;
+    browserNotify.value = on ? "1" : "0";
+    store({browserNotify: on});
+    renderBrowserHint();
+  });
+  renderBrowserHint();
+
+  function setStatus(text, tone) {
+    status.textContent = text;
+    status.className = "email-status" + (tone ? " " + tone : "");
+  }
+
+  function body() {
+    return {
+      enabled: enabled.value === "1",
+      host: f.host.value.trim(),
+      port: Number(f.port.value),
+      security: f.security.value,
+      username: f.username.value.trim(),
+      password: f.password.value,
+      sender: f.sender.value.trim(),
+      recipients: f.recipients.value.trim(),
+    };
+  }
+
+  function fill(d) {
+    enabled.value = d.enabled ? "1" : "0";
+    f.host.value = d.host || "";
+    f.port.value = d.port || 587;
+    f.security.value = d.security || "starttls";
+    f.username.value = d.username || "";
+    f.sender.value = d.sender || "";
+    f.recipients.value = d.recipients || "";
+    f.password.value = "";
+    f.password.placeholder = d.password_set ? "Saved for this server. Leave empty to keep it" : "";
+    forgetBtn.hidden = !d.password_set;
+  }
+
+  forgetBtn.addEventListener("click", async () => {
+    try {
+      fill(await send("/api/notifications/email", "PUT", {password: null}, forgetBtn));
+      setStatus("Saved password removed.", "ok");
+    } catch (err) {
+      setStatus(err.message, "error");
+    }
+  });
+
+  f.security.addEventListener("change", () => {
+    if (Object.values(DEFAULT_PORTS).includes(f.port.value)) f.port.value = DEFAULT_PORTS[f.security.value];
+  });
+
+  async function send(url, method, payload, busyBtn) {
+    busyBtn.disabled = true;
+    try {
+      const r = await fetch(url, {method, headers: HEADERS, body: JSON.stringify(payload)});
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
+      return d;
+    } finally {
+      busyBtn.disabled = false;
+    }
+  }
+
+  form.addEventListener("submit", async e => {
+    e.preventDefault();
+    setStatus("Saving...");
+    try {
+      fill(await send("/api/notifications/email", "PUT", body(), saveBtn));
+      setStatus(enabled.value === "1" ? "Saved. You will get an email after each received file." : "Saved. Email is off.", "ok");
+    } catch (err) {
+      setStatus(err.message, "error");
+    }
+  });
+
+  testBtn.addEventListener("click", async () => {
+    const payload = body();
+    setStatus("Sending a test email to " + (payload.recipients || "...") + "...");
+    try {
+      await send("/api/notifications/email/test", "POST", payload, testBtn);
+      setStatus("Test email sent. Check the inbox (and the spam folder). Remember to save.", "ok");
+    } catch (err) {
+      setStatus(err.message, "error");
+    }
+  });
+
+  fetch("/api/notifications/email", {cache: "no-store"})
+    .then(r => r.json())
+    .then(fill)
+    .catch(() => setStatus("Could not load the email settings.", "error"));
 })();
 
 // Sender PCs: saved per PC on the receiver (/api/sender-profiles)

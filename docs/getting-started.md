@@ -126,6 +126,15 @@ A loopback test still requires an HDMI output connected to a capture input:
 
 The sender and receiver share CPU/GPU resources, so this setup may be slower than two separate PCs. See [wiring and calibration](hardware-setup.md).
 
+## Get notified when a transfer completes
+
+Open **Settings → Notifications** on the receiver:
+
+- **Browser notification**: the browser asks for permission once. The notification appears while the Receive page is open, even in a background tab. Browsers only allow it on `https` or `localhost`, so open the receiver at `http://localhost:5000`. A page opened over plain `http` from another PC on the network cannot show it.
+- **Email**: enter your SMTP server (for example `smtp.gmail.com`, port 587, STARTTLS, with an app password), the sender address and one or more recipients. Click **Send test email**, then **Save email settings**. The receiver sends the email itself, so it also works with Auto receive and no browser open. The email gives the file name, size, duration, speed, SHA-256 result and save path.
+
+The SMTP password is kept in `notifications.json` in the state folder (`~/.hdmi-transfer` by default) and is never shown again by the web interface.
+
 ## Command-line usage
 
 Install the CLI extras in each relevant clone:
