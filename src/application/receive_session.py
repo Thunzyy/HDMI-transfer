@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Callable
 
 import numpy as np
 
@@ -12,6 +13,10 @@ from hdmi_transfer.application.preflight import is_preflight_start_result
 from hdmi_transfer.application.progress_estimate import (
     ProgressEstimator,
     fountain_droplets_needed,
+)
+from hdmi_transfer.application.segmented_receive import (
+    SegmentedReceive,
+    SegmentStorePort,
 )
 from hdmi_transfer.core.config import (
     DEFAULT_PROFILE,
@@ -41,6 +46,8 @@ class ReceiveSession:
         profile: ResolutionProfile | None = None,
         profile_name: str | None = None,
         progress_interval_s: float = 0.0,
+        segment_store: SegmentStorePort | None = None,
+        is_transfer_completed: Callable[[int], bool] | None = None,
     ) -> None:
         if not math.isfinite(progress_interval_s) or progress_interval_s < 0:
             raise ValueError("progress_interval_s must be finite and nonnegative")
@@ -53,6 +60,15 @@ class ReceiveSession:
         )
         self._sequential_protocol = get_protocol("sequential", profile=self.profile)
         self._fountain_protocol = get_protocol("fountain", profile=self.profile)
+        self._segmented_protocol = get_protocol("segmented", profile=self.profile)
+        # Without a store, v3 frames are not decoded at all.
+        self._segmented: SegmentedReceive | None = None
+        if segment_store is not None:
+            self._segmented = SegmentedReceive(
+                segment_store,
+                is_completed=is_transfer_completed or (lambda _id: False),
+                progress_due=lambda force: self._progress_due(force=force),
+            )
         self.detected_protocol: str | None = (
             mode if mode in {"sequential", "fountain"} else None
         )
@@ -74,6 +90,7 @@ class ReceiveSession:
         """Whether any transfer metadata or data has been accepted."""
         return bool(
             self._fountain_decoder is not None
+            or (self._segmented is not None and self._segmented.has_progress)
             or self._seq_saw_start
             or self._seq_saw_end
             or self._seq_received
@@ -118,6 +135,13 @@ class ReceiveSession:
                 self._sequential_protocol.decode_frame(sampled_grid),
             )
 
+        if self._segmented_allowed():
+            segmented_result = self._segmented_protocol.decode_frame(sampled_grid)
+            if segmented_result.is_valid:
+                return self.feed_frame_result("segmented", segmented_result)
+            if self.detected_protocol == "segmented":
+                return []
+
         if self.detected_protocol == "fountain" or self.mode == "fountain":
             return self.feed_frame_result(
                 "fountain",
@@ -148,14 +172,22 @@ class ReceiveSession:
         if protocol == "sequential" and is_preflight_start_result(result):
             return []
 
-        if self.mode in {"sequential", "fountain"} and protocol != self.mode:
+        if protocol == "segmented":
+            if not self._segmented_allowed() or result.segmented is None:
+                return []
+        elif self.mode in {"sequential", "fountain"} and protocol != self.mode:
             return []
 
         events: list[ReceiveEvent] = []
         if self._started_at is None:
             self._started_at = time.monotonic()
 
-        if self.detected_protocol is None:
+        # Fountain mode presets "fountain"; a v3 frame that arrives before any
+        # v2 data switches the session to segmented (_segmented_allowed).
+        switch_to_segmented = (
+            protocol == "segmented" and self.detected_protocol == "fountain"
+        )
+        if self.detected_protocol is None or switch_to_segmented:
             self.detected_protocol = protocol
             events.append(ReceiveEvent(
                 kind="status",
@@ -176,7 +208,33 @@ class ReceiveSession:
             events.extend(self._handle_fountain_result(result))
             return events
 
+        if protocol == "segmented":
+            assert self._segmented is not None and result.segmented is not None
+            segmented_events = self._segmented.feed(result.segmented)
+            if any(event.kind == "complete" for event in segmented_events):
+                self._completed = True
+            events.extend(segmented_events)
+            return events
+
         raise ValueError(f"Unsupported receive protocol: {protocol}")
+
+    def finalize_complete_partials(self) -> list[ReceiveEvent]:
+        """Finish segmented partials already complete on disk (see SegmentedReceive)."""
+        if self._completed or self._segmented is None:
+            return []
+        events = self._segmented.finalize_complete_partials()
+        if any(event.kind == "complete" for event in events):
+            self._completed = True
+        return events
+
+    def _segmented_allowed(self) -> bool:
+        """Whether v3 frames may be decoded in the current state."""
+        if self._segmented is None or self.mode not in {"fountain", "auto"}:
+            return False
+        if self.detected_protocol in {None, "segmented"}:
+            return True
+        # Fountain mode presets "fountain" before anything is received.
+        return self.detected_protocol == "fountain" and self._fountain_decoder is None
 
     def finalize_partial(self) -> ReceiveEvent | None:
         """Finalize a recoverable partial transfer when the adapter stops early."""

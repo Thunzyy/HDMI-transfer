@@ -45,6 +45,7 @@ def test_record_received_keeps_duration_and_speed(tmp_path) -> None:
         "protocol": "fountain",
         "systemPath": "C:/received_files/report.pdf",
         "timestamp": 1_700_000_000_000,
+        "transfer_id": None,
     }
 
 
@@ -116,3 +117,44 @@ def test_schema_uses_unique_filename_timestamp(tmp_path) -> None:
     with sqlite3.connect(path) as connection:
         tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert "transfers" in tables
+
+
+def test_completed_transfer_lookup_and_forget(tmp_path) -> None:
+    store = HistoryStore(tmp_path / "h.db")
+    row = store.record_received(_complete(transfer_id="00000000000000ff"))
+    assert store.is_completed_transfer(0xFF)
+    assert not store.is_completed_transfer(0xFE)
+    assert store.list()[0]["transfer_id"] == "00000000000000ff"
+    assert store.forget_transfer(row)
+    assert not store.is_completed_transfer(0xFF)
+    assert not store.forget_transfer(9999)
+
+
+def test_failed_transfer_is_not_completed(tmp_path) -> None:
+    store = HistoryStore(tmp_path / "h.db")
+    store.record_received(_complete(transfer_id="00000000000000ff", sha256_ok=False))
+    assert not store.is_completed_transfer(0xFF)
+
+
+def test_entries_without_transfer_id_keep_working(tmp_path) -> None:
+    store = HistoryStore(tmp_path / "h.db")
+    store.record_received(_complete())
+    assert store.list()[0]["transfer_id"] is None
+    assert not store.is_completed_transfer(0)
+
+
+def test_old_database_is_migrated(tmp_path) -> None:
+    path = tmp_path / "old.db"
+    connection = sqlite3.connect(path)
+    connection.execute(
+        "CREATE TABLE transfers (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL DEFAULT 'received',"
+        " filename TEXT NOT NULL, size INTEGER, duration_s REAL, speed_bps REAL, success INTEGER,"
+        " protocol TEXT, system_path TEXT, timestamp_ms INTEGER NOT NULL, UNIQUE (filename, timestamp_ms))"
+    )
+    connection.execute("INSERT INTO transfers (filename, timestamp_ms) VALUES ('old.bin', 1)")
+    connection.commit()
+    connection.close()
+    store = HistoryStore(path)
+    assert store.list()[0]["transfer_id"] is None
+    store.record_received(_complete(transfer_id="00000000000000ab"), timestamp_ms=2)
+    assert store.is_completed_transfer(0xAB)

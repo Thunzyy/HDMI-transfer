@@ -30,6 +30,7 @@ from hdmi_transfer.application.preflight import is_calibration_frame_valid, is_p
 from hdmi_transfer.adapters.calibration_store import CalibrationStore, calibration_key
 from hdmi_transfer.adapters.history_store import HistoryStore
 from hdmi_transfer.adapters.notifier import TransferNotifier
+from hdmi_transfer.adapters.segment_store import SegmentStore
 from hdmi_transfer.application.receive_geometry import (
     build_geometry_candidates,
     decode_with_sampling_fallbacks,
@@ -112,11 +113,19 @@ class ReceiverWorker(threading.Thread):
         calibrate_only: bool = False,
         on_calibrated: Callable[[int | None, int], None] | None = None,
         trial: bool = False,
+        segment_store: SegmentStore | None = None,
+        is_transfer_completed: Callable[[int], bool] | None = None,
     ) -> None:
         super().__init__(daemon=True)
         # Trial: a test payload sent by "Find best settings". It is decoded and
         # verified like a file, then dropped: no output file, no history entry.
         self._trial = bool(trial)
+        # Segmented (v3) transfers persist their segments under the output
+        # folder so a later receive resumes them. Trials stay on v2/Sequential.
+        self._segment_store: SegmentStore | None = (
+            None if self._trial else (segment_store or SegmentStore(output_dir))
+        )
+        self._is_transfer_completed = is_transfer_completed
         # True while receiving on a saved geometry without a calibration pattern.
         self._direct_start = False
         # Calibrate only: validate and save the HDMI geometry, report the
@@ -184,6 +193,13 @@ class ReceiverWorker(threading.Thread):
             "sender_profile_id": self._sender_profile_id,
             "matched_profile_id": None,
             "direct_ready": False,
+            # Segmented (v3) progress, filled by segmented events.
+            "transfer_id": None,
+            "segment_count": None,
+            "segments_done": None,
+            "next_missing_segment": None,
+            "current_segment": None,
+            "current_segment_percent": None,
         }
         # Latest frame for MJPEG preview stream
         self._preview_frame: bytes | None = None
@@ -225,9 +241,23 @@ class ReceiverWorker(threading.Thread):
                 except queue.Full:
                     pass
 
-    def _finish_file(self, data: dict, file_content: bytes) -> dict:
-        """Save a completed file (unless it repeats the last one) and publish ``complete``."""
+    def _finish_file(self, data: dict, file_content: bytes | None) -> dict:
+        """Save a completed file (unless it repeats the last one) and publish ``complete``.
+
+        A segmented transfer is already saved by the segment store: it brings
+        no ``file_content`` and is never a duplicate (the history check skips
+        completed transfer ids before they are received again).
+        """
         filename = str(data["filename"])
+        if data.get("segmented"):
+            self.completed_identity = (filename, int(data["size"]), str(data["sha256"]))
+            data["duplicate"] = False
+            data["trial"] = False
+            if not data.get("is_folder"):
+                data["download_url"] = f"/api/receive/download/{filename}"
+            self._publish("complete", data)
+            return data
+        assert file_content is not None
         identity = (filename, len(file_content), hashlib.sha256(file_content).hexdigest())
         self.completed_identity = identity
         data["duplicate"] = identity == self._skip_identity
@@ -346,6 +376,8 @@ class ReceiverWorker(threading.Thread):
     # -- main entry ------------------------------------------------------
 
     def run(self) -> None:
+        if self._finish_complete_partials():
+            return
         pending_targets = list(self._capture_targets)
 
         while pending_targets and not self._stop_event.is_set():
@@ -412,6 +444,25 @@ class ReceiverWorker(threading.Thread):
             finally:
                 with self._preview_condition:
                     self._preview_condition.notify_all()
+
+    def _finish_complete_partials(self) -> bool:
+        """Finalize segmented transfers that got every segment before a stop.
+
+        Without this, a receiver stopped between the last segment write and the
+        end of finalize leaves the data in ``.partial`` (a linked sender finds
+        nothing missing). Runs before the capture device opens; this worker then
+        ends like after any received file. Returns True when one was finished.
+        """
+        if (self._segment_store is None or self._calibrate_only
+                or self._mode == "sequential"):
+            return False
+        events = self._new_fountain_session().finalize_complete_partials()
+        for event in events:
+            if event.kind == "complete":
+                self._finish_file(dict(event.data), None)
+            else:
+                self._publish(event.kind, dict(event.data))
+        return any(event.kind == "complete" for event in events)
 
     def _receive_from(self, cap) -> bool:
         """Calibrate, then receive a file (or stop, in calibrate-only mode).
@@ -646,9 +697,35 @@ class ReceiverWorker(threading.Thread):
         self._publish("stopped", {"message": "Stopped by user", "frames_captured": frames_captured})
         return False
 
-    def _run_fountain(self, cap: CaptureSource) -> None:
+    def _new_fountain_session(self) -> ReceiveSession:
+        """A fresh session per receive run: ids it ignored after an error are retried."""
+        return ReceiveSession(
+            mode="fountain", profile=self._profile, progress_interval_s=0.2,
+            segment_store=self._segment_store,
+            is_transfer_completed=self._is_transfer_completed,
+        )
+
+    def _fountain_decoder(self, session: ReceiveSession):
+        """Decode v3 (segmented) first, then v2, unless the session already chose one."""
         protocol = get_protocol("fountain", profile=self._profile)
-        session = ReceiveSession(mode="fountain", profile=self._profile, progress_interval_s=0.2)
+        segmented = (
+            get_protocol("segmented", profile=self._profile)
+            if self._segment_store is not None else None
+        )
+
+        def decode(sampled):
+            v2_running = session.detected_protocol == "fountain" and session.has_progress
+            if segmented is not None and not v2_running:
+                result = segmented.decode_frame(sampled)
+                if result.is_valid or session.detected_protocol == "segmented":
+                    return result
+            return protocol.decode_frame(sampled)
+
+        return decode
+
+    def _run_fountain(self, cap: CaptureSource) -> None:
+        session = self._new_fountain_session()
+        decode_frame = self._fountain_decoder(session)
         frames_captured = 0
         low_signal_streak = 0
         low_signal_since: float | None = None
@@ -701,7 +778,7 @@ class ReceiverWorker(threading.Thread):
             result, geometry_cursor, _ = self._decode_with_sampling_fallbacks(
                 frame,
                 self._profile,
-                protocol.decode_frame,
+                decode_frame,
                 geometry_candidates,
                 geometry_cursor,
             )
@@ -731,7 +808,8 @@ class ReceiverWorker(threading.Thread):
             low_signal_streak = 0
             low_signal_since = None
             self._awaiting_payload = False
-            events = session.feed_frame_result("fountain", result)
+            protocol_name = "segmented" if result.segmented is not None else "fountain"
+            events = session.feed_frame_result(protocol_name, result)
             for event in events:
                 data = dict(event.data)
                 data["frames_captured"] = frames_captured
@@ -744,7 +822,8 @@ class ReceiverWorker(threading.Thread):
                     self._publish("progress", data)
                     continue
 
-                self._finish_file(data, bytes(data.pop("file_content")))
+                file_content = data.pop("file_content", None)
+                self._finish_file(data, None if file_content is None else bytes(file_content))
                 return
 
         self._publish("stopped", {
@@ -849,7 +928,7 @@ class ReceiverWorker(threading.Thread):
     def _run_auto(self, cap: CaptureSource) -> None:
         selected_bpc = int(self._profile.bits_per_channel)
         candidate_bpcs = [selected_bpc] + [b for b in (1, 2, 3) if b != selected_bpc]
-        probe_candidates: list[tuple[int, ResolutionProfile, object, object]] = []
+        probe_candidates: list[tuple[int, ResolutionProfile, object, object, object]] = []
         for bpc in candidate_bpcs:
             profile = (
                 self._profile
@@ -861,6 +940,8 @@ class ReceiverWorker(threading.Thread):
                 profile,
                 get_protocol("sequential", profile=profile),
                 get_protocol("fountain", profile=profile),
+                get_protocol("segmented", profile=profile)
+                if self._segment_store is not None else None,
             ))
         geometry_candidates = self._build_geometry_candidates(self._profile)
         geometry_cursor = 0
@@ -907,7 +988,7 @@ class ReceiverWorker(threading.Thread):
                         "message": "Signal restored. Auto-detecting protocol and bpc...",
                     })
 
-            for bpc, profile, seq, fount in probe_candidates:
+            for bpc, profile, seq, fount, segmented in probe_candidates:
                 detected = [None]
 
                 def decode_sample(sampled):
@@ -915,6 +996,11 @@ class ReceiverWorker(threading.Thread):
                     if sequential.is_valid and not is_preflight_start_result(sequential):
                         detected[0] = "sequential"
                         return sequential
+                    if segmented is not None:
+                        v3 = segmented.decode_frame(sampled)
+                        if v3.is_valid:
+                            detected[0] = "segmented"
+                            return v3
                     fountain = fount.decode_frame(sampled)
                     if fountain.is_valid:
                         detected[0] = "fountain"
@@ -939,7 +1025,7 @@ class ReceiverWorker(threading.Thread):
                 replay = _FirstFrameCapture(raw_frame, cap)
                 if protocol_name == "sequential":
                     self._run_sequential(replay)
-                else:
+                else:  # Fountain v2 and segmented v3 share the fountain loop.
                     self._run_fountain(replay)
                 return
 

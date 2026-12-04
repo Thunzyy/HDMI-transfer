@@ -76,6 +76,115 @@ def test_loopback(tmp_path):
     assert decoded_data[:file_size] == file_data
 
 
+def test_loopback_segmented_folder_with_interruption(tmp_path):
+    """v3 folder transfer interrupted after one segment, resumed by a new session."""
+    from pathlib import Path
+
+    from hdmi_transfer.adapters.segment_store import SegmentStore
+    from hdmi_transfer.application.receive_session import ReceiveSession
+    from hdmi_transfer.core.config import PROFILES
+    from hdmi_transfer.core.file_handling.stream_manifest import ManifestEntry, encode_manifest
+    from hdmi_transfer.core.protocols.segmented import SegmentedProtocol, SegmentedStreamEncoder
+
+    profile = PROFILES["balanced"]
+    files = {
+        "pack/a.bin": b"\x01",
+        "pack/b.bin": os.urandom(6000),
+        "pack/sub/c.bin": os.urandom(4096),
+    }
+    dirs = ["pack/empty"]
+    entries = [ManifestEntry(p, "file", len(d), 1_700_000_000_000) for p, d in files.items()]
+    entries += [ManifestEntry(d, "dir", 0, 1_700_000_000_000) for d in dirs]
+    manifest = encode_manifest(entries)
+    stream = manifest + b"".join(files[p] for p in sorted(files, key=lambda p: p.encode()))
+
+    proto = SegmentedProtocol(profile)
+    enc = SegmentedStreamEncoder(stream, "pack", proto.payload_size, 2048,
+                                 manifest_size=len(manifest))
+    assert enc.segment_count >= 4
+    frame_size = profile.bits_per_frame // 8
+
+    def grids(segments):
+        for index in segments:
+            for raw in enc.iter_segment_frames(index, 3, frame_size):
+                img = proto.encode_frame(b"", 0, 0, frame=raw)
+                yield sample_frame(img, profile.rows, profile.cols, profile.block_size)
+
+    out = tmp_path / "out"
+    first = ReceiveSession(mode="auto", profile=profile, segment_store=SegmentStore(out))
+    events = []
+    for grid in grids([0]):
+        events += first.feed_sampled_grid(grid)
+    assert first.detected_protocol == "segmented"
+    assert not any(e.kind == "complete" for e in events)
+    partial = SegmentStore(out).find(enc.header.transfer_id)
+    assert partial is not None and partial.done == frozenset({0})
+    del first  # receiver stopped: only the on-disk partial survives
+
+    second = ReceiveSession(mode="fountain", profile=profile, segment_store=SegmentStore(out))
+    events = []
+    for grid in grids(range(1, enc.segment_count)):
+        events += second.feed_sampled_grid(grid)
+    complete = [e for e in events if e.kind == "complete"]
+    assert len(complete) == 1
+    data = complete[0].data
+    assert data["is_folder"] is True and data["file_count"] == len(files)
+    root = Path(data["save_path"])
+    assert root == out / "pack"
+    received = {
+        p.relative_to(out).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()
+    }
+    assert received == files
+    assert sorted(
+        p.relative_to(out).as_posix() for p in root.rglob("*") if p.is_dir()
+    ) == ["pack/empty", "pack/sub"]
+    assert not any((out / ".partial").iterdir())
+
+
+def test_loopback_js_built_frames_decode_into_segment_store(tmp_path):
+    """Frames built by the browser sender (Node) are rendered by Python and received end to end."""
+    from pathlib import Path
+
+    from hdmi_transfer.adapters.segment_store import SegmentStore
+    from hdmi_transfer.application.receive_session import ReceiveSession
+    from hdmi_transfer.core.config import PROFILES
+    from hdmi_transfer.core.protocols.segmented import SegmentedProtocol
+    from tests.test_segments_js_contract import _run_node
+
+    profile = PROFILES["balanced"]
+    proto = SegmentedProtocol(profile)
+    frame_size = profile.bits_per_frame // 8
+    files = {
+        "pack/a.bin": os.urandom(2500),
+        "pack/b.bin": os.urandom(3000),
+        "pack/sub/c.bin": os.urandom(900),
+    }
+    layout = [(p, d, 1_700_000_000_000) for p, d in files.items()]
+    layout.append(("pack/empty", None, 1_700_000_000_000))
+    got = _run_node(layout, proto.payload_size, 2048, frame_size, "pack",
+                    indices=[0, 1, 2, 3], count=12)
+    assert got["segment_count"] == 4
+
+    out = tmp_path / "out"
+    session = ReceiveSession(mode="auto", profile=profile, segment_store=SegmentStore(out))
+    events = []
+    for index in ("0", "1", "2", "3"):
+        for raw_hex in got["raw"][index]:
+            img = proto.encode_frame(b"", 0, 0, frame=bytes.fromhex(raw_hex))
+            grid = sample_frame(img, profile.rows, profile.cols, profile.block_size)
+            events += session.feed_sampled_grid(grid)
+    assert session.detected_protocol == "segmented"
+    complete = [e for e in events if e.kind == "complete"]
+    assert len(complete) == 1
+    root = Path(complete[0].data["save_path"])
+    assert root == out / "pack"
+    received = {
+        p.relative_to(out).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()
+    }
+    assert received == files
+    assert (root / "empty").is_dir()
+
+
 # ---------------------------------------------------------------------------
 # Hardware loopback helpers
 # ---------------------------------------------------------------------------

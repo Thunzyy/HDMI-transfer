@@ -21,7 +21,10 @@ from hdmi_transfer.application.preflight import (
     PREFLIGHT_TOTAL_FRAMES,
 )
 from hdmi_transfer.core.config import FRAME_TYPE_DATA, FRAME_TYPE_END, FRAME_TYPE_START
-from hdmi_transfer.domain.protocol_manifest import get_protocol_manifest
+from hdmi_transfer.domain.protocol_manifest import (
+    SEG_WRAP_PREFIX_LEN,
+    get_protocol_manifest,
+)
 from hdmi_transfer.domain.transfer_defaults import (
     DEFAULT_BITS_PER_CHANNEL,
     DEFAULT_MODE,
@@ -48,6 +51,16 @@ def render_protocol_javascript() -> str:
         f"const FOUNTAIN_MAGIC = 0x{manifest.fountain.current_magic:04X};",
         f"const FOUNTAIN_HEADER_PRE_CRC = {manifest.fountain.header_pre_crc};",
         f"const FOUNTAIN_HEADER_LEN = {manifest.fountain.header_size};",
+        f"const SEGMENTED_MAGIC = 0x{manifest.segmented.magic:04X};",
+        f"const SEG_DATA_HEADER_PRE_CRC = {manifest.segmented.data_header_pre_crc};",
+        f"const SEG_DATA_HEADER_LEN = {manifest.segmented.data_header_size};",
+        f"const SEG_HEADER_FRAME_PRE_CRC = {manifest.segmented.header_frame_pre_crc};",
+        f"const SEG_KIND_DATA = {manifest.segmented.kind_data};",
+        f"const SEG_KIND_HEADER = {manifest.segmented.kind_header};",
+        f"const SEG_DEFAULT_SEGMENT_SIZE = {manifest.segmented.default_segment_size};",
+        f"const SEG_MAX_CHUNKS = {manifest.segmented.max_chunks};",
+        f"const SEG_HEADER_INTERVAL_FRAMES = {manifest.segmented.header_interval_frames};",
+        f"const SEG_WRAP_PREFIX_LEN = {SEG_WRAP_PREFIX_LEN};",
         "",
         f"const SEQ_MAGIC = 0x{manifest.sequential.magic:04X};",
         f"const SEQ_HEADER_PRE_CRC = {manifest.sequential.header_pre_crc};",
@@ -97,7 +110,12 @@ def render_sender_script_body() -> str:
     app_js = _read_asset_text("app.js").strip()
     calibration_js = _read_asset_text("calibration.js").strip()
     archive_js = _read_asset_text("archive.js").strip()
-    return f"{protocol_js}\n\n{calibration_js}\n\n{archive_js}\n\n{app_js}\n"
+    segments_js = _read_asset_text("segments.js").strip()
+    segmented_sender_js = _read_asset_text("segmented_sender.js").strip()
+    return (
+        f"{protocol_js}\n\n{calibration_js}\n\n{archive_js}\n\n"
+        f"{segments_js}\n\n{segmented_sender_js}\n\n{app_js}\n"
+    )
 
 
 def render_sender_html() -> str:

@@ -31,6 +31,7 @@ def test_receive_file_api_reports_and_deletes_output_file(output_dir, monkeypatc
     assert info.json == {
         "exists": True,
         "filename": "artifact.bin",
+        "is_dir": False,
         "size": 5,
         "system_path": str(output_file.resolve()),
     }
@@ -77,12 +78,14 @@ def test_receive_files_lists_output_directory_contents(output_dir, monkeypatch):
     assert listed.json == [
         {
             "filename": "a.bin",
+            "is_dir": False,
             "modified_ms": int(older.stat().st_mtime * 1000),
             "size": 2,
             "system_path": str(older.resolve()),
         },
         {
             "filename": "b.bin",
+            "is_dir": False,
             "modified_ms": int(newer.stat().st_mtime * 1000),
             "size": 3,
             "system_path": str(newer.resolve()),
@@ -177,3 +180,63 @@ def test_reveal_in_file_manager_uses_windows_select_form(output_dir, monkeypatch
         "/select,",
         str(output_file.resolve()),
     ]]
+
+
+# -- received folders -------------------------------------------------------------
+
+def _folder(output_dir):
+    folder = output_dir / "photos"
+    (folder / "nested").mkdir(parents=True)
+    (folder / "a.jpg").write_bytes(b"a" * 10)
+    (folder / "nested" / "b.jpg").write_bytes(b"b" * 5)
+    (folder / "empty").mkdir()
+    return folder
+
+
+def test_receive_files_lists_folders_with_their_size_but_not_partials(output_dir):
+    app = server.create_app(output_dir=str(output_dir), runtime=False)
+    folder = _folder(output_dir)
+    (output_dir / ".partial" / "0123456789abcdef").mkdir(parents=True)
+    (output_dir / "c.bin").write_bytes(b"c")
+
+    listed = app.test_client().get("/api/receive/files").json
+    assert [item["filename"] for item in listed] == ["c.bin", "photos"]
+    photos = listed[1]
+    assert photos["is_dir"] is True and photos["size"] == 15
+    assert photos["system_path"] == str(folder.resolve())
+    assert photos["modified_ms"] == int(folder.stat().st_mtime * 1000)
+
+
+def test_folder_info_reveal_and_recursive_delete(output_dir, monkeypatch):
+    app = server.create_app(output_dir=str(output_dir), runtime=False)
+    client = app.test_client()
+    folder = _folder(output_dir)
+
+    info = client.get("/api/receive/file/photos").json
+    assert info == {"exists": True, "filename": "photos", "is_dir": True, "size": 15,
+                    "system_path": str(folder.resolve())}
+
+    calls = []
+    monkeypatch.setattr(routes_files, "_reveal_in_file_manager",
+                        lambda path: calls.append(path) or ("file", path))
+    revealed = client.post("/api/receive/file/photos/reveal")
+    assert revealed.status_code == 200 and revealed.json["exists"] is True
+    assert calls == [str(folder.resolve())]
+
+    assert client.get("/api/receive/download/photos").status_code == 404
+    deleted = client.delete("/api/receive/file/photos")
+    assert deleted.status_code == 200 and deleted.json["status"] == "deleted"
+    assert not folder.exists() and output_dir.exists()
+
+
+@pytest.mark.parametrize("name", [".partial", "..", "."])
+def test_delete_refuses_partials_and_the_output_folder_itself(output_dir, name):
+    app = server.create_app(output_dir=str(output_dir), runtime=False)
+    partial = output_dir / ".partial" / "0123456789abcdef"
+    partial.mkdir(parents=True)
+    (partial / "state.json").write_text("{}")
+
+    response = app.test_client().delete("/api/receive/file/" + name)
+    assert response.status_code in (400, 404)
+    assert (partial / "state.json").exists() and output_dir.exists()
+    assert app.test_client().get("/api/receive/file/" + name).json["exists"] is False

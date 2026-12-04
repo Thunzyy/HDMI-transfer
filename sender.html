@@ -89,6 +89,7 @@ button:disabled,select:disabled{cursor:not-allowed}
 .file-name{font-size:14px;font-weight:600;color:var(--fg);overflow-wrap:anywhere}
 .file-meta{font-size:12px;color:var(--fg-lighter);margin-top:3px;display:flex;gap:12px;font-family:var(--font-mono)}
 .file-meta span{display:flex;align-items:center;gap:4px}
+.file-meta span[hidden]{display:none}
 .change-btn{
   position:relative;flex-shrink:0;margin-left:auto;
   display:inline-flex;align-items:center;height:30px;padding:0 12px;border-radius:var(--radius);
@@ -135,6 +136,12 @@ button:disabled,select:disabled{cursor:not-allowed}
 #stopBtn:hover:not(:disabled){background:var(--red-dim);border-color:var(--red)}
 #stopBtn:disabled{opacity:.35}
 #stopBtn svg{width:14px;height:14px;fill:currentColor}
+/* Offline resume: where a segmented transfer starts */
+.start-at{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--fg-light);margin-top:-6px}
+.start-at[hidden]{display:none}
+.start-at .side-input{width:84px}
+.start-at-hint{font-size:12px;color:var(--fg-lighter);font-family:var(--font-mono)}
+.start-at-hint[hidden]{display:none}
 .shortcut-hint{text-align:center;font-size:12px;color:var(--fg-lighter);margin-top:-6px}
 .shortcut-hint kbd{
   display:inline-flex;align-items:center;height:18px;padding:0 5px;border-radius:var(--radius-sm);
@@ -345,7 +352,7 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
       </div>
       <div class="dz-title">Drop files or a folder to send</div>
-      <div class="dz-hint">Click anywhere to browse files. Folders and multiple files are zipped.</div>
+      <div class="dz-hint">Click anywhere to browse files, or drop a whole folder.</div>
       <div class="change-btn">
         Choose folder
         <input type="file" id="folderInput" webkitdirectory aria-label="Choose a folder to send"/>
@@ -360,6 +367,7 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
           <div class="file-name" id="fileName">--</div>
           <div class="file-meta">
             <span id="fileSize">--</span>
+            <span id="fileCount" hidden></span>
             <span id="fileChunks">--</span>
           </div>
         </div>
@@ -388,6 +396,11 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
     <button id="stopBtn" type="button" disabled aria-label="Stop transmission" title="Stop transmission">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>
     </button>
+  </div>
+  <div class="start-at" id="startAtRow" hidden>
+    <label for="startSegment">Start at segment</label>
+    <input type="number" class="side-input" id="startSegment" min="1" step="1" value="1"/>
+    <span class="start-at-hint" id="lastSentHint" hidden></span>
   </div>
   <div class="shortcut-hint"><kbd>Space</kbd> start or stop &middot; <kbd>Esc</kbd> cancel</div>
   <div class="calibration-controls">
@@ -547,6 +560,8 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
     <h2 class="side-section-title" id="sessionTitle">Session <span class="session-status dim" id="statusLabel">Idle</span></h2>
     <div class="m-row"><span class="m-label">Frames</span><span class="m-value" id="headerFrames">0</span></div>
     <div class="m-row"><span class="m-label">Chunks</span><span class="m-value" id="headerK">--</span></div>
+    <div class="m-row" id="segmentRow" hidden><span class="m-label">Segment</span><span class="m-value" id="headerSegment">--</span></div>
+    <div class="m-row" id="etaRow" hidden><span class="m-label">ETA</span><span class="m-value" id="headerEta">--</span></div>
     <div class="m-row"><span class="m-label">Elapsed</span><span class="m-value" id="headerTime">00:00</span></div>
     <div class="m-row"><span class="m-label">FPS</span><span class="m-value" id="headerFps">--</span></div>
   </section>
@@ -562,6 +577,8 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
   <span>FPS: <span class="hv" id="hudFps">--</span></span>
   <span>Frames: <span class="hv" id="hudFrames">0</span></span>
   <span>K: <span class="hv" id="hudK">0</span></span>
+  <span><span class="hv" id="hudSegment"></span></span>
+  <span>ETA: <span class="hv" id="hudEta">--</span></span>
   <span><span class="hv" id="hudTime">00:00</span></span>
 </div>
 
@@ -574,6 +591,16 @@ const DEFAULT_TRANSFER_BPC = 2;
 const FOUNTAIN_MAGIC = 0xF0C1;
 const FOUNTAIN_HEADER_PRE_CRC = 12;
 const FOUNTAIN_HEADER_LEN = 16;
+const SEGMENTED_MAGIC = 0x5E67;
+const SEG_DATA_HEADER_PRE_CRC = 29;
+const SEG_DATA_HEADER_LEN = 33;
+const SEG_HEADER_FRAME_PRE_CRC = 33;
+const SEG_KIND_DATA = 1;
+const SEG_KIND_HEADER = 2;
+const SEG_DEFAULT_SEGMENT_SIZE = 33554432;
+const SEG_MAX_CHUNKS = 60000;
+const SEG_HEADER_INTERVAL_FRAMES = 60;
+const SEG_WRAP_PREFIX_LEN = 36;
 
 const SEQ_MAGIC = 0xDA7A;
 const SEQ_HEADER_PRE_CRC = 13;
@@ -762,6 +789,293 @@ const zipArchive = (() => {
   return { build, collectDropped, fromFileList };
 })();
 
+// Segmented (v3) sender: stream manifest, segment reading, transfer id and frame builders.
+// Byte-for-byte mirror of core/file_handling/stream_manifest.py and core/protocols/segmented.py.
+// Relies on crc32, computeSHA256, createPRNG, robustSolitonCdf and sampleDegree from app.js.
+// No DOM access.
+
+const segmentsUtf8 = new TextEncoder();
+const SEG_MANIFEST_VERSION = 1;
+const SEG_MAX_PATH_BYTES = 1024;
+const SEG_MAX_NAME_BYTES = 1024;
+const SEG_FORBIDDEN_CHARS = '<>:"|?*';
+const SEG_RESERVED_NAMES = new Set(["CON", "PRN", "AUX", "NUL"]);
+for (let i = 1; i <= 9; i++) { SEG_RESERVED_NAMES.add(`COM${i}`); SEG_RESERVED_NAMES.add(`LPT${i}`); }
+
+function segmentsCompareBytes(a, b) {
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i++) if (a[i] !== b[i]) return a[i] - b[i];
+  return a.length - b.length;
+}
+
+function segmentsValidatePath(path) {
+  if (!path) throw new Error("empty path");
+  if (path[0] === "/" || path[0] === "\\") throw new Error(`absolute path: ${path}`);
+  if (path.includes(":")) throw new Error(`drive or stream marker in path: ${path}`);
+  if (path.includes("\\")) throw new Error(`backslash in path: ${path}`);
+  if (segmentsUtf8.encode(path).length > SEG_MAX_PATH_BYTES) throw new Error("path longer than 1024 bytes");
+  for (const part of path.split("/")) {
+    if (part === "" || part === "." || part === "..") throw new Error(`bad path component in ${path}`);
+    for (const c of part) {
+      const code = c.codePointAt(0);
+      if (SEG_FORBIDDEN_CHARS.includes(c) || code < 32 || code === 127) throw new Error(`forbidden character in ${path}`);
+    }
+    if (part.endsWith(".") || part.endsWith(" ")) throw new Error(`trailing dot or space in ${path}`);
+    if (SEG_RESERVED_NAMES.has(part.split(".")[0].toUpperCase())) throw new Error(`reserved device name in ${path}`);
+  }
+}
+
+function segmentsRootName(entries) {
+  if (entries.length === 1 && entries[0].kind === "file" && !entries[0].path.includes("/")) return entries[0].path;
+  const first = entries.map((e) => e.path.split("/")[0]);
+  const shared = first.length > 0 && first.every((c) => c === first[0]);
+  if (shared && (entries.length > 1 || entries.some((e) => e.path.includes("/")))) return first[0];
+  return "files";
+}
+
+function buildStreamManifest(items) {
+  const prepared = items.map((item) => {
+    segmentsValidatePath(item.path);
+    const isDir = !!item.isDir;
+    const raw = segmentsUtf8.encode(item.path);
+    const size = isDir ? 0 : item.file.size;
+    const lastModified = Math.max(0, Math.floor(item.lastModified ?? (item.file && item.file.lastModified) ?? 0));
+    return { path: item.path, raw, kind: isDir ? "dir" : "file", size, lastModified, file: isDir ? null : item.file, offset: null };
+  });
+  prepared.sort((a, b) => segmentsCompareBytes(a.raw, b.raw));
+
+  const seen = new Set();
+  const files = new Set();
+  for (const e of prepared) {
+    const key = e.path.toLowerCase();
+    if (seen.has(key)) throw new Error(`duplicate path (case-insensitive): ${e.path}`);
+    seen.add(key);
+    if (e.kind === "file") files.add(key);
+  }
+  for (const e of prepared) {
+    const parts = e.path.toLowerCase().split("/");
+    for (let i = 1; i < parts.length; i++) {
+      if (files.has(parts.slice(0, i).join("/"))) throw new Error(`${e.path} lies inside a file entry`);
+    }
+  }
+
+  let manifestSize = 5;
+  for (const e of prepared) manifestSize += 3 + e.raw.length + 16;
+  const bytes = new Uint8Array(manifestSize);
+  const view = new DataView(bytes.buffer);
+  view.setUint8(0, SEG_MANIFEST_VERSION);
+  view.setUint32(1, prepared.length, false);
+  let pos = 5;
+  for (const e of prepared) {
+    view.setUint8(pos, e.kind === "file" ? 1 : 2);
+    view.setUint16(pos + 1, e.raw.length, false);
+    bytes.set(e.raw, pos + 3);
+    pos += 3 + e.raw.length;
+    view.setBigUint64(pos, BigInt(e.size), false);
+    view.setBigUint64(pos + 8, BigInt(e.lastModified), false);
+    pos += 16;
+  }
+
+  let offset = manifestSize;
+  const entries = prepared.map((e) => {
+    const entry = { path: e.path, kind: e.kind, size: e.size, lastModified: e.lastModified, file: e.file, offset: null };
+    if (e.kind === "file") { entry.offset = offset; offset += e.size; }
+    return entry;
+  });
+  return { bytes, entries, manifestSize, totalSize: offset, rootName: segmentsRootName(entries) };
+}
+
+// `limit` lowers the default 32 MiB, e.g. for tests over slow capture links.
+function planSegmentSize(payloadSize, limit = SEG_DEFAULT_SEGMENT_SIZE) {
+  return Math.min(limit, SEG_DEFAULT_SEGMENT_SIZE, SEG_MAX_CHUNKS * payloadSize - SEG_WRAP_PREFIX_LEN);
+}
+
+function segmentCount(totalSize, segmentSize) {
+  return Math.max(1, Math.ceil(totalSize / segmentSize));
+}
+
+// Stream bytes [start, end): manifest prefix, then only the covered slice of each file.
+async function readStreamRange(stream, start, end) {
+  const out = new Uint8Array(Math.max(0, end - start));
+  if (end > start && start < stream.manifestSize) {
+    const hi = Math.min(end, stream.manifestSize);
+    out.set(stream.bytes.subarray(start, hi), 0);
+  }
+  for (const e of stream.entries) {
+    if (e.kind !== "file" || e.size === 0) continue;
+    const fileStart = e.offset, fileEnd = e.offset + e.size;
+    if (fileStart >= end) break;
+    const lo = Math.max(start, fileStart), hi = Math.min(end, fileEnd);
+    if (lo >= hi) continue;
+    const part = new Uint8Array(await e.file.slice(lo - fileStart, hi - fileStart).arrayBuffer());
+    if (part.length !== hi - lo) throw new Error(`short read from ${e.path}`);
+    out.set(part, lo - start);
+  }
+  return out;
+}
+
+function wrapSegment(content, sha256) {
+  const wrapped = new Uint8Array(SEG_WRAP_PREFIX_LEN + content.length);
+  new DataView(wrapped.buffer).setUint32(0, content.length, false);
+  wrapped.set(sha256, 4);
+  wrapped.set(content, SEG_WRAP_PREFIX_LEN);
+  return wrapped;
+}
+
+// First droplet seed of a segment's pass (0-based). An offline sender loops over the
+// segments; each later pass starts past the seeds already sent so the receiver gets
+// new droplets that add up with the earlier ones. Pass 0 starts at 1. Seeds are u32
+// and never 0.
+function segmentFirstSeed(pass, target) {
+  return ((pass * target + 1) % 0x100000000) || 1;
+}
+
+function segmentChunks(wrapped, payloadSize) {
+  const K = Math.max(1, Math.ceil(wrapped.length / payloadSize));
+  const padded = new Uint8Array(K * payloadSize);
+  padded.set(wrapped);
+  const chunks = new Array(K);
+  for (let i = 0; i < K; i++) chunks[i] = padded.subarray(i * payloadSize, (i + 1) * payloadSize);
+  return { K, chunks };
+}
+
+async function computeTransferId(manifestBytes, segment0Sha) {
+  const input = new Uint8Array(manifestBytes.length + segment0Sha.length);
+  input.set(manifestBytes, 0);
+  input.set(segment0Sha, manifestBytes.length);
+  const digest = await computeSHA256(input);
+  let id = 0n;
+  for (let i = 0; i < 8; i++) id = (id << 8n) | BigInt(digest[i]);
+  return { id, hex: id.toString(16).padStart(16, "0") };
+}
+
+let segmentsCdfK = 0;
+let segmentsCdf = null;
+function segmentsChooseIndices(seed, K) {
+  if (segmentsCdfK !== K) { segmentsCdf = robustSolitonCdf(K); segmentsCdfK = K; }
+  const next = createPRNG(seed);
+  const degree = Math.min(sampleDegree(segmentsCdf, next() / 0x100000000), K);
+  const indices = new Set();
+  while (indices.size < degree) indices.add(next() % K);
+  return indices;
+}
+
+function buildSegmentedDroplet(chunks, seed) {
+  const payload = new Uint8Array(chunks[0].length);
+  for (const idx of segmentsChooseIndices(seed, chunks.length)) {
+    const chunk = chunks[idx];
+    for (let i = 0; i < payload.length; i++) payload[i] ^= chunk[i];
+  }
+  return payload;
+}
+
+function segmentsFrameCrc(pre, tail) {
+  const joined = new Uint8Array(pre.length + tail.length);
+  joined.set(pre, 0);
+  joined.set(tail, pre.length);
+  return crc32(joined);
+}
+
+function buildSegmentedDataFrame(frameSize, meta, payload) {
+  if (SEG_DATA_HEADER_LEN + payload.length > frameSize) throw new Error("frame too small for payload");
+  const frame = new Uint8Array(frameSize);
+  const view = new DataView(frame.buffer);
+  view.setUint16(0, SEGMENTED_MAGIC, false);
+  view.setUint8(2, SEG_KIND_DATA);
+  view.setBigUint64(3, BigInt(meta.transferId), false);
+  view.setUint32(11, meta.segmentIndex, false);
+  view.setUint32(15, meta.segmentCount, false);
+  view.setUint32(19, meta.segmentSize, false);
+  view.setUint32(23, meta.seed, false);
+  view.setUint16(27, meta.K, false);
+  view.setUint32(SEG_DATA_HEADER_PRE_CRC, segmentsFrameCrc(frame.subarray(0, SEG_DATA_HEADER_PRE_CRC), payload), false);
+  frame.set(payload, SEG_DATA_HEADER_LEN);
+  return frame;
+}
+
+function buildSegmentedHeaderFrame(frameSize, h) {
+  const name = segmentsUtf8.encode(h.name);
+  if (name.length > SEG_MAX_NAME_BYTES) throw new Error("transfer name exceeds 1024 UTF-8 bytes");
+  if (SEG_HEADER_FRAME_PRE_CRC + name.length + 4 > frameSize) throw new Error("frame too small for header");
+  const frame = new Uint8Array(frameSize);
+  const view = new DataView(frame.buffer);
+  view.setUint16(0, SEGMENTED_MAGIC, false);
+  view.setUint8(2, SEG_KIND_HEADER);
+  view.setBigUint64(3, BigInt(h.transferId), false);
+  view.setBigUint64(11, BigInt(h.totalSize), false);
+  view.setUint32(19, h.manifestSize, false);
+  view.setUint32(23, h.segmentSize, false);
+  view.setUint32(27, h.segmentCount, false);
+  view.setUint16(31, name.length, false);
+  frame.set(name, SEG_HEADER_FRAME_PRE_CRC);
+  const crc = segmentsFrameCrc(frame.subarray(0, SEG_HEADER_FRAME_PRE_CRC), name);
+  view.setUint32(SEG_HEADER_FRAME_PRE_CRC + name.length, crc, false);
+  return frame;
+}
+
+// Segmented (v3) sending plan: transfer identity, segment order and segment reads.
+// Builds on segments.js; the render loop and UI that use it live in app.js. No DOM access.
+
+// Reads segment 0 only: the transfer id needs its SHA-256, never the whole stream.
+async function planSegmentedTransfer(stream, payloadSize, segmentSizeLimit = SEG_DEFAULT_SEGMENT_SIZE) {
+  const segmentSize = planSegmentSize(payloadSize, segmentSizeLimit);
+  const count = segmentCount(stream.totalSize, segmentSize);
+  const segment0 = await readStreamRange(stream, 0, Math.min(segmentSize, stream.totalSize));
+  const { id, hex } = await computeTransferId(stream.bytes, await computeSHA256(segment0));
+  return {
+    id, hex, segmentSize, segmentCount: count,
+    header: {
+      transferId: id, totalSize: stream.totalSize, manifestSize: stream.manifestSize,
+      segmentSize, segmentCount: count, name: stream.rootName,
+    },
+  };
+}
+
+// Segments holding manifest bytes: the receiver needs them before it can place anything.
+function manifestSegmentIndices(manifestSize, segmentSize) {
+  const last = Math.floor(Math.max(0, manifestSize - 1) / segmentSize);
+  return Array.from({ length: last + 1 }, (_, i) => i);
+}
+
+// Offline: manifest segments, then startSegment (1-based) to the end, then the ones before it.
+function offlineSegmentQueue(count, manifestIndices, startSegment) {
+  const start = Math.min(Math.max(1, Math.floor(startSegment) || 1), count) - 1;
+  const queue = [...manifestIndices];
+  const skip = new Set(manifestIndices);
+  for (let i = start; i < count; i++) if (!skip.has(i)) queue.push(i);
+  for (let i = 0; i < start; i++) if (!skip.has(i)) queue.push(i);
+  return queue;
+}
+
+// Linked: only what the receiver lacks, missing manifest segments first. `missingRanges`
+// is null when the receiver does not know the transfer: then everything is missing.
+function linkedSegmentQueue(count, manifestIndices, missingRanges) {
+  if (missingRanges === null) return Array.from({ length: count }, (_, i) => i);
+  const missing = new Set();
+  for (const [first, last] of missingRanges) {
+    for (let i = Math.max(0, first); i <= Math.min(last, count - 1); i++) missing.add(i);
+  }
+  const queue = manifestIndices.filter((i) => missing.has(i));
+  const manifest = new Set(manifestIndices);
+  for (let i = 0; i < count; i++) if (missing.has(i) && !manifest.has(i)) queue.push(i);
+  return queue;
+}
+
+// Reads, hashes and wraps one segment, ready to be cut into chunks.
+async function readWrappedSegment(stream, transfer, index) {
+  const start = index * transfer.segmentSize;
+  const end = Math.min(start + transfer.segmentSize, stream.totalSize);
+  const content = await readStreamRange(stream, start, end);
+  return { index, wrapped: wrapSegment(content, await computeSHA256(content)) };
+}
+
+function fmtDuration(seconds) {
+  const total = Math.max(0, Math.round(seconds));
+  const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
+  const mm = String(m).padStart(2, "0"), ss = String(s).padStart(2, "0");
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
 // Inside the receiver web UI the page already carries the brand and shell.
   if (window.self !== window.top) document.documentElement.classList.add("embedded");
 
@@ -784,6 +1098,9 @@ const zipArchive = (() => {
     receiverApi: false,
     apiBaseUrl: "",
     debugTitle: false,
+    // Optional `segmentSize` URL parameter: smaller segments make resume
+    // testable over slow links. Range 64 KiB..32 MiB, else the default.
+    segmentSizeLimit: SEG_DEFAULT_SEGMENT_SIZE,
     // Sender PC chosen on this page ("This PC"), when it was opened from the
     // receiver. Turns on the receiver API: Start arms the receiver itself.
     senderPc: null,
@@ -929,6 +1246,10 @@ const zipArchive = (() => {
   const fileNameEl = document.getElementById("fileName");
   const fileSizeEl = document.getElementById("fileSize");
   const fileChunksEl = document.getElementById("fileChunks");
+  const fileCountEl = document.getElementById("fileCount");
+  const startAtRow = document.getElementById("startAtRow");
+  const startSegmentInput = document.getElementById("startSegment");
+  const lastSentHint = document.getElementById("lastSentHint");
   const chipProfile = document.getElementById("chipProfile");
   const chipSpeed = document.getElementById("chipSpeed");
   const chipFps = document.getElementById("chipFps");
@@ -981,6 +1302,12 @@ const zipArchive = (() => {
   const hudFrames = document.getElementById("hudFrames");
   const hudK = document.getElementById("hudK");
   const hudTime = document.getElementById("hudTime");
+  const segmentRow = document.getElementById("segmentRow");
+  const etaRow = document.getElementById("etaRow");
+  const headerSegment = document.getElementById("headerSegment");
+  const headerEta = document.getElementById("headerEta");
+  const hudSegment = document.getElementById("hudSegment");
+  const hudEta = document.getElementById("hudEta");
 
   const textEncoder = new TextEncoder();
   const preflightNameBytes = textEncoder.encode(PREFLIGHT_FILENAME);
@@ -988,11 +1315,15 @@ const zipArchive = (() => {
   const receiverStatusRequests = new Set();
   let lastReceiverStatus = {};
   const FOUNTAIN_RECEIVER_WAIT_POLL_MS = 300;
+  // Linked, every segment already on the receiver: header frames until it has
+  // finished the transfer (finalize hashes everything: about a minute for 9 GB).
+  const SEG_FINALIZE_WAIT_MAX_MS = 5 * 60 * 1000;
   const FOUNTAIN_RECEIVER_WAIT_MIN_MS = 30000;
   const TRIAL_PREFLIGHT_TIMEOUT_MS = 12000;
   const TRIAL_MIN_WAIT_MS = 15000;
   const RECEIVER_OPENING_GRACE_MS = 20000;
   const SENDER_PC_KEY = "hdmi_transfer_sender_pc_id";
+  const LAST_SEGMENT_KEY = "hdmi_transfer_last_segment_";
 
   // ── State ──────────────────────────────
   const state = {
@@ -1022,6 +1353,17 @@ const zipArchive = (() => {
     trial: false,
     tuning: false,
     runDone: null,
+    // Segmented (v3) transfers. `selection` is what the user picked, kept so a
+    // protocol change can load it again in the other mode.
+    selection: null, loadToken: 0,
+    stream: null, transfer: null,
+    segmented: false, // the current run sends v3 frames
+    segQueue: [], segPos: 0,
+    seg: null, // { index, K, chunks, sent, target, pos, seed, pass, payloadSize, wrappedLength }
+    segLinked: false, // the run asks the receiver which segments it has
+    segPasses: new Map(), // offline: segment index -> passes started, for fresh seeds
+    segHeaderOnly: false, // linked: nothing missing, header frames until the receiver finishes
+    nextSegPromise: null, // { index, promise } read ahead while the current segment is sent
   };
 
   // ── Config ─────────────────────────────
@@ -1046,6 +1388,13 @@ const zipArchive = (() => {
     if (state.rawBytes) {
       rechunk();
       startBtn.disabled = !valid;
+    } else if (isSegmentedLoaded()) {
+      startBtn.disabled = !valid;
+      // The segment size (hence the transfer id) only depends on the frame size
+      // for tiny frames; plan again in that case.
+      if (planSegmentSize(segPayloadSize(), runtimeOptions.segmentSizeLimit) !== state.transfer.segmentSize && state.selection) {
+        loadSelection(state.selection);
+      }
     } else { startBtn.disabled = true; }
     updateDerivedStats(); updateChips(); saveSettings(); updateCalibrationHint();
   }
@@ -1182,6 +1531,11 @@ const zipArchive = (() => {
     runtimeOptions.apiBaseUrl = apiBaseUrl ? apiBaseUrl.trim() : "";
     runtimeOptions.receiverApi = receiverApi === true || runtimeOptions.apiBaseUrl.length > 0;
     runtimeOptions.debugTitle = parseBoolParam(params.get("debugTitle")) === true;
+    const segmentSizeParam = Number(params.get("segmentSize"));
+    if (Number.isInteger(segmentSizeParam) && segmentSizeParam >= 65536
+        && segmentSizeParam <= SEG_DEFAULT_SEGMENT_SIZE) {
+      runtimeOptions.segmentSizeLimit = segmentSizeParam;
+    }
 
     return {
       payloadUrl: params.get("payload") || params.get("payloadUrl") || "",
@@ -1217,7 +1571,8 @@ const zipArchive = (() => {
   function fmtSize(b) {
     if (b < 1024) return b + " B";
     if (b < 1048576) return (b / 1024).toFixed(1) + " KB";
-    return (b / 1048576).toFixed(2) + " MB";
+    if (b < 1073741824) return (b / 1048576).toFixed(2) + " MB";
+    return (b / 1073741824).toFixed(2) + " GB";
   }
 
   // The monitor rate sits in the Signal rows; the note below them only
@@ -1307,6 +1662,7 @@ const zipArchive = (() => {
       fpsModeSelect,
       manualFpsInput,
       sequentialRedundancyInput,
+      startSegmentInput,
     ].forEach(el => el.disabled = !enabled);
     fountainRedundancyInput.disabled = !enabled || !config.fountainAutoStop;
     senderPcSelect.disabled = !enabled || state.tuning;
@@ -1452,6 +1808,11 @@ const zipArchive = (() => {
           const negotiated = Number(status.transfer_bpc);
           if ([1, 2, 3].includes(negotiated)) return { ok: true, transferBpc: negotiated };
         }
+        // A receiver that finished this very transfer when it started (every
+        // segment was already on disk) has ended: that is a success.
+        if (status.active === false && status.state === "complete" && stopOnReceiverVerdict(status)) {
+          return { ok: false, reason: "stopped" };
+        }
         if (status.active === false) return { ok: false, reason: "receiver_inactive" };
         if (status.preflight_required !== true) {
           return { ok: false, reason: "calibration_disabled" };
@@ -1491,10 +1852,10 @@ const zipArchive = (() => {
     saveSettings();
   }
 
-  function getFountainReceiverWaitMaxMs() {
+  function getFountainReceiverWaitMaxMs(targetFrames = state.fountainTargetFrames) {
     const fps = Math.max(1, getEffectiveFps());
-    const baseMs = state.fountainTargetFrames > 0
-      ? Math.ceil((state.fountainTargetFrames / fps) * 1000)
+    const baseMs = targetFrames > 0
+      ? Math.ceil((targetFrames / fps) * 1000)
       : 5000;
     // A trial still running after a few times its ideal duration is a failed
     // candidate: do not wait for it like for a real file.
@@ -1793,6 +2154,286 @@ const zipArchive = (() => {
     drawValues(state.vals, preflightBpc);
   }
 
+  // ── Segmented (v3) sending ─────────────
+  function segPayloadSize() {
+    return config.bytesPerFrame - SEG_DATA_HEADER_LEN;
+  }
+
+  function isSegmentedLoaded() {
+    return config.protocol === "fountain" && !!state.stream && !!state.transfer;
+  }
+
+  function hasPayload() {
+    return state.chunks.length > 0 || isSegmentedLoaded();
+  }
+
+  function streamFileCount() {
+    return state.stream ? state.stream.entries.filter((e) => e.kind === "file").length : 0;
+  }
+
+  function plural(n, word) {
+    return `${n} ${word}${n === 1 ? "" : "s"}`;
+  }
+
+  function updateStartSegmentUi() {
+    const show = isSegmentedLoaded() && !isReceiverApiEnabled();
+    startAtRow.hidden = !show;
+    if (!show) return;
+    startSegmentInput.max = String(state.transfer.segmentCount);
+    let last = null;
+    try { last = localStorage.getItem(LAST_SEGMENT_KEY + state.transfer.hex); } catch {}
+    lastSentHint.hidden = !last;
+    lastSentHint.textContent = last ? `Last sent: segment ${last}` : "";
+  }
+
+  function segmentTarget(K) {
+    return Math.max(1, Math.ceil(K * config.fountainRedundancy));
+  }
+
+  // Cuts a wrapped segment into chunks for the current frame size; called again
+  // if a renegotiated encoding changes the payload size during the segment.
+  function chunkSegment(index, wrapped, pass) {
+    const payloadSize = segPayloadSize();
+    const { K, chunks } = segmentChunks(wrapped, payloadSize);
+    const target = segmentTarget(K);
+    return {
+      index, K, chunks, payloadSize, wrappedLength: wrapped.length,
+      sent: 0, target, pos: 0, pass, seed: segmentFirstSeed(pass, target),
+    };
+  }
+
+  // Offline passes over a segment: 0 the first time, then 1, 2... Linked runs
+  // never come back to a segment, so they always start at pass 0.
+  function startSegmentPass(index) {
+    if (state.segLinked) return 0;
+    const pass = state.segPasses.get(index) || 0;
+    state.segPasses.set(index, pass + 1);
+    return pass;
+  }
+
+  function segmentHeaderFrame() {
+    const t = state.transfer;
+    if (!t.headerFrame || t.headerFrame.length !== config.bytesPerFrame) {
+      t.headerFrame = buildSegmentedHeaderFrame(config.bytesPerFrame, t.header);
+    }
+    return t.headerFrame;
+  }
+
+  function showSegmentStatus(text) {
+    headerSegment.textContent = text;
+    hudSegment.textContent = text;
+  }
+
+  // Frames left in this pass: the rest of the current segment, then full segments.
+  function segmentedRemainingFrames() {
+    const perSegment = (target) => target + Math.ceil(target / (SEG_HEADER_INTERVAL_FRAMES - 1));
+    const fullK = Math.ceil((state.transfer.segmentSize + SEG_WRAP_PREFIX_LEN) / segPayloadSize());
+    const current = state.seg ? perSegment(Math.max(0, state.seg.target - state.seg.sent)) : 0;
+    const after = Math.max(0, state.segQueue.length - state.segPos - 1);
+    return current + after * perSegment(segmentTarget(fullK));
+  }
+
+  function updateSegmentHud() {
+    if (!state.segmented || !state.seg) return; // "Reading segment N…" stays up
+    showSegmentStatus(`Segment ${state.seg.index + 1} / ${state.transfer.segmentCount}`);
+    headerK.textContent = state.seg.K;
+    hudK.textContent = state.seg.K;
+    const eta = fmtDuration(segmentedRemainingFrames() / Math.max(1, getEffectiveFps()));
+    headerEta.textContent = eta;
+    hudEta.textContent = eta;
+  }
+
+  function nextQueuedIndex() {
+    const next = state.segPos + 1;
+    if (next < state.segQueue.length) return state.segQueue[next];
+    return state.segLinked ? null : state.segQueue[0]; // offline loops until stopped
+  }
+
+  // The read of the next segment runs while this one is sent.
+  function activateSegment(runId) {
+    const index = state.segQueue[state.segPos];
+    const ahead = state.nextSegPromise;
+    state.nextSegPromise = null;
+    const read = ahead && ahead.index === index
+      ? ahead.promise
+      : readWrappedSegment(state.stream, state.transfer, index);
+    state.seg = null;
+    showSegmentStatus(`Reading segment ${index + 1}…`);
+    read.then(({ wrapped }) => {
+      if (!state.running || state.runId !== runId) return;
+      state.seg = chunkSegment(index, wrapped, startSegmentPass(index));
+      updateSegmentHud();
+      const nextIndex = nextQueuedIndex();
+      if (nextIndex !== null && nextIndex !== index) {
+        const promise = readWrappedSegment(state.stream, state.transfer, nextIndex);
+        promise.catch(() => {}); // a failure surfaces when the segment is activated
+        state.nextSegPromise = { index: nextIndex, promise };
+      }
+    }).catch((error) => {
+      if (!state.running || state.runId !== runId) return;
+      stopSending({ saveHistory: false, statusText: "Read failed",
+        warningText: `Cannot read segment ${index + 1}: ${error.message || error}` });
+    });
+  }
+
+  function advanceSegment() {
+    state.segPos += 1;
+    if (state.segPos >= state.segQueue.length) state.segPos = 0;
+    if (state.seg && state.seg.index === state.segQueue[state.segPos]) {
+      // A single-segment queue: send the segment again without reading it again.
+      state.seg.sent = 0;
+      state.seg.pos = 0;
+      state.seg.pass = startSegmentPass(state.seg.index);
+      state.seg.seed = segmentFirstSeed(state.seg.pass, state.seg.target);
+      updateSegmentHud();
+      return;
+    }
+    activateSegment(state.runId);
+  }
+
+  function onSegmentTargetReached(seg) {
+    try { localStorage.setItem(LAST_SEGMENT_KEY + state.transfer.hex, String(seg.index + 1)); } catch {}
+    if (state.segLinked) void confirmSegment(state.runId, state.segPos, seg);
+    else advanceSegment();
+  }
+
+  // Linked: the receiver's final word on this transfer (finished, already received,
+  // or an error it will not retry). Stops the run and returns true when there is one.
+  function stopOnReceiverVerdict(status) {
+    if (!state.segmented || !state.transfer || status.transfer_id !== state.transfer.hex) return false;
+    if (status.state === "complete") {
+      stopSending({ statusText: "Completed", saveHistory: true });
+      return true;
+    }
+    if (status.state === "already_received") {
+      stopSending({ saveHistory: false, statusText: "Already received",
+        warningText: `${status.message || "The receiver already has this transfer."} `
+          + "To receive it again, use \"Receive again\" on it in the receiver's History, then start again." });
+      return true;
+    }
+    if (status.state === "error" && status.retrying !== true) {
+      stopSending({ saveHistory: false, statusText: "Receiver error",
+        warningText: status.message || "The receiver stopped this transfer with an error." });
+      return true;
+    }
+    return false;
+  }
+
+  // Linked: droplets of this segment keep going until the receiver has decoded it.
+  async function confirmSegment(runId, pos, seg) {
+    const hex = state.transfer.hex;
+    const last = pos >= state.segQueue.length - 1;
+    const deadline = performance.now() + getFountainReceiverWaitMaxMs(seg.target);
+    const current = () => state.running && state.runId === runId && state.segPos === pos;
+    while (current()) {
+      try {
+        const status = await getReceiverStatus();
+        if (!current()) return;
+        const ours = status.transfer_id === hex;
+        if (stopOnReceiverVerdict(status)) return;
+        if (status.active === false) break;
+        if (!last && ours && Array.isArray(status.decoded_indices)
+            && status.decoded_indices.includes(seg.index)) {
+          advanceSegment();
+          return;
+        }
+      } catch {
+        // Keep transmitting while the receiver finishes or reconnects.
+      }
+      if (performance.now() >= deadline) break;
+      await sleep(FOUNTAIN_RECEIVER_WAIT_POLL_MS);
+    }
+    if (!current()) return;
+    stopSending({ saveHistory: false, statusText: "Reception not confirmed",
+      warningText: `The receiver did not confirm segment ${seg.index + 1}. Start again: segments it already has are skipped.` });
+  }
+
+  // Linked, nothing missing: the receiver has every segment but has not finished
+  // the transfer (it stopped before finalizing). Header frames make it finish.
+  async function awaitReceiverFinalize(runId) {
+    const deadline = performance.now() + SEG_FINALIZE_WAIT_MAX_MS;
+    const current = () => state.running && state.runId === runId;
+    while (current()) {
+      try {
+        const status = await getReceiverStatus();
+        if (!current()) return;
+        if (stopOnReceiverVerdict(status)) return;
+      } catch {
+        // Keep sending headers while the receiver finishes or reconnects.
+      }
+      if (performance.now() >= deadline) break;
+      await sleep(FOUNTAIN_RECEIVER_WAIT_POLL_MS);
+    }
+    if (!current()) return;
+    stopSending({ saveHistory: false, statusText: "Receiver did not finish",
+      warningText: "The receiver has every segment of this transfer but did not finish it. "
+        + "Check the receiver (disk, errors), then start again." });
+  }
+
+  // One header frame at each segment start and every SEG_HEADER_INTERVAL_FRAMES,
+  // droplets otherwise. Returns false (the last frame stays up) while reading.
+  function renderSegmentedFrame() {
+    if (state.segHeaderOnly) {
+      bytesToValues(segmentHeaderFrame(), config.bpc); drawValues(state.vals, config.bpc);
+      return true;
+    }
+    let seg = state.seg;
+    if (!seg) return false;
+    if (seg.payloadSize !== segPayloadSize()) {
+      seg = state.seg = chunkSegment(seg.index, new Uint8Array(seg.chunks[0].buffer, 0, seg.wrappedLength), seg.pass);
+    }
+    const t = state.transfer;
+    let frameBytes;
+    let droplet = false;
+    if (seg.pos % SEG_HEADER_INTERVAL_FRAMES === 0) {
+      frameBytes = segmentHeaderFrame();
+    } else {
+      droplet = true;
+      frameBytes = buildSegmentedDataFrame(config.bytesPerFrame, {
+        transferId: t.id, segmentIndex: seg.index, segmentCount: t.segmentCount,
+        segmentSize: t.segmentSize, seed: seg.seed, K: seg.K,
+      }, buildSegmentedDroplet(seg.chunks, seg.seed));
+      seg.seed = ((seg.seed + 1) >>> 0) || 1;
+      seg.sent += 1;
+    }
+    seg.pos += 1;
+    bytesToValues(frameBytes, config.bpc); drawValues(state.vals, config.bpc);
+    if (droplet && seg.sent === seg.target) onSegmentTargetReached(seg);
+    return true;
+  }
+
+  // Missing ranges for the transfer, or null when the receiver does not know it.
+  async function getReceiverMissingSegments(hex) {
+    const controller = new AbortController();
+    receiverStatusRequests.add(controller);
+    const timeout = window.setTimeout(() => controller.abort(), 3000);
+    try {
+      const response = await fetch(resolveReceiverApiUrl(`/api/receive/transfers/${hex}`), {
+        cache: "no-store", signal: controller.signal,
+      });
+      if (response.status === 404) return null;
+      if (!response.ok) throw new Error(`Receiver transfer lookup failed (${response.status})`);
+      const body = await response.json();
+      return Array.isArray(body.missing_segments) ? body.missing_segments : null;
+    } finally {
+      window.clearTimeout(timeout);
+      receiverStatusRequests.delete(controller);
+    }
+  }
+
+  async function planSegmentQueue(linked) {
+    const t = state.transfer;
+    const manifest = manifestSegmentIndices(state.stream.manifestSize, t.segmentSize);
+    if (!linked) return offlineSegmentQueue(t.segmentCount, manifest, Number(startSegmentInput.value));
+    let missing = null;
+    try {
+      missing = await getReceiverMissingSegments(t.hex);
+    } catch {
+      missing = null; // Unknown: send everything, the receiver drops what it has.
+    }
+    return linkedSegmentQueue(t.segmentCount, manifest, missing);
+  }
+
   function renderFrame() {
     if (state.phase === "idle") return;
     if (state.phase === "preflight") {
@@ -1811,12 +2452,18 @@ const zipArchive = (() => {
       }
       return;
     }
-    if (config.protocol === "fountain") renderFountainFrame();
+    if (state.segmented) {
+      if (!renderSegmentedFrame()) {
+        state.lastRenderAt = performance.now(); // holding the last frame is not a stall
+        return;
+      }
+    } else if (config.protocol === "fountain") renderFountainFrame();
     else renderSeqFrame();
     state.frame += 1;
     state.lastRenderAt = performance.now();
     if (
-      config.protocol === "fountain"
+      !state.segmented
+      && config.protocol === "fountain"
       && config.fountainAutoStop
       && state.fountainTargetFrames > 0
       && state.frame >= state.fountainTargetFrames
@@ -1836,6 +2483,7 @@ const zipArchive = (() => {
       const t = `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
       hudTime.textContent = t;
       headerTime.textContent = t;
+      updateSegmentHud();
       updateDebugTitle();
     }
   }
@@ -1891,12 +2539,21 @@ const zipArchive = (() => {
   // stop once the receiver has validated it (Calibrate button).
   async function startSending(options = {}) {
     const calibrateOnly = options.calibrateOnly === true;
-    if ((!calibrateOnly && !state.chunks.length) || !validateConfig() || state.running) {
+    if ((!calibrateOnly && !hasPayload()) || !validateConfig() || state.running) {
       return { started: false };
     }
     state.running = true; state.seed = 1; state.frame = 0;
     state.calibrateOnly = calibrateOnly;
     state.trial = options.trial === true;
+    state.segmented = !calibrateOnly && !state.trial && isSegmentedLoaded();
+    state.segLinked = isReceiverApiEnabled();
+    state.segQueue = []; state.segPos = 0; state.seg = null; state.nextSegPromise = null;
+    state.segPasses = new Map();
+    state.segHeaderOnly = false;
+    segmentRow.hidden = !state.segmented;
+    etaRow.hidden = !state.segmented;
+    showSegmentStatus("--");
+    headerEta.textContent = "--"; hudEta.textContent = "--";
     const runDone = new Promise((resolve) => { state.runDone = resolve; });
     const runId = ++state.runId;
     state.fullscreenSettleUntil = 0;
@@ -1998,7 +2655,18 @@ const zipArchive = (() => {
       }
       if (!direct) await sleep(PREFLIGHT_SETTLE_MS);
       if (!state.running || state.runId !== runId) return;
-      state.receiverDrivenFountainStop = receiverConnected
+      if (state.segmented) {
+        // Linked: ask the receiver what it already has, after calibration so the
+        // negotiated encoding is the one in use.
+        const queue = await planSegmentQueue(receiverConnected);
+        if (!state.running || state.runId !== runId) return;
+        // An empty linked queue: the receiver knows the transfer and has every
+        // segment, but has not finished it yet. Send header frames until it does.
+        state.segHeaderOnly = queue.length === 0;
+        state.segQueue = queue;
+        state.segPos = 0;
+      }
+      state.receiverDrivenFountainStop = !state.segmented && receiverConnected
         && config.protocol === "fountain" && config.fountainAutoStop;
       configWarningEl.style.display = "none";
       state.phase = "transmitting";
@@ -2013,6 +2681,10 @@ const zipArchive = (() => {
         configWarningEl.style.display = "none";
         configWarningEl.textContent = "";
       }
+      if (state.segHeaderOnly) {
+        showSegmentStatus("Finishing on the receiver");
+        void awaitReceiverFinalize(runId);
+      } else if (state.segmented) activateSegment(runId);
       if (!state.raf) renderLoop(0);
       if (receiverConnected) watchReceiverCalibration(runId);
     };
@@ -2046,6 +2718,7 @@ const zipArchive = (() => {
       let status;
       try { status = await getReceiverStatus(); } catch { continue; }
       if (!state.running || state.runId !== runId) return;
+      if (stopOnReceiverVerdict(status)) return;
       if (status.active !== true || status.preflight_state !== "waiting") continue;
       const resumePhase = state.phase;
       state.phase = "preflight";
@@ -2123,8 +2796,13 @@ const zipArchive = (() => {
     drawValues(new Uint8Array(config.rows * config.cols * 3));
     canvasWrap.classList.remove("active");
     hud.classList.remove("active");
-    startBtn.disabled = !state.chunks.length; stopBtn.disabled = true;
+    startBtn.disabled = !hasPayload(); stopBtn.disabled = true;
     setSettingsEnabled(true);
+    state.segmented = false;
+    state.segHeaderOnly = false;
+    state.seg = null;
+    state.nextSegPromise = null;
+    updateStartSegmentUi();
     state.phase = "idle";
     state.preflightFrames = 0;
     state.preflightPayload = null;
@@ -2176,8 +2854,21 @@ const zipArchive = (() => {
   }
 
   // ── File handling ──────────────────────
+  function resetPayloadState() {
+    state.rawBytes = null; state.sha256Hash = null; state.rawWrapped = null;
+    state.chunks = []; state.K = 0; state.fountainTargetFrames = 0;
+    state.stream = null; state.transfer = null;
+  }
+
+  function showLoadError(err) {
+    configWarningEl.className = "side-note warn";
+    configWarningEl.style.display = "";
+    configWarningEl.textContent = err.message || String(err);
+  }
+
   async function applyLoadedBytes(raw, fileName) {
     const sha256Hash = await computeSHA256(raw);
+    state.stream = null; state.transfer = null;
     state.rawBytes = raw;
     state.sha256Hash = sha256Hash;
     state.fileName = fileName;
@@ -2187,37 +2878,105 @@ const zipArchive = (() => {
 
     fileNameEl.textContent = fileName;
     fileSizeEl.textContent = fmtSize(raw.length);
+    fileCountEl.hidden = true;
     dropZone.classList.add("loaded");
+    updateStartSegmentUi();
     if (runtimeOptions.debugTitle) window.__senderPayload = () => ({ name: state.fileName, bytes: state.rawBytes });
   }
 
-  function handleFile(file) {
-    if (!file) return;
+  // Sequential: the whole file is read and sent as one payload.
+  function readWholeFile(file, token) {
     const reader = new FileReader();
     reader.onload = async () => {
-      const raw = new Uint8Array(reader.result);
-      await applyLoadedBytes(raw, file.name);
+      if (token !== state.loadToken) return;
+      await applyLoadedBytes(new Uint8Array(reader.result), file.name);
     };
     reader.readAsArrayBuffer(file);
   }
 
-  // Folders and multi-file selections are zipped before sending.
-  async function handleZipEntries(entries, archiveName) {
+  // Sequential: folders and multi-file selections are zipped before sending.
+  async function handleZipEntries(entries, archiveName, token) {
     if (!entries.length) return;
     fileNameEl.textContent = "Zipping...";
     try {
-      await applyLoadedBytes(await zipArchive.build(entries), archiveName);
+      const zipped = await zipArchive.build(entries);
+      if (token !== state.loadToken) return;
+      await applyLoadedBytes(zipped, archiveName);
     } catch (err) {
+      if (token !== state.loadToken) return;
       fileNameEl.textContent = state.fileName || "--";
       configWarningEl.textContent = err.message || String(err);
     }
+  }
+
+  // Fountain: the selection is sent as a segmented stream read on demand. Only
+  // segment 0 is read now, for the transfer id; no size limit applies.
+  async function loadSegmentedSelection(selection, token) {
+    if (!selection.entries.length) return;
+    resetPayloadState();
+    startBtn.disabled = true;
+    fileNameEl.textContent = "Reading...";
+    try {
+      // Zip entry lists mark empty folders with a trailing "/".
+      const items = selection.entries.map((e) => (e.path.endsWith("/")
+        ? { path: e.path.slice(0, -1), isDir: true, lastModified: e.lastModified }
+        : e));
+      const stream = buildStreamManifest(items);
+      const transfer = await planSegmentedTransfer(stream, segPayloadSize(), runtimeOptions.segmentSizeLimit);
+      if (token !== state.loadToken) return;
+      applySegmentedStream(stream, transfer, !selection.single);
+    } catch (err) {
+      if (token !== state.loadToken) return;
+      fileNameEl.textContent = "--";
+      showLoadError(err);
+    }
+  }
+
+  function applySegmentedStream(stream, transfer, isFolder) {
+    state.stream = stream;
+    state.transfer = transfer;
+    state.fileName = stream.rootName;
+    state.fileSize = stream.totalSize;
+    state.seed = 1; state.frame = 0;
+    fileNameEl.textContent = stream.rootName;
+    fileSizeEl.textContent = fmtSize(stream.totalSize);
+    fileCountEl.hidden = !isFolder;
+    fileCountEl.textContent = plural(streamFileCount(), "file");
+    fileChunksEl.textContent = plural(transfer.segmentCount, "segment");
+    headerK.textContent = "--"; hudK.textContent = "--";
+    startSegmentInput.value = "1";
+    dropZone.classList.add("loaded");
+    startBtn.disabled = !validateConfig(); stopBtn.disabled = true;
+    updateStartSegmentUi();
+    updateChips();
+    updateDerivedStats();
+  }
+
+  // selection: { single: File | null, entries: [{ path, file?, lastModified }], zipName }
+  function loadSelection(selection) {
+    // The render loop reads the loaded stream: never swap it under a running transfer.
+    if (state.running) stopSending({ saveHistory: false });
+    state.selection = selection;
+    const token = ++state.loadToken;
+    if (config.protocol === "fountain") return loadSegmentedSelection(selection, token);
+    if (selection.single) return readWholeFile(selection.single, token);
+    return handleZipEntries(selection.entries, selection.zipName, token);
+  }
+
+  function handleFile(file) {
+    if (!file) return;
+    return loadSelection({
+      single: file, entries: [{ path: file.name, file, lastModified: file.lastModified }], zipName: null,
+    });
   }
 
   function handleFileList(files) {
     if (!files || !files.length) return;
     if (files.length === 1 && !files[0].webkitRelativePath) return handleFile(files[0]);
     const root = (files[0].webkitRelativePath || "").split("/")[0];
-    return handleZipEntries(zipArchive.fromFileList(files), root ? `${root}.zip` : "files.zip");
+    return loadSelection({
+      single: null, entries: zipArchive.fromFileList(files), zipName: root ? `${root}.zip` : "files.zip",
+    });
   }
 
   async function handleDrop(dataTransfer) {
@@ -2227,10 +2986,14 @@ const zipArchive = (() => {
     if (!fsEntries.length) return handleFileList(dataTransfer.files);
     if (fsEntries.length === 1 && fsEntries[0].isFile) return handleFile(dataTransfer.files[0]);
     const name = fsEntries.length === 1 ? `${fsEntries[0].name}.zip` : "files.zip";
-    return handleZipEntries(await zipArchive.collectDropped(fsEntries), name);
+    return loadSelection({
+      single: null, entries: await zipArchive.collectDropped(fsEntries), zipName: name,
+    });
   }
 
   async function loadPayloadFromUrl(url, suggestedName = "") {
+    state.selection = null;
+    state.loadToken += 1;
     const res = await fetch(url, { cache: "no-store" });
     if (!res.ok) throw new Error(`Unable to fetch payload (${res.status})`);
     const raw = new Uint8Array(await res.arrayBuffer());
@@ -2283,6 +3046,11 @@ const zipArchive = (() => {
   });
 
   startBtn.addEventListener("click", startSending);
+  startSegmentInput.addEventListener("change", () => {
+    const count = state.transfer ? state.transfer.segmentCount : 1;
+    const val = Math.floor(Number(startSegmentInput.value));
+    startSegmentInput.value = String(Number.isFinite(val) ? Math.max(1, Math.min(count, val)) : 1);
+  });
   stopBtn.addEventListener("click", () => stopSending());
   recalibrateBtn.addEventListener("click", () => {
     calibrationMemory.forget();
@@ -2304,7 +3072,7 @@ const zipArchive = (() => {
     else if (e.key === " " && e.target === document.body) {
       e.preventDefault();
       if (state.running) stopSending();
-      else if (state.chunks.length) startSending();
+      else if (hasPayload()) startSending();
     }
   });
 
@@ -2339,7 +3107,11 @@ const zipArchive = (() => {
   protocolSelect.addEventListener("change", () => {
     config.protocol = protocolSelect.value;
     refreshProtocolControls();
+    // The picked files load again for the new mode: Fountain streams them,
+    // Sequential reads (and zips) them.
+    if (state.selection) resetPayloadState();
     applyConfig();
+    if (state.selection) loadSelection(state.selection);
   });
   profileSelect.addEventListener("change", () => {
     const name = profileSelect.value; if (name === "custom") return;
@@ -2450,6 +3222,7 @@ const zipArchive = (() => {
     refreshTuneButton();
     updateModeCallout();
     updateCalibrationHint();
+    updateStartSegmentUi();
   }
 
   function refreshTuneButton() {
@@ -2610,11 +3383,13 @@ const zipArchive = (() => {
   }
 
   function clearLoadedFile() {
-    state.rawBytes = null; state.sha256Hash = null; state.fileName = null; state.fileSize = 0;
-    state.chunks = []; state.K = 0;
+    resetPayloadState();
+    state.selection = null; state.fileName = null; state.fileSize = 0;
     fileNameEl.textContent = "--"; fileSizeEl.textContent = "--"; fileChunksEl.textContent = "--";
+    fileCountEl.hidden = true;
     dropZone.classList.remove("loaded");
     startBtn.disabled = true;
+    updateStartSegmentUi();
   }
 
   async function runTrial(candidate) {
@@ -2643,7 +3418,11 @@ const zipArchive = (() => {
     const pc = runtimeOptions.senderPc;
     if (!pc || state.running || state.tuning) return;
     state.tuning = true;
-    const previous = state.rawBytes ? { raw: state.rawBytes, name: state.fileName } : null;
+    // Trials send their own v2 test payloads; the user's files come back afterwards.
+    const previousSelection = state.selection;
+    const previous = !previousSelection && state.rawBytes ? { raw: state.rawBytes, name: state.fileName } : null;
+    state.selection = null;
+    state.loadToken += 1;
     const previousAutoStop = config.fountainAutoStop;
     config.fountainAutoStop = true;
     refreshTuneButton();
@@ -2681,7 +3460,8 @@ const zipArchive = (() => {
       state.tuning = false;
       config.fountainAutoStop = previousAutoStop;
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-      if (previous) await applyLoadedBytes(previous.raw, previous.name);
+      if (previousSelection) await loadSelection(previousSelection);
+      else if (previous) await applyLoadedBytes(previous.raw, previous.name);
       else clearLoadedFile();
       await finishTuning(pc, results, best, cancelled, tuningError);
     }
@@ -2766,6 +3546,24 @@ const zipArchive = (() => {
   validateConfig();
   updateDerivedStats(); updateChips();
   updateDebugTitle();
+  if (runtimeOptions.debugTitle) {
+    window.__senderDebug = () => ({
+      segQueue: state.segQueue.slice(),
+      segHeaderOnly: state.segHeaderOnly,
+      seg: state.seg && {
+        index: state.seg.index, seed: state.seg.seed, sent: state.seg.sent,
+        target: state.seg.target, pass: state.seg.pass,
+      },
+      frame: state.frame,
+      transfer: state.transfer && {
+        hex: state.transfer.hex, segmentCount: state.transfer.segmentCount,
+        segmentSize: state.transfer.segmentSize,
+      },
+      stream: state.stream && {
+        totalSize: state.stream.totalSize, rootName: state.stream.rootName, fileCount: streamFileCount(),
+      },
+    });
+  }
 
   loadSenderPcs();
 

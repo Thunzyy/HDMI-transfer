@@ -108,3 +108,12 @@ def test_sender_pages_opt_out_of_browser_translation() -> None:
         text = page.read_text(encoding="utf-8")
         assert '<html lang="en" translate="no">' in text, page
         assert '<meta name="google" content="notranslate"/>' in text, page
+
+
+def test_sender_html_exposes_segmented_constants() -> None:
+    sender_html = Path(__file__).resolve().parents[1] / "sender.html"
+    text = sender_html.read_text(encoding="utf-8")
+    assert "const SEGMENTED_MAGIC = 0x5E67;" in text
+    assert "const SEG_DATA_HEADER_LEN = 33;" in text
+    assert "const SEG_HEADER_FRAME_PRE_CRC = 33;" in text
+    assert "const SEG_WRAP_PREFIX_LEN = 36;" in text

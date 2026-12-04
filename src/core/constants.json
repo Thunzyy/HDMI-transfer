@@ -4,5 +4,6 @@
   "block_size": 8,
   "seq_magic": 55930,
   "fountain_magic": 61632,
+  "segmented_magic": 24167,
   "threshold": 128
 }

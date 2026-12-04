@@ -11,6 +11,7 @@ from hdmi_transfer.domain.models import (
     FOUNTAIN_HEADER_SIZE,
     ProtocolManifest,
     ResolutionProfile,
+    SegmentedSpec,
     SequentialSpec,
     FountainSpec,
     SEQUENTIAL_HEADER_SIZE,
@@ -22,6 +23,8 @@ SEQ_CRC_SIZE = 4
 FOUNTAIN_CRC_SIZE = 4
 FOUNTAIN_HEADER_PRE_CRC = FOUNTAIN_HEADER_SIZE - FOUNTAIN_CRC_SIZE
 FOUNTAIN_CURRENT_MAGIC_OFFSET = 1
+# Segment wrap prefix: content_length u32 + SHA-256 digest (32 bytes).
+SEG_WRAP_PREFIX_LEN = 4 + 32
 
 
 @lru_cache(maxsize=1)
@@ -56,4 +59,5 @@ def get_protocol_manifest() -> ProtocolManifest:
             header_pre_crc=FOUNTAIN_HEADER_PRE_CRC,
             header_size=FOUNTAIN_HEADER_SIZE,
         ),
+        segmented=SegmentedSpec(magic=constants["segmented_magic"]),
     )

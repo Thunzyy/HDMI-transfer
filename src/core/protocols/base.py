@@ -9,8 +9,12 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from hdmi_transfer.core.protocols.segmented import SegmentedFrame
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,6 +29,7 @@ class FrameResult:
         max_frames: Optional sender-advertised upper bound for frames/droplets
             in this transfer. ``0`` means unbounded/looping stream.
         is_valid: ``True`` if the frame passed integrity checks (magic + CRC).
+        segmented: Parsed v3 frame (segmented protocol only), else ``None``.
     """
 
     data: bytes | None
@@ -33,6 +38,7 @@ class FrameResult:
     total_frames: int | None
     is_valid: bool
     max_frames: int | None = None
+    segmented: "SegmentedFrame | None" = None
 
 
 class EncodingProtocol(ABC):

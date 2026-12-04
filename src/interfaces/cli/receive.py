@@ -25,6 +25,8 @@ import cv2
 import numpy as np
 
 from hdmi_transfer.adapters.capture.resolver import resolve_capture_target
+from hdmi_transfer.adapters.history_store import HistoryStore
+from hdmi_transfer.adapters.segment_store import SegmentStore
 from hdmi_transfer.application.receive_geometry import (
     build_geometry_candidates,
     decode_with_sampling_fallbacks,
@@ -39,6 +41,7 @@ from hdmi_transfer.core.config import (
     ResolutionProfile,
 )
 from hdmi_transfer.core.file_handling.writer import write_output
+from hdmi_transfer.core.protocols import get_protocol
 from hdmi_transfer.domain.transfer_defaults import (
     DEFAULT_PROFILE_NAME, DEFAULT_MODE, DEFAULT_BITS_PER_CHANNEL,
 )
@@ -113,7 +116,11 @@ def _receive_with_session(
     mode: str,
 ) -> None:
     """Run the shared receive loop driven by ``ReceiveSession`` events."""
-    session = ReceiveSession(mode=mode, profile=profile)
+    session = ReceiveSession(
+        mode=mode, profile=profile,
+        segment_store=SegmentStore(output_dir),
+        is_transfer_completed=HistoryStore().is_completed_transfer,
+    )
     fps_reporter = FPSReporter(report_interval_s=2.0)
     capture_fps_str = ""
     preview_enabled = _preview_enabled()
@@ -122,6 +129,7 @@ def _receive_with_session(
     sampling = (0, 0, 1.0, 1.0)
     sequential_protocol = session.sequential_protocol
     fountain_protocol = session.fountain_protocol
+    segmented_protocol = get_protocol("segmented", profile=profile)
     intro_message = {
         "auto": "Auto mode: probing frames for protocol magic number...",
         "sequential": "Sequential mode: capturing frames...",
@@ -160,27 +168,27 @@ def _receive_with_session(
                 sampling = matched_sampling
             if result is not None and result.is_valid:
                 events = session.feed_frame_result("sequential", result)
-        elif mode == "fountain":
-            result, geometry_cursor, matched_sampling = decode_with_sampling_fallbacks(
-                frame,
-                profile,
-                fountain_protocol.decode_frame,
-                sampling,
-                geometry_candidates,
-                geometry_cursor,
-            )
-            if matched_sampling is not None:
-                sampling = matched_sampling
-            if result is not None and result.is_valid:
-                events = session.feed_frame_result("fountain", result)
         else:
+            # Segmented (v3) is tried before Fountain v2 until the session
+            # settles on one of them; fountain mode presets "fountain".
+            v2_running = session.detected_protocol == "fountain" and (
+                mode == "auto" or session.has_progress
+            )
             protocol_order = (
                 [("sequential", sequential_protocol)]
                 if session.detected_protocol == "sequential"
+                else [("segmented", segmented_protocol)]
+                if session.detected_protocol == "segmented"
                 else [("fountain", fountain_protocol)]
-                if session.detected_protocol == "fountain"
+                if v2_running
+                else [
+                    ("segmented", segmented_protocol),
+                    ("fountain", fountain_protocol),
+                ]
+                if mode == "fountain"
                 else [
                     ("sequential", sequential_protocol),
+                    ("segmented", segmented_protocol),
                     ("fountain", fountain_protocol),
                 ]
             )
@@ -221,7 +229,7 @@ def _receive_with_session(
 
         if preview_enabled:
             debug_frame = frame.copy()
-            if session.detected_protocol in {"sequential", "fountain"}:
+            if session.detected_protocol in {"sequential", "fountain", "segmented"}:
                 _draw_grid_overlay(
                     debug_frame,
                     sequential=(session.detected_protocol == "sequential"),
@@ -291,6 +299,10 @@ def _handle_cli_complete(
     output_dir: str,
 ) -> None:
     """Persist a completed receive event and print final stats."""
+    if data.get("segmented"):
+        # The segment store already verified and saved it.
+        _handle_cli_worker_complete(data)
+        return
     file_content = bytes(data["file_content"])
     filename = str(data["filename"])
     protocol = str(data.get("protocol", ""))
@@ -319,7 +331,8 @@ def _handle_cli_complete(
 def _handle_cli_worker_complete(data: dict[str, object]) -> None:
     """Render a completion event already persisted by ``ReceiverWorker``."""
     protocol = str(data.get("protocol", ""))
-    sha256_available = bool(data.get("sha256_available"))
+    # Segmented transfers are SHA-256 checked segment by segment.
+    sha256_available = bool(data.get("sha256_available") or data.get("segmented"))
     sha256_ok = bool(data.get("sha256_ok"))
 
     if sha256_available:
@@ -451,6 +464,8 @@ def _run_receiver_worker(
         require_preflight=require_preflight,
         force_recalibration=force_recalibration,
         device_identity=resolved_source.device_name or str(resolved_source.open_source),
+        segment_store=SegmentStore(output),
+        is_transfer_completed=HistoryStore().is_completed_transfer,
     )
     event_queue = worker.subscribe()
     worker.start()

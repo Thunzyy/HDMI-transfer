@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from hdmi_transfer.core.protocols.base import EncodingProtocol, FrameResult
 from hdmi_transfer.core.protocols.fountain import FountainDecoder, FountainProtocol
+from hdmi_transfer.core.protocols.segmented import SegmentedProtocol
 from hdmi_transfer.core.protocols.sequential import SequentialProtocol, TransferState
 
 # ---------------------------------------------------------------------------
@@ -18,6 +19,7 @@ from hdmi_transfer.core.protocols.sequential import SequentialProtocol, Transfer
 PROTOCOLS: dict[str, type[EncodingProtocol]] = {
     "sequential": SequentialProtocol,
     "fountain": FountainProtocol,
+    "segmented": SegmentedProtocol,
 }
 
 
@@ -51,6 +53,7 @@ __all__ = [
     "FountainDecoder",
     "FountainProtocol",
     "PROTOCOLS",
+    "SegmentedProtocol",
     "SequentialProtocol",
     "TransferState",
     "get_protocol",
