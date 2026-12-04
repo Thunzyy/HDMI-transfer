@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import socket
 from collections.abc import Callable
+from functools import partial
 
 Link = tuple[str, str]
 
@@ -36,21 +37,25 @@ def lan_address() -> str | None:
     return ip if _usable(ip) else None
 
 
-def _url(host: str, port: int, path: str = "") -> str:
+def _url(host: str, port: int, path: str = "", scheme: str = "http") -> str:
     shown = f"[{host}]" if ":" in host else host
-    return f"http://{shown}:{port}{path}"
+    return f"{scheme}://{shown}:{port}{path}"
 
 
 def server_links(
-    host: str, port: int, lan: Callable[[], str | None] = lan_address
+    host: str,
+    port: int,
+    lan: Callable[[], str | None] = lan_address,
+    scheme: str = "http",
 ) -> list[Link]:
     """Return ``(label, url)`` pairs for where the server can be opened."""
+    url = partial(_url, scheme=scheme)
     if host in ALL_INTERFACES:
-        links = [("Local", _url("localhost", port))]
+        links = [("Local", url("localhost", port))]
         ip = lan()
         if ip:
-            links += [("Network", _url(ip, port)), ("Sender", _url(ip, port, "/sender"))]
+            links += [("Network", url(ip, port)), ("Sender", url(ip, port, "/sender"))]
         return links
     if host in LOOPBACK:
-        return [("Local", _url(host, port))]
-    return [("Web UI", _url(host, port)), ("Sender", _url(host, port, "/sender"))]
+        return [("Local", url(host, port))]
+    return [("Web UI", url(host, port)), ("Sender", url(host, port, "/sender"))]

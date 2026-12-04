@@ -130,10 +130,26 @@ The sender and receiver share CPU/GPU resources, so this setup may be slower tha
 
 Open **Settings → Notifications** on the receiver:
 
-- **Browser notification**: the browser asks for permission once. The notification appears while the Receive page is open, even in a background tab. Browsers only allow it on `https` or `localhost`, so open the receiver at `http://localhost:5000`. A page opened over plain `http` from another PC on the network cannot show it.
+- **Browser notification**: the browser asks for permission once. The notification appears while the Receive page is open, even in a background tab. Browsers only allow it on `https` or `localhost`: on the receiver itself, `http://localhost:5000` is enough. From another PC, start the receiver in HTTPS mode (below).
 - **Email**: enter your SMTP server (for example `smtp.gmail.com`, port 587, STARTTLS, with an app password), the sender address and one or more recipients. Click **Send test email**, then **Save email settings**. The receiver sends the email itself, so it also works with Auto receive and no browser open. The email gives the file name, size, duration, speed, SHA-256 result and save path.
 
 The SMTP password is kept in `notifications.json` in the state folder (`~/.hdmi-transfer` by default) and is never shown again by the web interface.
+
+### HTTPS mode
+
+```powershell
+.\start-https.bat
+```
+
+On POSIX systems, use `sh start-https.sh`. It is `start.bat --https`: the same receiver on `https://<receiver>:5443` with a self-signed certificate created in the state folder (`tls/`). The certificate names `localhost`, the computer name and its LAN address, and is renewed when the address changes. To use your own certificate, pass `--cert cert.pem --key key.pem`.
+
+The first time, the browser of another PC warns that the certificate is not trusted. To trust it once on that PC (Windows), download it from `https://<receiver>:5443/certificate` and run:
+
+```powershell
+certutil -user -addstore Root "$HOME\Downloads\hdmi-transfer.crt"
+```
+
+Restart the browser. If the receiver's LAN address changes, a new certificate is created and has to be installed again.
 
 ## Command-line usage
 

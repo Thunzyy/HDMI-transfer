@@ -93,6 +93,16 @@ def _register_page_routes(app: Flask, static_dir: Path) -> None:
     def sender_app():
         return _send_sender_html()
 
+    @app.route("/certificate")
+    def certificate():
+        # Public certificate of --https, for other PCs to trust it once. Never the key.
+        path = app.config.get("TLS_CERT")
+        if not path or not os.path.isfile(path):
+            return Response("HTTPS is not enabled on this receiver.\n", status=404,
+                            mimetype="text/plain")
+        return send_file(path, mimetype="application/x-x509-ca-cert",
+                         as_attachment=True, download_name="hdmi-transfer.crt")
+
     @app.route("/favicon.ico")
     def favicon():
         return send_from_directory(

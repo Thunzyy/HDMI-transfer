@@ -100,6 +100,8 @@ sh start.sh
 
 The launchers install web dependencies into `.venv`, then start the server. The first launch requires access to dependency downloads. Open **[http://localhost:5000](http://localhost:5000)** and keep the terminal open. Stop the server with `Ctrl+C`.
 
+For browser notifications from another PC, `start-https.bat` (or `sh start-https.sh`) serves the same receiver over HTTPS on port 5443. See [HTTPS mode](docs/getting-started.md#https-mode).
+
 Windows is the automated quality-gate platform. A POSIX launcher is provided for Linux/macOS; capture-card and driver compatibility must be checked on each system.
 
 <details>

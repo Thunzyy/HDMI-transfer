@@ -102,6 +102,7 @@
 .pf-label-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
 .link-btn{background:none;border:none;padding:0;font:inherit;font-size:12px;color:var(--fg-lighter);cursor:pointer;text-decoration:underline;text-underline-offset:2px}
 .link-btn:hover{color:var(--red)}
+.hint-link{color:var(--accent);text-underline-offset:2px}
 
 @media (max-width: 760px) {
   .profile-form-grid{grid-template-columns:1fr}
@@ -583,7 +584,7 @@
     let text = "Applies to this browser";
     let warn = false;
     if (!("Notification" in window) || !window.isSecureContext) {
-      text = "Unavailable here: browsers only allow notifications on https or localhost. Open Receive at http://localhost on the receiver, or use email.";
+      text = "Unavailable here: browsers only allow notifications on https or localhost. Start the receiver with start-https (HTTPS mode), or use email.";
       warn = true;
     } else if (Notification.permission === "denied") {
       text = "Blocked in this browser's site settings. Allow notifications for this site, then enable again.";
@@ -593,6 +594,14 @@
     }
     browserNotifyHint.textContent = text;
     browserNotifyHint.classList.toggle("warn", warn);
+    if (location.protocol === "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) {
+      // Another PC on HTTPS mode: offer the certificate so the browser stops warning.
+      const link = document.createElement("a");
+      link.href = "/certificate";
+      link.textContent = "Download the receiver certificate";
+      link.className = "hint-link";
+      browserNotifyHint.append(" ", link, " to trust it on this PC.");
+    }
   }
 
   browserNotify.value = stored().browserNotify ? "1" : "0";
