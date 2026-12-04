@@ -124,15 +124,39 @@ are stored under `received_files/.partial/` until the transfer completes.
 
 - **Linked mode (sender connected to the receiver):** just select the same file
   or folder again and press Start. The sender asks the receiver which segments
-  are missing and sends only those.
+  are missing and sends only those. If the receiver already has every segment
+  (it stopped while finishing), the sender shows header frames until the
+  receiver has finished the transfer. The sender stops by itself when the
+  receiver reports an error for this transfer, or that it already received it.
 - **Offline mode (HDMI only):** the receiver shows "If the transfer stops:
   resume at segment N". Select the same file or folder on the sender, type N in
   **Start at segment**, and press Start. The sender hints the last segment it
-  sent, but the number shown by the receiver is the one to trust.
+  sent, but the number shown by the receiver is the one to trust. After the
+  last segment the sender starts over; each new pass sends new droplets, so a
+  segment missed in one pass adds up with the next one.
 
 Partial transfers are listed in the receiver under **Partial transfers**, where
 they can be deleted. A transfer is only continued when the files are unchanged
-(same paths, sizes, modification times and start of data).
+(same paths, sizes, modification times and start of data). Select a folder the
+same way each time: the folder picker and a drag-and-drop can give a different
+transfer (only a drop keeps empty folders), so resume with the method you
+started with.
+
+A transfer that got every segment before the receiver stopped is finished the
+next time the receiver starts. A file received again with **Receive again**
+in the History is accepted within a few seconds, without restarting the
+receiver.
+
+Received folders appear in the History like files: they can be opened in the
+file manager and deleted (with everything in them), but not downloaded as one
+file. The SHA-256 shown for a single file is the file's own hash, the value
+`Get-FileHash` gives; for a folder it is the hash of the whole transfer.
+
+On Windows, a deep folder can exceed the 260-character path limit while it is
+received: files are written under `received_files\.partial\<id>\tree\`, about
+30 characters longer than their final path. Enable long paths
+(`LongPathsEnabled` in the registry, or the "Enable Win32 long paths" policy)
+when you send deep folder trees.
 
 ## Test with one PC
 

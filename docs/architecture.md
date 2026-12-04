@@ -143,21 +143,50 @@ segment in progress. Manifest paths are validated before anything is created
 (relative, no `..`, no drive letter, no reserved Windows names), and the free
 disk space is checked when a transfer is first seen. When every segment is done,
 the receiver moves `tree/` to the output folder with the usual duplicate naming,
-restores modification times, records history and deletes `.partial/<id>`. Frames
-whose `transfer_id` matches a completed history entry are ignored until the
-entry's **Receive again** is used.
+restores modification times, records history and deletes `.partial/<id>`. The
+complete event's SHA-256 is the file's own hash for a single file (what
+`Get-FileHash` shows) and the whole stream's hash for a folder, both computed in
+the same read. A partial that has every segment but was not finalized (the
+receiver stopped while finishing) is finalized by any frame of its id, and by a
+Fountain or Auto worker when it starts, before it opens the capture device.
+Frames whose `transfer_id` matches a completed history entry are ignored; the
+history is asked again at most every 5 s, so the entry's **Receive again**
+takes effect without restarting the receiver.
+
+Nothing in `.partial/` is deleted because it could not be read: an `OSError`
+reading `state.json` is raised (the next header frame retries), and an
+unparseable `state.json` moves the folder aside as `<id>.corrupt-<time>`. Only a
+folder with no `state.json` at all is replaced. Writes of `state.json` and opens
+of tree files retry a Windows sharing violation (antivirus, indexer) five times.
+Store errors reach the receiver as an `error` status with `retrying`: the
+permanent ones (`PermanentTransferError` subclasses: no space, header mismatch,
+invalid header; and a bad manifest) ignore the transfer id for the session,
+any other error only drops it from the session cache until the next header
+frame reopens it.
+
+Paths under `.partial/<id>/tree/` are about 30 characters longer than their
+final location: on Windows, deep folders need `LongPathsEnabled`.
 
 **Resume.** Stopping or resetting the receiver keeps finished segments, and
 `.partial/` is reloaded on restart.
 - Linked mode: before sending, the sender asks
   `GET /api/receive/transfers/<id>` for the missing segments and sends only
   those, the segments holding the manifest first when they are missing. An
-  unknown transfer (404) means everything is missing.
+  unknown transfer (404) means everything is missing. A known transfer with
+  nothing missing gets header frames until the receiver reports `complete`
+  (or 5 minutes pass). The sender stops on an `error` status for its
+  `transfer_id` unless `retrying` is true, and on `already_received`.
 - Offline mode: the sender has no feedback channel. Each segment gets
   `ceil(K x redundancy)` droplets, and after the last segment the
-  sender loops from its start segment. The user sets **Start at segment** from
-  the receiver's "resume at segment N". The receiver ignores segments it already
-  has.
+  sender loops from its start segment. Pass `p` of a segment starts at seed
+  `p x target + 1` (pass 0 at seed 1), so every pass sends new droplets. The
+  receiver keeps up to 8 unfinished segment decoders, least recently used
+  evicted first, so the passes add up (worst case about 8 x segment size of
+  memory). The user sets **Start at segment** from the receiver's "resume at
+  segment N". The receiver ignores segments it already has.
+- A folder chosen with the folder picker and the same folder dropped can give
+  different transfer ids (empty folders are only seen on a drop), so a resume
+  must use the same method.
 
 **Receiver API.**
 - `GET /api/receive/status` reports `transfer_id`, `segment_count`,
@@ -168,6 +197,9 @@ entry's **Receive again** is used.
   ranges (404 if unknown). Indices are 0-based; the UI shows 1-based numbers.
 - `DELETE /api/receive/transfers/<id>` deletes a partial transfer (409 while it
   is being received).
+- `GET /api/receive/files` lists the top-level files and folders of the output
+  folder (`is_dir`, total size), never `.partial`. `DELETE
+  /api/receive/file/<name>` removes a file, or a folder recursively.
 - `POST /api/history/<id>/receive-again` clears the completed-transfer record
   of that history entry, so frames with its `transfer_id` are accepted again.
   Returns `{"ok": true}`, or 404 for an unknown entry.
