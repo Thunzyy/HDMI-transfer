@@ -522,10 +522,11 @@ class SegmentStore:
             raise
         return partial
 
-    def list(self) -> list[PartialSummary]:
-        summaries: list[PartialSummary] = []
+    def _partials(self) -> list[PartialTransfer]:
+        """Every readable partial; unreadable or corrupt ones are skipped."""
+        partials: list[PartialTransfer] = []
         if not self._partial_root.is_dir():
-            return summaries
+            return partials
         for directory in sorted(self._partial_root.iterdir()):
             if not directory.is_dir() or not _PARTIAL_NAME.fullmatch(directory.name):
                 continue  # e.g. a corrupt partial set aside
@@ -534,8 +535,16 @@ class SegmentStore:
             except (OSError, CorruptPartialError):
                 log.warning("skipping unreadable partial %s", directory, exc_info=True)
                 continue
-            if partial is None:
-                continue
+            if partial is not None:
+                partials.append(partial)
+        return partials
+
+    def list_complete(self) -> list[PartialTransfer]:
+        return [p for p in self._partials() if p.is_complete()]
+
+    def list(self) -> list[PartialSummary]:
+        summaries: list[PartialSummary] = []
+        for partial in self._partials():
             h = partial.header
             summaries.append(PartialSummary(
                 transfer_id=_hex_id(h.transfer_id), name=h.name,

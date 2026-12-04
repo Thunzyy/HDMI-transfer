@@ -376,6 +376,8 @@ class ReceiverWorker(threading.Thread):
     # -- main entry ------------------------------------------------------
 
     def run(self) -> None:
+        if self._finish_complete_partials():
+            return
         pending_targets = list(self._capture_targets)
 
         while pending_targets and not self._stop_event.is_set():
@@ -442,6 +444,25 @@ class ReceiverWorker(threading.Thread):
             finally:
                 with self._preview_condition:
                     self._preview_condition.notify_all()
+
+    def _finish_complete_partials(self) -> bool:
+        """Finalize segmented transfers that got every segment before a stop.
+
+        Without this, a receiver stopped between the last segment write and the
+        end of finalize leaves the data in ``.partial`` (a linked sender finds
+        nothing missing). Runs before the capture device opens; this worker then
+        ends like after any received file. Returns True when one was finished.
+        """
+        if (self._segment_store is None or self._calibrate_only
+                or self._mode == "sequential"):
+            return False
+        events = self._new_fountain_session().finalize_complete_partials()
+        for event in events:
+            if event.kind == "complete":
+                self._finish_file(dict(event.data), None)
+            else:
+                self._publish(event.kind, dict(event.data))
+        return any(event.kind == "complete" for event in events)
 
     def _receive_from(self, cap) -> bool:
         """Calibrate, then receive a file (or stop, in calibrate-only mode).

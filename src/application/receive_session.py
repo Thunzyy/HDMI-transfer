@@ -218,6 +218,15 @@ class ReceiveSession:
 
         raise ValueError(f"Unsupported receive protocol: {protocol}")
 
+    def finalize_complete_partials(self) -> list[ReceiveEvent]:
+        """Finish segmented partials already complete on disk (see SegmentedReceive)."""
+        if self._completed or self._segmented is None:
+            return []
+        events = self._segmented.finalize_complete_partials()
+        if any(event.kind == "complete" for event in events):
+            self._completed = True
+        return events
+
     def _segmented_allowed(self) -> bool:
         """Whether v3 frames may be decoded in the current state."""
         if self._segmented is None or self.mode not in {"fountain", "auto"}:

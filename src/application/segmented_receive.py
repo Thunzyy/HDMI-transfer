@@ -83,6 +83,10 @@ class SegmentStorePort(Protocol):
 
     def find(self, transfer_id: int) -> PartialTransferPort | None: ...
 
+    def list_complete(self) -> list[PartialTransferPort]:
+        """Partials whose every segment is on disk but that were never finalized."""
+        ...
+
 
 @dataclass
 class _LiveDecoder:
@@ -141,6 +145,22 @@ class SegmentedReceive:
     @property
     def has_progress(self) -> bool:
         return bool(self._partials or self._decoders or self._held)
+
+    def finalize_complete_partials(self) -> list[ReceiveEvent]:
+        """Finish partials that got every segment before the receiver stopped.
+
+        Called when a receiver starts: a stop between the last segment write and
+        the end of finalize() must not leave the data in ``.partial`` forever.
+        """
+        try:
+            found = self._store.list_complete()
+        except Exception:  # noqa: BLE001 - retried by the next frame or start
+            return []
+        events: list[ReceiveEvent] = []
+        for partial in found:
+            if partial.header.transfer_id not in self._ignored:
+                events.extend(self._complete(partial))
+        return events
 
     def feed(self, frame: SegmentedFrame) -> list[ReceiveEvent]:
         if self._started_at is None:
@@ -217,9 +237,15 @@ class SegmentedReceive:
             if d.segment_index in partial.done:
                 self.skipped_frames += 1
                 return []
-        elif key in self._held or d.segment_index in self._done_before_header(tid):
-            self.skipped_frames += 1
-            return []
+        else:
+            found = self._find_before_header(tid)
+            if found is not None and found.is_complete():
+                # Every segment is on disk (stopped before finalize): finish it now.
+                self._partials[tid] = found
+                return self._complete(found)
+            if key in self._held or d.segment_index in self._known_done[tid]:
+                self.skipped_frames += 1
+                return []
 
         live = self._decoders.get(key)
         if live is not None and (
@@ -255,16 +281,20 @@ class SegmentedReceive:
             return []
         return self._store_segment(partial, d.segment_index, content)
 
-    def _done_before_header(self, tid: int) -> frozenset[int]:
-        done = self._known_done.get(tid)
-        if done is None:
-            try:
-                found = self._store.find(tid)
-            except Exception:  # noqa: BLE001 - only an optimisation
-                found = None
-            done = found.done if found is not None else frozenset()
-            self._known_done[tid] = done
-        return done
+    def _find_before_header(self, tid: int) -> PartialTransferPort | None:
+        """Look the id up on disk once per session; cache its done set.
+
+        Returns the partial only on the first lookup, so a complete one is
+        finished once; later calls return None and use the cached done set.
+        """
+        if tid in self._known_done:
+            return None
+        try:
+            found = self._store.find(tid)
+        except Exception:  # noqa: BLE001 - only an optimisation
+            found = None
+        self._known_done[tid] = found.done if found is not None else frozenset()
+        return found
 
     def _hold(self, key: tuple[int, int], segment_count: int, segment_size: int,
               content: bytes) -> None:

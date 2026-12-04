@@ -411,3 +411,83 @@ def test_cli_worker_gets_store_and_history_predicate(tmp_path, monkeypatch):
     assert isinstance(captured["segment_store"], SegmentStore)
     assert captured["segment_store"]._output_dir == tmp_path / "out"
     assert captured["is_transfer_completed"].__self__.__class__ is HistoryStore
+
+
+# -- a partial fully received before the receiver stopped ------------------------
+
+def _fully_received_partial(tmp_path):
+    """Every segment written and acknowledged, then the receiver stopped before finalize."""
+    content, stream, manifest_size = _file_stream()
+    proto = SegmentedProtocol(PROFILE)
+    enc = SegmentedStreamEncoder(stream, "hello.bin", proto.payload_size, SEGMENT_SIZE,
+                                 manifest_size=manifest_size)
+    store = SegmentStore(tmp_path / "out")
+    partial = store.open(enc.header)
+    for i in range(enc.segment_count):
+        partial.write_segment(i, stream[i * SEGMENT_SIZE:(i + 1) * SEGMENT_SIZE])
+    assert partial.is_complete()
+    return content, stream, enc
+
+
+def test_worker_start_finalizes_a_complete_partial(tmp_path, monkeypatch):
+    content, _, enc = _fully_received_partial(tmp_path)
+
+    def no_device(*_args, **_kwargs):
+        raise AssertionError("finishing a received partial needs no capture device")
+
+    monkeypatch.setattr("hdmi_transfer.adapters.receive_worker.CaptureSource", no_device)
+    history = HistoryStore()
+    worker = _worker(tmp_path, mode="auto", history_store=history,
+                     is_transfer_completed=history.is_completed_transfer)
+    q = worker.subscribe()
+    worker.run()
+
+    complete = [e["data"] for e in _drain(q) if e["type"] == "complete"]
+    assert len(complete) == 1
+    assert Path(complete[0]["save_path"]).read_bytes() == content
+    assert history.is_completed_transfer(enc.header.transfer_id)
+    state = worker.get_runtime_state()
+    assert state["state"] == "complete"
+    assert state["transfer_id"] == f"{enc.header.transfer_id:016x}"
+    assert SegmentStore(tmp_path / "out").list() == []
+
+
+@pytest.mark.parametrize("mode", ["sequential"])
+def test_worker_start_leaves_partials_alone_in_sequential_mode(tmp_path, monkeypatch, mode):
+    _fully_received_partial(tmp_path)
+
+    class Opened(Exception):
+        pass
+
+    def device(*_args, **_kwargs):
+        raise Opened()
+
+    monkeypatch.setattr("hdmi_transfer.adapters.receive_worker.CaptureSource", device)
+    worker = _worker(tmp_path, mode=mode)
+    worker.run()
+    assert len(SegmentStore(tmp_path / "out").list()) == 1
+
+
+def test_restart_then_linked_header_frames_finalize(tmp_path):
+    """Receiver stopped after the last segment write, restarted: the transfer
+    lookup reports nothing missing, the linked sender sends header frames only,
+    and the receiver finishes the transfer."""
+    content, stream, enc = _fully_received_partial(tmp_path)
+    hex_id = f"{enc.header.transfer_id:016x}"
+    app = server.create_app(output_dir=str(tmp_path / "out"), runtime=False)
+    detail = app.test_client().get(f"/api/receive/transfers/{hex_id}").get_json()
+    assert detail["missing_segments"] == [] and detail["next_missing_segment"] is None
+
+    history = HistoryStore()
+    worker = _worker(tmp_path, history_store=history,
+                     is_transfer_completed=history.is_completed_transfer)
+    q = worker.subscribe()
+    _, images = _segmented_images(stream, "hello.bin", enc.header.manifest_size,
+                                  frames_per_segment=1, segments=[0, 0, 0])
+    worker._run_fountain(_ListCap(images, worker))
+
+    complete = [e["data"] for e in _drain(q) if e["type"] == "complete"]
+    assert len(complete) == 1
+    assert Path(complete[0]["save_path"]).read_bytes() == content
+    assert history.is_completed_transfer(enc.header.transfer_id)
+    assert app.test_client().get(f"/api/receive/transfers/{hex_id}").status_code == 404

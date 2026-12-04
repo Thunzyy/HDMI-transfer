@@ -86,6 +86,9 @@ class FakeStore:
     def find(self, transfer_id):
         return self.partials.get(transfer_id)
 
+    def list_complete(self):
+        return [p for p in self.partials.values() if p.is_complete() and not p.finalized]
+
 
 def make_encoder(size=SEG * 3 + 100, seed=1):
     stream = np.random.default_rng(seed).integers(0, 256, size, dtype=np.uint8).tobytes()
@@ -269,6 +272,64 @@ def test_already_received_is_not_announced_twice():
     now[0] += 10.0
     events += feed_all(rx, frames_for(enc, 1))
     assert [e.data["state"] for e in events] == ["already_received"]
+
+
+def test_complete_partial_on_disk_is_finalized_on_a_data_frame():
+    _, enc = make_encoder()
+    store = FakeStore()
+    store.preset(enc.header, set(range(enc.segment_count)))
+    rx = SegmentedReceive(store, progress_due=always_due)
+    data = next(f for f in frames_for(enc, 2) if f.kind == "data")
+    events = rx.feed(data)
+    assert store.partials[enc.header.transfer_id].finalized
+    complete = kinds(events, "complete")
+    assert len(complete) == 1 and complete[0].data["transfer_id"] == f"{enc.header.transfer_id:016x}"
+    assert store.opened == []
+    assert rx.feed(data) == []  # finished: later frames of the id are ignored
+
+
+def test_complete_partial_on_disk_is_finalized_on_a_header_frame():
+    _, enc = make_encoder()
+    store = FakeStore()
+    store.preset(enc.header, set(range(enc.segment_count)))
+    rx = SegmentedReceive(store, progress_due=always_due)
+    events = rx.feed(frames_for(enc, 0, count=1)[0])
+    assert store.partials[enc.header.transfer_id].finalized
+    assert len(kinds(events, "complete")) == 1
+
+
+def test_finalize_complete_partials_at_start():
+    _, done_enc = make_encoder(seed=1)
+    _, open_enc = make_encoder(seed=2)
+    store = FakeStore()
+    store.preset(done_enc.header, set(range(done_enc.segment_count)))
+    store.preset(open_enc.header, {0})
+    rx = SegmentedReceive(store, progress_due=always_due)
+    events = rx.finalize_complete_partials()
+    assert [e.kind for e in events] == ["complete"]
+    assert events[0].data["transfer_id"] == f"{done_enc.header.transfer_id:016x}"
+    assert store.partials[done_enc.header.transfer_id].finalized
+    assert not store.partials[open_enc.header.transfer_id].finalized
+
+
+def test_finalize_complete_partials_reports_a_store_failure():
+    class BrokenStore(FakeStore):
+        def list_complete(self):
+            raise PermissionError(32, "sharing violation")
+
+    rx = SegmentedReceive(BrokenStore(), progress_due=always_due)
+    assert rx.finalize_complete_partials() == []
+
+
+def test_session_finalize_complete_partials_ends_the_session():
+    _, enc = make_encoder()
+    store = FakeStore()
+    store.preset(enc.header, set(range(enc.segment_count)))
+    session = ReceiveSession(mode="auto", profile=PROFILES["balanced"], segment_store=store)
+    events = session.finalize_complete_partials()
+    assert [e.kind for e in events] == ["complete"]
+    assert session.finalize_complete_partials() == []
+    assert ReceiveSession(mode="auto", profile=PROFILES["balanced"]).finalize_complete_partials() == []
 
 
 def test_corrupt_segment_resets_decoder(monkeypatch):
