@@ -170,3 +170,30 @@ def test_protocol_pixel_roundtrip_and_v2_isolation(bpc):
 
 def test_registry():
     assert isinstance(get_protocol("segmented"), SegmentedProtocol)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        dict(k=0),
+        dict(segment_count=0, segment_index=0),
+        dict(segment_index=10),
+        dict(segment_index=11),
+        dict(segment_size=0),
+    ],
+)
+def test_parse_rejects_inconsistent_data_frames(fields):
+    base = dict(transfer_id=1, segment_index=3, segment_count=10,
+                segment_size=1000, seed=5, k=12)
+    base.update(fields)
+    raw = encode_data_frame_bytes(DataFrameHeader(**base), b"\x01" * 50, frame_size=83)
+    assert parse_frame_bytes(raw, payload_size=50) is None
+
+
+@pytest.mark.parametrize("fields", [dict(segment_count=0), dict(segment_size=0)])
+def test_parse_rejects_inconsistent_header_frames(fields):
+    base = dict(transfer_id=1, total_size=99, manifest_size=0,
+                segment_size=99, segment_count=1, name="f")
+    base.update(fields)
+    raw = encode_header_frame_bytes(TransferHeader(**base), frame_size=200)
+    assert parse_frame_bytes(raw, payload_size=50) is None

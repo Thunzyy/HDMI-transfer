@@ -111,7 +111,11 @@ def encode_header_frame_bytes(h: TransferHeader, frame_size: int) -> bytes:
 
 
 def parse_frame_bytes(raw: bytes, payload_size: int) -> SegmentedFrame | None:
-    """Parse a v3 frame; ``None`` on wrong magic/kind, bad CRC or lengths."""
+    """Parse a v3 frame; ``None`` on wrong magic/kind, bad CRC or lengths.
+
+    Frames whose fields cannot describe a real transfer (``K < 1``, zero
+    segment size or count, segment index out of range) are rejected too.
+    """
     if len(raw) < 3:
         return None
     magic, kind = struct.unpack(">HB", raw[:3])
@@ -130,6 +134,8 @@ def parse_frame_bytes(raw: bytes, payload_size: int) -> SegmentedFrame | None:
         _, _, tid, seg_idx, seg_count, seg_size, seed, k = struct.unpack(
             DATA_HEADER_FMT, pre,
         )
+        if k < 1 or seg_size == 0 or seg_count == 0 or seg_idx >= seg_count:
+            return None
         return SegmentedFrame(
             kind="data",
             data=DataFrameHeader(tid, seg_idx, seg_count, seg_size, seed, k),
@@ -144,7 +150,7 @@ def parse_frame_bytes(raw: bytes, payload_size: int) -> SegmentedFrame | None:
         _, _, tid, total, manifest_size, seg_size, seg_count, name_len = (
             struct.unpack(HEADER_FRAME_FMT, pre)
         )
-        if name_len > MAX_NAME_BYTES:
+        if name_len > MAX_NAME_BYTES or seg_count == 0 or seg_size == 0:
             return None
         name_end = HEADER_FRAME_PRE_CRC + name_len
         if len(raw) < name_end + 4:
