@@ -571,6 +571,7 @@
   };
   const forgetBtn = document.getElementById("smtpForgetPassword");
   const HEADERS = {"Content-Type": "application/json"};
+  const PASSWORD_MASK = "•".repeat(16); // shown as dots; never a real password
   const DEFAULT_PORTS = {starttls: "587", ssl: "465", none: "25"};
 
   function stored() {
@@ -629,7 +630,8 @@
       port: Number(f.port.value),
       security: f.security.value,
       username: f.username.value.trim(),
-      password: f.password.value,
+      // The mask stands for the saved password: send nothing so the server keeps it.
+      password: f.password.value === PASSWORD_MASK ? "" : f.password.value,
       sender: f.sender.value.trim(),
       recipients: f.recipients.value.trim(),
     };
@@ -643,8 +645,8 @@
     f.username.value = d.username || "";
     f.sender.value = d.sender || "";
     f.recipients.value = d.recipients || "";
-    f.password.value = "";
-    f.password.placeholder = d.password_set ? "Saved for this server. Leave empty to keep it" : "";
+    f.password.value = d.password_set ? PASSWORD_MASK : "";
+    f.password.placeholder = "";
     forgetBtn.hidden = !d.password_set;
   }
 
@@ -656,6 +658,15 @@
       setStatus(err.message, "error");
     }
   });
+
+  // Typing into the masked field replaces the saved password instead of appending to the mask.
+  f.password.addEventListener("focus", () => {
+    if (f.password.value === PASSWORD_MASK) f.password.select();
+  });
+  // The server only reuses the saved password for the same account: drop the mask when it changes.
+  [f.host, f.port, f.security, f.username].forEach(el => el.addEventListener("input", () => {
+    if (f.password.value === PASSWORD_MASK) f.password.value = "";
+  }));
 
   f.security.addEventListener("change", () => {
     if (Object.values(DEFAULT_PORTS).includes(f.port.value)) f.port.value = DEFAULT_PORTS[f.security.value];
