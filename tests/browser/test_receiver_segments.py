@@ -240,3 +240,34 @@ def test_history_receive_again_only_for_segmented_entries(browser, server):
     WebDriverWait(browser, 10).until(
         lambda d: d.execute_script(
             "return window.__fetchLog.some(e => e[0] === 'POST' && e[1] === '/api/history/7/receive-again')"))
+
+
+def test_history_received_folder_is_on_disk_and_deletes_as_a_folder(browser, server):
+    entry = {"type": "received", "id": 9, "filename": "photos", "size": 15, "duration": 1,
+             "speed": 1, "success": True, "protocol": "segmented", "transfer_id": TID,
+             "timestamp": 1_700_000_000_000, "systemPath": "C:/out/photos"}
+    folder = {"filename": "photos", "system_path": "C:/out/photos", "is_dir": True,
+              "size": 15, "modified_ms": 1_700_000_000_000}
+    _open(browser, server + "/history", {
+        "GET /api/history": {"body": [entry]},
+        "GET /api/receive/files": {"body": [folder]},
+        "DELETE /api/receive/file/photos": {"body": {"status": "deleted", "exists": False}},
+        "DELETE /api/history/9": {"body": {"ok": True}},
+    })
+    WebDriverWait(browser, 10).until(
+        lambda d: len(d.find_elements(By.CSS_SELECTOR, "#historyBody tr")) == 1)
+    row = browser.find_element(By.CSS_SELECTOR, "#historyBody tr")
+    assert "Missing" not in row.text and "OK" in row.text
+    assert not row.find_elements(By.CSS_SELECTOR, "a[download]")  # a folder is not one download
+    assert row.find_elements(By.CSS_SELECTOR, "button[data-action=open]")
+    delete = row.find_element(By.CSS_SELECTOR, "button[data-action=delete]")
+    assert delete.get_attribute("data-tooltip") == "Delete folder"
+
+    delete.click()
+    WebDriverWait(browser, 10).until(lambda d: d.find_element(By.ID, "confirmModalMessage").text)
+    assert 'the folder "photos" and everything in it' in _text(browser, "confirmModalMessage")
+    assert _text(browser, "confirmModalConfirm") == "Delete folder"
+    browser.find_element(By.ID, "confirmModalConfirm").click()
+    WebDriverWait(browser, 10).until(
+        lambda d: d.execute_script(
+            "return window.__fetchLog.some(e => e[0] === 'DELETE' && e[1] === '/api/receive/file/photos')"))

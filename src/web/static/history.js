@@ -263,6 +263,7 @@
         size: item.size != null ? item.size : (disk ? disk.size : null),
         systemPath: item.systemPath || (disk ? disk.system_path : ""),
         fileExists: Boolean(disk),
+        isFolder: disk ? Boolean(disk.is_dir) : Boolean(item.is_folder),
       };
     });
     const localOnly = localItems
@@ -278,6 +279,7 @@
         size: item.size != null ? item.size : (disk ? disk.size : null),
         systemPath: item.systemPath || (disk ? disk.system_path : ""),
         fileExists: item.type === "received" && item.filename ? Boolean(disk) : item.fileExists,
+        isFolder: Boolean(disk && disk.is_dir),
         timestamp: item.timestamp != null ? item.timestamp : (disk ? disk.modified_ms : Date.now()),
       };
     }));
@@ -295,6 +297,7 @@
         protocol: "disk",
         systemPath: file.system_path,
         fileExists: true,
+        isFolder: Boolean(file.is_dir),
         imported: true,
         localIndex: null,
       });
@@ -435,8 +438,9 @@
       const originClass = originKey(item) === "disk" ? "origin-disk" : "origin-history";
       const canDeleteFile = item.type === "received" && Boolean(item.filename) && item.fileExists !== false;
       const canOpenLocation = item.type === "received" && Boolean(item.filename) && Boolean(item.systemPath);
-      const canDownload = canDeleteFile;
-      const deleteLabel = canDeleteFile ? "Delete file" : "Delete entry";
+      // A received folder can be revealed and deleted, not downloaded as one file.
+      const canDownload = canDeleteFile && !item.isFolder;
+      const deleteLabel = canDeleteFile ? (item.isFolder ? "Delete folder" : "Delete file") : "Delete entry";
       const downloadUrl = item.filename ? "/api/receive/download/" + encodeURIComponent(item.filename) : "";
       const fileLabel = escapeHtml(item.filename || "entry");
       const actionButtons = [];
@@ -626,10 +630,13 @@
   async function deleteSelected() {
     const items = selectedItems();
     if (!items.length) return;
-    const files = items.filter((item) => item.type === "received" && Boolean(item.filename) && item.fileExists !== false).length;
-    const entries = items.length - files;
+    const onDisk = items.filter((item) => item.type === "received" && Boolean(item.filename) && item.fileExists !== false);
+    const folders = onDisk.filter((item) => item.isFolder).length;
+    const files = onDisk.length - folders;
+    const entries = items.length - onDisk.length;
     const parts = [];
     if (files) parts.push(files + " file" + (files === 1 ? "" : "s") + " from the receiver disk");
+    if (folders) parts.push(folders + " folder" + (folders === 1 ? "" : "s") + " and everything in them from the receiver disk");
     if (entries) parts.push(entries + " history entr" + (entries === 1 ? "y" : "ies"));
     const confirmed = await showConfirmModal({
       title: "Delete " + items.length + " item" + (items.length === 1 ? "" : "s"),
@@ -662,14 +669,15 @@
     const hasLocalEntry = Number.isInteger(item.localIndex);
     const hasHistoryEntry = Number.isInteger(item.historyId);
     const label = item.filename || "this entry";
+    const what = item.isFolder ? `the folder "${label}" and everything in it` : `"${label}"`;
     const confirmed = await showConfirmModal({
-      title: canDeleteFile ? "Delete receiver file" : "Remove history entry",
+      title: canDeleteFile ? (item.isFolder ? "Delete receiver folder" : "Delete receiver file") : "Remove history entry",
       message: canDeleteFile
         ? (hasLocalEntry || hasHistoryEntry
-          ? `Delete "${label}" from disk and remove it from the history?`
-          : `Delete "${label}" from the receiver output directory?`)
+          ? `Delete ${what} from disk and remove it from the history?`
+          : `Delete ${what} from the receiver output directory?`)
         : `Remove "${label}" from the history list?`,
-      confirmLabel: canDeleteFile ? "Delete file" : "Remove entry",
+      confirmLabel: canDeleteFile ? (item.isFolder ? "Delete folder" : "Delete file") : "Remove entry",
     });
     if (!confirmed) return;
 
@@ -682,7 +690,7 @@
 
     if (canDeleteFile) {
       await refreshServerFiles({ silent: true });
-      setNotice("Receiver file deleted.");
+      setNotice(item.isFolder ? "Receiver folder deleted." : "Receiver file deleted.");
       return;
     }
 
