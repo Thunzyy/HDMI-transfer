@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from hdmi_transfer.adapters.segment_store import SegmentStore
@@ -46,13 +48,16 @@ class FakeWorker:
 def test_list_two_partials_newest_first(app) -> None:
     older, _ = make_partial(app, "old", b"a" * 100, (0,))
     newer, _ = make_partial(app, "new", b"b" * 100, (0, 1))
+    root = os.path.join(app.config["OUTPUT_DIR"], ".partial")
+    os.utime(os.path.join(root, older, "state.json"), (1_000_000, 1_000_000))
+    os.utime(os.path.join(root, newer, "state.json"), (2_000_000, 2_000_000))
     response = app.test_client().get("/api/receive/transfers")
     assert response.status_code == 200
     assert response.headers["Access-Control-Allow-Origin"] == "*"
     items = response.get_json()
     updated = [item["updated_at"] for item in items]
     assert updated == sorted(updated, reverse=True)
-    assert {item["transfer_id"] for item in items} == {older, newer}
+    assert [item["transfer_id"] for item in items] == [newer, older]
     by_id = {item["transfer_id"]: item for item in items}
     assert by_id[newer]["name"] == "new"
     assert by_id[newer]["segments_done"] == 2
@@ -117,3 +122,16 @@ def test_delete_allowed_when_worker_not_alive(app) -> None:
     tid, _ = make_partial(app, "p", b"g" * 100, (0,))
     app._receiver_worker = FakeWorker(tid, alive=False)
     assert app.test_client().delete(f"/api/receive/transfers/{tid}").status_code == 200
+
+
+def test_delete_fails_closed_when_worker_state_raises(app) -> None:
+    tid, _ = make_partial(app, "p", b"h" * 100, (0,))
+
+    class Broken(FakeWorker):
+        def get_runtime_state(self) -> dict:
+            raise RuntimeError("boom")
+
+    app._receiver_worker = Broken(tid)
+    client = app.test_client()
+    assert client.delete(f"/api/receive/transfers/{tid}").status_code == 409
+    assert client.get(f"/api/receive/transfers/{tid}").status_code == 200

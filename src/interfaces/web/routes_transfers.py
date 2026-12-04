@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import asdict
 
 from flask import Flask, jsonify
+
+log = logging.getLogger(__name__)
 
 _ID_RE = re.compile(r"[0-9a-f]{16}")
 
@@ -31,7 +34,10 @@ def register_transfer_routes(app: Flask) -> None:
                 return False
             return worker.get_runtime_state().get("transfer_id") == transfer_id
         except Exception:
-            return False
+            # Fail closed: when the worker's state is unreadable, assume the
+            # partial is being received and refuse to delete it.
+            log.exception("could not read receiver worker state; treating transfer as active")
+            return True
 
     @app.route("/api/receive/transfers")
     def api_list_transfers():
@@ -62,8 +68,12 @@ def register_transfer_routes(app: Flask) -> None:
     def api_delete_transfer(transfer_id: str):
         if not _ID_RE.fullmatch(transfer_id):
             return _reply({"error": "invalid transfer id"}, 400)
-        if _is_active(transfer_id):
-            return _reply({"error": "transfer is active"}, 409)
-        if not _store().delete(int(transfer_id, 16)):
+        # The lock stops a new worker starting between check and delete. A worker
+        # already running that begins writing this partial mid-request is accepted.
+        with app._receiver_control_lock:
+            if _is_active(transfer_id):
+                return _reply({"error": "transfer is active"}, 409)
+            deleted = _store().delete(int(transfer_id, 16))
+        if not deleted:
             return _reply({"error": "unknown transfer"}, 404)
         return _reply({"ok": True})
