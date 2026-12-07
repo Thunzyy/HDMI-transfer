@@ -243,9 +243,11 @@ erDiagram
 - `routes_notifications.py` (`GET|PUT /api/notifications/email`,
   `POST /api/notifications/email/test`) reads and saves the SMTP settings and
   sends a test email.
-- `hdmi-web --https` (`start-https.bat` / `start-https.sh`) serves the same
-  application over HTTPS on port 5443 with the certificate from `web.tls`, or
-  `--cert`/`--key`.
+- `hdmi-web --tls http|https|auto` picks the scheme (`--http` / `--https` are
+  shortcuts). `https` serves the same application on port 5443 with the
+  certificate from `web.tls`, or `--cert`/`--key`. `auto`, used by
+  `start.bat` / `start.sh`, falls back to HTTP on port 5000 when the
+  certificate cannot be created or loaded, or port 5443 is taken.
 - `preview_stream.py` belongs to the interface layer because it serves an HTTP stream; it uses `CaptureManager` for capture.
 - `python -m hdmi_transfer.web` listens on `0.0.0.0` by default so the sender
   PC can open `/sender` from the LAN (`--host 127.0.0.1` keeps it local);

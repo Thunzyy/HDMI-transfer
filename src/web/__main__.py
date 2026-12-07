@@ -7,6 +7,11 @@ Usage::
     python -m hdmi_transfer.web --host 127.0.0.1
     python -m hdmi_transfer.web --no-banner
     python -m hdmi_transfer.web --https
+    python -m hdmi_transfer.web --tls auto
+
+``--tls auto`` (used by start.bat / start.sh) starts over HTTPS when it can and
+falls back to HTTP otherwise: certificate creation failing, or port 5443 taken.
+``--http`` and ``--https`` force a mode; the last mode option wins.
 
 ``--https`` serves the same application over HTTPS (port 5443 by default) with
 a self-signed certificate kept in the state folder, or with ``--cert`` and
@@ -24,6 +29,9 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import socket
+import ssl
+from dataclasses import dataclass
 import logging
 import os
 
@@ -73,21 +81,89 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="do not print the logo banner at startup",
     )
     parser.add_argument(
+        "--tls",
+        choices=("http", "https", "auto"),
+        default="http",
+        help="http (default), https with a self-signed certificate (needed for browser "
+             "notifications from other PCs), or auto: https when possible, else http",
+    )
+    parser.add_argument(
         "--https",
-        action="store_true",
-        help="serve over HTTPS with a self-signed certificate (needed for browser "
-             "notifications from other PCs)",
+        action="store_const",
+        const="https",
+        dest="tls",
+        help="same as --tls https",
+    )
+    parser.add_argument(
+        "--http",
+        action="store_const",
+        const="http",
+        dest="tls",
+        help="same as --tls http",
     )
     parser.add_argument("--cert", help="certificate PEM file to use with --https instead of the generated one")
     parser.add_argument("--key", help="private key PEM file for --cert")
     args = parser.parse_args(argv)
     if (args.cert or args.key) and not (args.cert and args.key):
         parser.error("--cert and --key go together")
-    if args.cert:
-        args.https = True
-    if args.port is None:
-        args.port = 5443 if args.https else 5000
+    if args.cert and args.tls == "http":
+        args.tls = "https"
+    args.https = args.tls == "https"
+    if args.port is None and args.tls != "auto":
+        args.port = HTTPS_PORT if args.https else HTTP_PORT
     return args
+
+
+HTTP_PORT = 5000
+HTTPS_PORT = 5443
+
+
+@dataclass(frozen=True)
+class TlsPlan:
+    scheme: str
+    port: int
+    cert: str | None = None
+    key: str | None = None
+    fallback_reason: str | None = None
+
+
+def _port_free(host: str, port: int) -> bool:
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    with socket.socket(family, socket.SOCK_STREAM) as probe:
+        try:
+            probe.bind((host, port))
+        except OSError:
+            return False
+    return True
+
+
+def _certificate_files(args: argparse.Namespace, ensure) -> tuple[str, str]:
+    if args.cert:
+        cert_path, key_path = args.cert, args.key
+    else:
+        cert_path, key_path = ensure()
+    # Fails here, not in app.run, when the files cannot serve TLS.
+    ssl.create_default_context(ssl.Purpose.CLIENT_AUTH).load_cert_chain(str(cert_path), str(key_path))
+    return str(cert_path), str(key_path)
+
+
+def resolve_tls(args: argparse.Namespace, *, ensure=None, port_free=_port_free) -> TlsPlan:
+    """Decide http or https. In auto mode any https failure falls back to http."""
+    if ensure is None:
+        from hdmi_transfer.web.tls import ensure_certificate as ensure
+    if args.tls == "http":
+        return TlsPlan("http", args.port)
+    if args.tls == "https":
+        cert, key = _certificate_files(args, ensure)
+        return TlsPlan("https", args.port, cert, key)
+    https_port = args.port or HTTPS_PORT
+    try:
+        if not port_free(args.host, https_port):
+            raise OSError(f"port {https_port} is already in use")
+        cert, key = _certificate_files(args, ensure)
+    except Exception as exc:  # auto mode: any https problem means http
+        return TlsPlan("http", args.port or HTTP_PORT, fallback_reason=str(exc) or type(exc).__name__)
+    return TlsPlan("https", https_port, cert, key)
 
 
 def main() -> None:
@@ -96,24 +172,21 @@ def main() -> None:
     _quiet_server(args.debug)
     from hdmi_transfer.interfaces.web import create_app
 
+    plan = resolve_tls(args)
+    if plan.fallback_reason:
+        print(f"HTTPS unavailable ({plan.fallback_reason}); starting over HTTP.", flush=True)
     app = create_app()
     ssl_context = None
-    if args.https:
-        if args.cert:
-            cert_path, key_path = args.cert, args.key
-        else:
-            from hdmi_transfer.web.tls import ensure_certificate
-
-            cert_path, key_path = ensure_certificate()
-        app.config["TLS_CERT"] = str(cert_path)
-        ssl_context = (str(cert_path), str(key_path))
-    links = network.server_links(args.host, args.port, scheme="https" if args.https else "http")
+    if plan.scheme == "https":
+        app.config["TLS_CERT"] = plan.cert
+        ssl_context = (plan.cert, plan.key)
+    links = network.server_links(args.host, plan.port, scheme=plan.scheme)
     received = _display_path(app.config["OUTPUT_DIR"])
     if args.no_banner or not banner.show(links, received):
         for label, url in links:
             print(f"HDMI Transfer {label}: {url}")
     try:
-        app.run(host=args.host, port=args.port, debug=args.debug, threaded=True,
+        app.run(host=args.host, port=plan.port, debug=args.debug, threaded=True,
                 ssl_context=ssl_context)
     except KeyboardInterrupt:
         print("\nStopping HDMI Transfer web server...")
