@@ -67,7 +67,7 @@ uv sync --locked --extra web
 uv run --no-sync hdmi-web
 ```
 
-Open [http://localhost:5000](http://localhost:5000). The launchers run from the project directory, synchronize `.venv` with `uv.lock`, and forward arguments to the server. They stop if installation fails. The first launch may download Python and dependencies; later launches reuse the environment.
+The launchers start over HTTPS when they can, on [https://localhost:5443](https://localhost:5443), and fall back to HTTP on [http://localhost:5000](http://localhost:5000) when they cannot (certificate creation failing, or port 5443 taken). The banner shows the address in use. `.\start.bat --http` or `.\start.bat --https` forces a mode. The launchers run from the project directory, synchronize `.venv` with `uv.lock`, and forward arguments to the server. They stop if installation fails. The first launch may download Python and dependencies; later launches reuse the environment.
 
 The server listens on every network interface by default, so other computers on the LAN can open it; pass `--host 127.0.0.1` to keep it on this computer. Received files are stored in `received_files/` relative to the launch directory. Keep the terminal open; press `Ctrl+C` to stop the server.
 
@@ -79,7 +79,7 @@ To change the port:
 .\start.bat --port 5001
 ```
 
-On POSIX systems, use `sh start.sh --port 5001`, then open `http://localhost:5001`.
+On POSIX systems, use `sh start.sh --port 5001`. The port applies to the mode in use, so open the address the banner shows.
 
 ## Two PCs without a shared network
 
@@ -106,11 +106,11 @@ Run this on both computers for the corresponding files. A browser-only test does
 
 ## Two PCs on a trusted LAN
 
-To load the sender from the receiver's server, start it as usual with `.\start.bat` (or `sh start.sh`). The banner lists the addresses:
+To load the sender from the receiver's server, start it as usual with `.\start.bat` (or `sh start.sh`). The banner lists the addresses, `https://…:5443` in HTTPS mode or `http://…:5000` after a fallback to HTTP:
 
-- `Local`: `http://localhost:5000/`, on the receiver.
-- `Network`: `http://RECEIVER_IP:5000/`, from another computer.
-- `Sender`: `http://RECEIVER_IP:5000/sender`, to open on the sender PC.
+- `Local`: the address on the receiver.
+- `Network`: `https://RECEIVER_IP:5443/`, from another computer.
+- `Sender`: `https://RECEIVER_IP:5443/sender`, to open on the sender PC.
 
 If the banner shows no `Network` line, use `ipconfig` on Windows to find the receiver's IPv4 address. On first launch Windows may ask whether Python may accept connections; allow it on private networks, or allow the port through the firewall's private-network profile. The server exposes reception, history and downloads; do not publish it directly to the Internet.
 
@@ -137,11 +137,7 @@ The SMTP password is kept in `notifications.json` in the state folder (`~/.hdmi-
 
 ### HTTPS mode
 
-```powershell
-.\start-https.bat
-```
-
-On POSIX systems, use `sh start-https.sh`. It is `start.bat --https`: the same receiver on `https://<receiver>:5443` with a self-signed certificate created in the state folder (`tls/`). The certificate names `localhost`, the computer name and its LAN address, and is renewed when the address changes. To use your own certificate, pass `--cert cert.pem --key key.pem`.
+`.\start.bat` (or `sh start.sh`) starts in HTTPS mode by default, and `--https` forces it with no fallback to HTTP. It serves the receiver on `https://<receiver>:5443` with a self-signed certificate created in the state folder (`tls/`). The certificate names `localhost`, the computer name and its LAN address, and is renewed when the address changes. To use your own certificate, pass `--cert cert.pem --key key.pem`.
 
 The first time, the browser of another PC warns that the certificate is not trusted. To trust it once on that PC (Windows), download it from `https://<receiver>:5443/certificate` and run:
 

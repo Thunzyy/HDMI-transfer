@@ -1,4 +1,5 @@
 @echo off
+rem HTTPS when possible, else HTTP. Force a mode with --https or --http.
 setlocal
 where uv >nul 2>nul
 if errorlevel 1 (
@@ -12,7 +13,7 @@ if errorlevel 1 (
   popd
   exit /b 1
 )
-uv run --no-sync hdmi-web %*
+uv run --no-sync hdmi-web --tls auto %*
 set "hdmi_exit=%errorlevel%"
 popd
 exit /b %hdmi_exit%
