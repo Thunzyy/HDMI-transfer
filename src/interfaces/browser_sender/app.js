@@ -281,7 +281,7 @@
     state.vals = new Uint8Array(config.rows * config.cols * 3);
     if (state.rawBytes) {
       rechunk();
-      startBtn.disabled = !valid;
+      startBtn.disabled = !valid || state.K === 0;
     } else { startBtn.disabled = true; }
     updateDerivedStats(); updateChips(); saveSettings(); updateCalibrationHint();
   }
@@ -453,7 +453,8 @@
   function fmtSize(b) {
     if (b < 1024) return b + " B";
     if (b < 1048576) return (b / 1024).toFixed(1) + " KB";
-    return (b / 1048576).toFixed(2) + " MB";
+    if (b < 1073741824) return (b / 1048576).toFixed(2) + " MB";
+    return (b / 1073741824).toFixed(2) + " GB";
   }
 
   // The monitor rate sits in the Signal rows; the note below them only
@@ -1419,7 +1420,7 @@
     state.fileName = fileName;
     state.fileSize = raw.length;
     rechunk();
-    startBtn.disabled = false; stopBtn.disabled = true;
+    startBtn.disabled = state.K === 0; stopBtn.disabled = true;
 
     fileNameEl.textContent = fileName;
     fileSizeEl.textContent = fmtSize(raw.length);
@@ -1427,12 +1428,72 @@
     if (runtimeOptions.debugTitle) window.__senderPayload = () => ({ name: state.fileName, bytes: state.rawBytes });
   }
 
+  // The file metadata stores the size as a 32-bit integer and fountain
+  // frames store the chunk count K as a 16-bit integer.
+  const MAX_PAYLOAD_BYTES = 0xFFFFFFFF;
+  const MAX_FOUNTAIN_CHUNKS = 0xFFFF;
+
+  function payloadLimitError(size, fileName) {
+    const label = `${fileName} (${fmtSize(size)})`;
+    if (size > MAX_PAYLOAD_BYTES) {
+      return `${label} is too large: the transfer format is limited to 4 GB per file. `
+        + "Split it into smaller parts (for example a split 7-Zip archive) and send them one by one.";
+    }
+    if (config.protocol === "fountain" && config.payloadSize > 0) {
+      const wrappedSize = 4 + 32 + 2 + textEncoder.encode(fileName).length + size;
+      const chunks = Math.ceil(wrappedSize / config.payloadSize);
+      if (chunks > MAX_FOUNTAIN_CHUNKS) {
+        const maxSize = MAX_FOUNTAIN_CHUNKS * config.payloadSize;
+        return `${label} needs ${chunks} chunks, Fountain mode is limited to `
+          + `${MAX_FOUNTAIN_CHUNKS} (${fmtSize(maxSize)} with these settings). `
+          + "Switch to Sequential mode, or use a larger frame (higher bpc or smaller block size).";
+      }
+    }
+    return "";
+  }
+
+  // Shown in the drop zone itself: the config warning sits in the collapsed
+  // Advanced panel, where a load failure would go unseen.
+  const fileStatusEl = document.getElementById("fileStatus");
+
+  function setFileStatus(message, { error = false } = {}) {
+    fileStatusEl.textContent = message;
+    fileStatusEl.classList.toggle("error", error);
+    fileStatusEl.hidden = !message;
+  }
+
+  function clearFileError() {
+    setFileStatus("");
+  }
+
+  function reportFileError(message) {
+    setFileStatus(message, { error: true });
+    startBtn.disabled = true;
+  }
+
   function handleFile(file) {
     if (!file) return;
+    const limitError = payloadLimitError(file.size, file.name);
+    if (limitError) {
+      reportFileError(limitError);
+      return;
+    }
+    setFileStatus(`Reading ${file.name} (${fmtSize(file.size)})...`);
     const reader = new FileReader();
     reader.onload = async () => {
-      const raw = new Uint8Array(reader.result);
-      await applyLoadedBytes(raw, file.name);
+      try {
+        const raw = new Uint8Array(reader.result);
+        await applyLoadedBytes(raw, file.name);
+      } catch (err) {
+        reportFileError(`Unable to load ${file.name} (${fmtSize(file.size)}): ${err.message || err}`);
+      }
+    };
+    reader.onerror = () => {
+      const reason = (reader.error && reader.error.message) || "read failed";
+      reportFileError(
+        `Unable to read ${file.name} (${fmtSize(file.size)}): ${reason}. `
+        + "The browser may not have enough memory for a file this large.",
+      );
     };
     reader.readAsArrayBuffer(file);
   }
@@ -1440,12 +1501,11 @@
   // Folders and multi-file selections are zipped before sending.
   async function handleZipEntries(entries, archiveName) {
     if (!entries.length) return;
-    fileNameEl.textContent = "Zipping...";
+    setFileStatus(`Zipping ${archiveName}...`);
     try {
       await applyLoadedBytes(await zipArchive.build(entries), archiveName);
     } catch (err) {
-      fileNameEl.textContent = state.fileName || "--";
-      configWarningEl.textContent = err.message || String(err);
+      reportFileError(`Unable to zip ${archiveName}: ${err.message || err}`);
     }
   }
 
@@ -1484,6 +1544,13 @@
 
   function rechunk() {
     if (!state.rawBytes) return;
+    const limitError = payloadLimitError(state.rawBytes.length, state.fileName);
+    if (limitError) {
+      state.chunks = []; state.K = 0;
+      reportFileError(limitError);
+      return;
+    }
+    clearFileError();
     if (config.protocol === "fountain") {
       const wrapped = wrapWithMetadata({ name: state.fileName }, state.rawBytes, state.sha256Hash);
       state.rawWrapped = wrapped;
