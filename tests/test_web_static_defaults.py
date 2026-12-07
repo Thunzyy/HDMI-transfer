@@ -59,7 +59,6 @@ def test_settings_html_exposes_default_bpc_and_fountain_defaults() -> None:
     assert defaults["defaultBpc"] == "2"
     assert "const defaultBpc = document.getElementById(\"defaultBpc\");" in text
     assert "defaultBpc: Number(defaultBpc.value)," in text
-    assert 'Sender PCs and receiver defaults, shared by Send and Receive' in text
     assert '<span class="help-tip" tabindex="0">?' in text
 
 
@@ -93,3 +92,26 @@ def test_receiver_and_history_pages_carry_segmented_copy() -> None:
     history = (static / "history.js").read_text(encoding="utf-8")
     assert "Receive again" in history
     assert "/receive-again" in history
+
+
+REMOVED_STRINGS = [
+    "device(s) found",
+    "With a saved calibration, files are received at once.",
+    "Forget saved password",
+    "smtpForgetPassword",
+    "Through your SMTP server. Saved on the receiver.",
+    "On. Keep the Receive page open, a background tab is fine.",
+    "Low - recommended",
+    "Receiver only",
+    "One entry per sending machine",
+    "Add each PC that sends to this receiver.",
+    "Sender PCs and receiver defaults, shared by Send and Receive",
+    "Defaults apply after saving",
+]
+
+
+def test_receiver_and_settings_carry_no_filler_text() -> None:
+    static = Path(__file__).resolve().parents[1] / "src" / "web" / "static"
+    text = (static / "receiver.html").read_text(encoding="utf-8") + (static / "settings.html").read_text(encoding="utf-8")
+    assert [s for s in REMOVED_STRINGS if s in text] == []
+    assert '<option value="45" selected>Low</option>' in text
