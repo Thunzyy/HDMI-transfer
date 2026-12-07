@@ -1,0 +1,273 @@
+"""Receiver and history pages: segmented transfer progress, resume hint, partial list."""
+from __future__ import annotations
+
+import json
+import threading
+
+import pytest
+from selenium import webdriver
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import WebDriverWait
+from werkzeug.serving import make_server
+
+from hdmi_transfer.interfaces.web.app_factory import create_app
+
+pytestmark = pytest.mark.browser
+
+TID = "0123456789abcdef"
+
+# Installed before the page scripts run. The pages are served by the real Flask app;
+# only the SSE stream and the few endpoints under test are replaced.
+STUB = """
+(() => {
+  window.__streams = [];
+  window.__fetchLog = [];
+  window.__confirms = [];
+  window.__routes = {};
+  window.confirm = (message) => { window.__confirms.push(message); return true; };
+  class FakeEventSource {
+    constructor(url) { this.url = url; this.readyState = 1; this.l = {}; window.__streams.push(this); }
+    addEventListener(type, fn) { (this.l[type] = this.l[type] || []).push(fn); }
+    close() { this.readyState = 2; }
+  }
+  window.EventSource = FakeEventSource;
+  window.__emit = (type, data) => {
+    for (const s of window.__streams) for (const fn of (s.l[type] || [])) fn({ data: JSON.stringify(data) });
+  };
+  const realFetch = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    const url = typeof input === "string" ? input : input.url;
+    const method = ((init && init.method) || "GET").toUpperCase();
+    window.__fetchLog.push([method, url]);
+    const route = window.__routes[method + " " + url];
+    if (route) {
+      return Promise.resolve(new Response(JSON.stringify(route.body), {
+        status: route.status || 200, headers: { "Content-Type": "application/json" },
+      }));
+    }
+    if (url === "/api/receive/status") {
+      return Promise.resolve(new Response(JSON.stringify({ active: true }), {
+        status: 200, headers: { "Content-Type": "application/json" },
+      }));
+    }
+    return realFetch(input, init);
+  };
+})();
+"""
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory):
+    app = create_app(str(tmp_path_factory.mktemp("out")), runtime=False)
+    srv = make_server("127.0.0.1", 0, app, threaded=True)
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{srv.server_port}"
+    srv.shutdown()
+
+
+@pytest.fixture(scope="module")
+def browser():
+    options = webdriver.ChromeOptions()
+    options.add_argument("--headless=new")
+    options.add_argument("--window-size=1600,1000")
+    with webdriver.Chrome(options=options) as driver:
+        driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": STUB})
+        yield driver
+
+
+def _routes(browser, routes: dict) -> None:
+    """Register stub responses; applied on the next page load via sessionStorage-free script."""
+    browser.execute_script("Object.assign(window.__routes, arguments[0])", routes)
+
+
+def _open(browser, url: str, routes: dict) -> None:
+    # Routes must exist before the page's first fetch, so inject them with the stub.
+    result = browser.execute_cdp_cmd(
+        "Page.addScriptToEvaluateOnNewDocument",
+        {"source": f"window.__pendingRoutes = {json.dumps(routes)};"
+                   "Object.assign(window.__routes, window.__pendingRoutes);"},
+    )
+    try:
+        browser.get(url)
+    finally:
+        browser.execute_cdp_cmd(
+            "Page.removeScriptToEvaluateOnNewDocument", {"identifier": result["identifier"]},
+        )
+
+
+def _text(browser, element_id: str) -> str:
+    return browser.find_element(By.ID, element_id).text
+
+
+def _wait_stream(browser) -> None:
+    WebDriverWait(browser, 10).until(lambda d: d.execute_script("return window.__streams.length > 0"))
+
+
+def _emit(browser, kind: str, data: dict) -> None:
+    browser.execute_script("window.__emit(arguments[0], arguments[1])", kind, data)
+
+
+SUMMARY = {
+    "protocol": "segmented", "transfer_id": TID, "name": "movie.mkv",
+    "total_size": 200 * 1024 * 1024, "segment_count": 6,
+    "segments_done": 2, "next_missing_segment": 2,
+}
+
+
+def test_receiving_status_shows_resume_hint(browser, server):
+    _open(browser, server + "/", {"GET /api/receive/transfers": {"body": []}})
+    _wait_stream(browser)
+    _emit(browser, "status", {"state": "receiving", "message": "Receiving movie.mkv", **SUMMARY})
+    assert _text(browser, "resumeHint") == "If the transfer stops: resume at segment 3"
+
+
+def test_progress_updates_line_hint_and_grid(browser, server):
+    _open(browser, server + "/", {"GET /api/receive/transfers": {"body": []}})
+    _wait_stream(browser)
+    _emit(browser, "status", {"state": "receiving", "message": "Receiving", **SUMMARY})
+    _emit(browser, "progress", {
+        **SUMMARY, "segments_done": 3, "next_missing_segment": 3,
+        "decoded_indices": [0, 1, 2], "total_chunks": 6, "current_segment": 3,
+        "current_segment_percent": 41.5, "percent": 50.0, "skipped_frames": 0,
+    })
+    assert _text(browser, "segmentProgress") == "Segment 4 / 6 · 3 done"
+    assert _text(browser, "resumeHint") == "If the transfer stops: resume at segment 4"
+    decoded = browser.execute_script("return document.querySelectorAll('#fountainGrid .fblock.decoded').length")
+    assert decoded == 3
+
+
+def test_all_segments_done_hides_resume_hint(browser, server):
+    _open(browser, server + "/", {"GET /api/receive/transfers": {"body": []}})
+    _wait_stream(browser)
+    _emit(browser, "progress", {
+        **SUMMARY, "segments_done": 6, "next_missing_segment": None,
+        "decoded_indices": list(range(6)), "total_chunks": 6, "current_segment": 5,
+        "current_segment_percent": 100.0, "percent": 100.0, "skipped_frames": 0,
+    })
+    assert _text(browser, "resumeHint") == ""
+    assert _text(browser, "segmentProgress") == "Segment 6 / 6 · 6 done"
+
+
+def test_already_received_message(browser, server):
+    _open(browser, server + "/", {"GET /api/receive/transfers": {"body": []}})
+    _wait_stream(browser)
+    _emit(browser, "status", {
+        "state": "already_received", "transfer_id": TID, "name": "movie.mkv",
+        "message": "Already received: movie.mkv",
+    })
+    assert _text(browser, "statusMsg") == "Already received: movie.mkv"
+
+
+def test_complete_folder_has_no_download_link(browser, server):
+    _open(browser, server + "/", {"GET /api/receive/transfers": {"body": []}})
+    _wait_stream(browser)
+    _emit(browser, "status", {"state": "receiving", "message": "Receiving", **SUMMARY})
+    _emit(browser, "complete", {
+        "segmented": True, "protocol": "segmented", "filename": "photos", "size": 1234,
+        "sha256": "ab" * 32, "sha256_ok": True, "save_path": "C:/out/photos",
+        "is_folder": True, "file_count": 3, "transfer_id": TID,
+        "duration_s": 1.5, "speed_mbps": 2.0,
+    })
+    assert _text(browser, "tbLabel") == "Complete: photos"
+    assert _text(browser, "resumeHint") == ""
+    assert _text(browser, "metricSha") == "OK"
+    assert not browser.find_element(By.ID, "downloadArea").is_displayed()
+
+
+def test_partial_list_row_and_delete(browser, server):
+    row = {
+        "transfer_id": TID, "name": "movie.mkv", "total_size": 200 * 1024 * 1024,
+        "segment_count": 6, "segments_done": 2, "next_missing_segment": 2,
+        "updated_at": 1_700_000_000.0,
+    }
+    _open(browser, server + "/", {
+        "GET /api/receive/transfers": {"body": [row]},
+        f"DELETE /api/receive/transfers/{TID}": {"body": {"ok": True}},
+    })
+    WebDriverWait(browser, 10).until(
+        lambda d: d.find_elements(By.CSS_SELECTOR, "#partialList .partial-row"))
+    assert _text(browser, "partialTransfers").startswith("Partial transfers")
+    row_text = browser.find_element(By.CSS_SELECTOR, "#partialList .partial-row").text
+    for expected in ("movie.mkv", "200.00 MB", "2/6 segments", "Resume at segment 3", "Delete"):
+        assert expected in row_text
+    # After the delete the next list call returns nothing.
+    _routes(browser, {"GET /api/receive/transfers": {"body": []}})
+    browser.find_element(By.CSS_SELECTOR, "#partialList .partial-row button").click()
+    WebDriverWait(browser, 10).until(
+        lambda d: d.execute_script(
+            "return window.__fetchLog.some(e => e[0] === 'DELETE' && e[1].endsWith(arguments[0]))", TID))
+    assert browser.execute_script("return window.__confirms")[0].count("movie.mkv") == 1
+    WebDriverWait(browser, 10).until(
+        lambda d: not d.find_element(By.ID, "partialTransfers").is_displayed())
+
+
+def test_partial_delete_conflict_shows_error(browser, server):
+    row = {
+        "transfer_id": TID, "name": "movie.mkv", "total_size": 10, "segment_count": 2,
+        "segments_done": 1, "next_missing_segment": 1, "updated_at": 1_700_000_000.0,
+    }
+    _open(browser, server + "/", {
+        "GET /api/receive/transfers": {"body": [row]},
+        f"DELETE /api/receive/transfers/{TID}": {"status": 409, "body": {"error": "transfer is active"}},
+    })
+    WebDriverWait(browser, 10).until(
+        lambda d: d.find_elements(By.CSS_SELECTOR, "#partialList .partial-row"))
+    browser.find_element(By.CSS_SELECTOR, "#partialList .partial-row button").click()
+    WebDriverWait(browser, 10).until(lambda d: _text(d, "partialError") == "transfer is active")
+    assert browser.find_elements(By.CSS_SELECTOR, "#partialList .partial-row")
+
+
+def test_history_receive_again_only_for_segmented_entries(browser, server):
+    base = {"type": "received", "size": 10, "duration": 1, "speed": 1, "success": True,
+            "protocol": "segmented", "timestamp": 1_700_000_000_000, "systemPath": ""}
+    entries = [
+        {**base, "id": 7, "filename": "movie.mkv", "transfer_id": TID},
+        {**base, "id": 8, "filename": "plain.bin", "transfer_id": None, "protocol": "fountain"},
+    ]
+    _open(browser, server + "/history", {
+        "GET /api/history": {"body": entries},
+        "GET /api/receive/files": {"body": []},
+        "POST /api/history/7/receive-again": {"body": {"ok": True}},
+    })
+    WebDriverWait(browser, 10).until(
+        lambda d: len(d.find_elements(By.CSS_SELECTOR, "#historyBody tr")) == 2)
+    buttons = browser.find_elements(By.CSS_SELECTOR, "#historyBody button[data-action=receive-again]")
+    assert len(buttons) == 1
+    assert buttons[0].text == "Receive again"
+    assert "movie.mkv" in buttons[0].find_element(By.XPATH, "ancestor::tr").text
+    buttons[0].click()
+    WebDriverWait(browser, 10).until(
+        lambda d: d.execute_script(
+            "return window.__fetchLog.some(e => e[0] === 'POST' && e[1] === '/api/history/7/receive-again')"))
+
+
+def test_history_received_folder_is_on_disk_and_deletes_as_a_folder(browser, server):
+    entry = {"type": "received", "id": 9, "filename": "photos", "size": 15, "duration": 1,
+             "speed": 1, "success": True, "protocol": "segmented", "transfer_id": TID,
+             "timestamp": 1_700_000_000_000, "systemPath": "C:/out/photos"}
+    folder = {"filename": "photos", "system_path": "C:/out/photos", "is_dir": True,
+              "size": 15, "modified_ms": 1_700_000_000_000}
+    _open(browser, server + "/history", {
+        "GET /api/history": {"body": [entry]},
+        "GET /api/receive/files": {"body": [folder]},
+        "DELETE /api/receive/file/photos": {"body": {"status": "deleted", "exists": False}},
+        "DELETE /api/history/9": {"body": {"ok": True}},
+    })
+    WebDriverWait(browser, 10).until(
+        lambda d: len(d.find_elements(By.CSS_SELECTOR, "#historyBody tr")) == 1)
+    row = browser.find_element(By.CSS_SELECTOR, "#historyBody tr")
+    assert "Missing" not in row.text and "OK" in row.text
+    assert not row.find_elements(By.CSS_SELECTOR, "a[download]")  # a folder is not one download
+    assert row.find_elements(By.CSS_SELECTOR, "button[data-action=open]")
+    delete = row.find_element(By.CSS_SELECTOR, "button[data-action=delete]")
+    assert delete.get_attribute("data-tooltip") == "Delete folder"
+
+    delete.click()
+    WebDriverWait(browser, 10).until(lambda d: d.find_element(By.ID, "confirmModalMessage").text)
+    assert 'the folder "photos" and everything in it' in _text(browser, "confirmModalMessage")
+    assert _text(browser, "confirmModalConfirm") == "Delete folder"
+    browser.find_element(By.ID, "confirmModalConfirm").click()
+    WebDriverWait(browser, 10).until(
+        lambda d: d.execute_script(
+            "return window.__fetchLog.some(e => e[0] === 'DELETE' && e[1] === '/api/receive/file/photos')"))

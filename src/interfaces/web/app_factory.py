@@ -126,6 +126,7 @@ def create_app(
     from .routes_notifications import register_notification_routes
     from .routes_profiles import register_profile_routes
     from .routes_receive import register_receive_routes, start_worker_for_profile
+    from .routes_transfers import register_transfer_routes
 
     sender_html = _find_sender_html()
 
@@ -190,6 +191,7 @@ def create_app(
     _register_page_routes(app, STATIC_DIR)
     register_device_routes(app)
     register_receive_routes(app)
+    register_transfer_routes(app)
     register_file_routes(app)
     register_history_routes(app)
     register_profile_routes(app)

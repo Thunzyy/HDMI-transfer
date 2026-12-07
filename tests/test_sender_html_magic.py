@@ -30,7 +30,8 @@ def test_sender_html_defaults_match_python_sender_behavior() -> None:
     assert 'protocol: DEFAULT_TRANSFER_MODE, bpc: DEFAULT_TRANSFER_BPC,' in text
     assert "fountainAutoStop: true," in text
     assert 'sequentialRedundancy: 1,' in text
-    assert 'fpsMode: "profile"' in text
+    assert 'fpsMode: "auto"' in text
+    assert 'setControl(fpsModeSelect, "auto")' in text
     assert 'const APP_SETTINGS_KEY = "hdmi_transfer_settings";' in text
     assert "applySharedAppDefaults()" in text
     assert "Recommended for most 2-PC setups" not in text  # no standing advice callout
@@ -75,7 +76,9 @@ def test_sender_html_defaults_to_offline_two_pc_mode() -> None:
     text = sender_html.read_text(encoding="utf-8")
 
     assert 'id="modeCallout"' in text
-    assert "Offline: no link to the receiver." in text
+    assert "Offline: no link to the receiver." not in text
+    assert '<option value="sequential">Sequential</option>' in text
+    assert "(debug)" not in text
     assert "window.prompt" not in text  # no native browser dialogs
     assert "Mode: Local 1-PC test." in text
     assert "Receiver API is enabled for preflight and auto-stop coordination on this machine." in text
@@ -108,3 +111,12 @@ def test_sender_pages_opt_out_of_browser_translation() -> None:
         text = page.read_text(encoding="utf-8")
         assert '<html lang="en" translate="no">' in text, page
         assert '<meta name="google" content="notranslate"/>' in text, page
+
+
+def test_sender_html_exposes_segmented_constants() -> None:
+    sender_html = Path(__file__).resolve().parents[1] / "sender.html"
+    text = sender_html.read_text(encoding="utf-8")
+    assert "const SEGMENTED_MAGIC = 0x5E67;" in text
+    assert "const SEG_DATA_HEADER_LEN = 33;" in text
+    assert "const SEG_HEADER_FRAME_PRE_CRC = 33;" in text
+    assert "const SEG_WRAP_PREFIX_LEN = 36;" in text

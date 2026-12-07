@@ -72,6 +72,19 @@ class FountainSpec:
 
 
 @dataclass(frozen=True)
+class SegmentedSpec:
+    magic: int
+    data_header_pre_crc: int = 29
+    data_header_size: int = 33
+    header_frame_pre_crc: int = 33
+    kind_data: int = 1
+    kind_header: int = 2
+    default_segment_size: int = 32 * 1024 * 1024
+    max_chunks: int = 60000
+    header_interval_frames: int = 60
+
+
+@dataclass(frozen=True)
 class ProtocolManifest:
     width: int
     height: int
@@ -80,3 +93,4 @@ class ProtocolManifest:
     profiles: dict[str, ResolutionProfile]
     sequential: SequentialSpec
     fountain: FountainSpec
+    segmented: SegmentedSpec

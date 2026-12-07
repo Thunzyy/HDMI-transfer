@@ -76,6 +76,24 @@ def test_receiver_exposes_profile_and_auto_controls() -> None:
     assert "/api/sender-profiles" in settings
 
 
+def test_receiver_and_history_pages_carry_segmented_copy() -> None:
+    static = Path(__file__).resolve().parents[1] / "src" / "web" / "static"
+    receiver = (static / "receiver.html").read_text(encoding="utf-8")
+    for copy in (
+        "If the transfer stops: resume at segment ",
+        "Already received: ",
+        "Partial transfers",
+        "Resume at segment ",
+        " segments",
+        "Delete",
+        "/api/receive/transfers",
+    ):
+        assert copy in receiver
+    history = (static / "history.js").read_text(encoding="utf-8")
+    assert "Receive again" in history
+    assert "/receive-again" in history
+
+
 REMOVED_STRINGS = [
     "device(s) found",
     "With a saved calibration, files are received at once.",

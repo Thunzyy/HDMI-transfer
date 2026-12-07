@@ -1,4 +1,6 @@
-"""Large files in the generated sender: refused with a visible reason, never silently."""
+"""Sequential mode keeps the 4 GB format limit: refused with a visible reason, never silently.
+
+Fountain sends any size as a segmented stream (see test_sender_segmented.py)."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -22,7 +24,7 @@ def browser():
 
 
 def _open_sender(browser):
-    browser.get((ROOT / "sender.html").as_uri() + "?debugTitle=1")
+    browser.get((ROOT / "sender.html").as_uri() + "?debugTitle=1&protocol=sequential")
     browser.execute_script("localStorage.clear()")
     browser.refresh()
 
@@ -62,21 +64,6 @@ def test_file_over_protocol_limit_shows_reason(browser):
     assert "4 GB" in warning
     assert not browser.find_element(By.ID, "startBtn").is_enabled()
 
-
-def test_fountain_chunk_limit_shows_reason(browser):
-    _open_sender(browser)
-    browser.execute_script(
-        """
-        const select = document.getElementById("protocolSelect");
-        if (select) { select.value = "fountain"; select.dispatchEvent(new Event("change")); }
-        """
-    )
-    # Under the 4 GB protocol limit but far over 65535 fountain chunks.
-    _drop_fake_file(browser, 3 * 1024**3, "medium.bin")
-
-    warning = _warning_text(browser)
-    assert "Sequential" in warning
-    assert not browser.find_element(By.ID, "startBtn").is_enabled()
 
 
 def test_valid_file_after_refusal_clears_error(browser, tmp_path):

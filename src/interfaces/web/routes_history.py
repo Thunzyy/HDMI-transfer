@@ -19,6 +19,12 @@ def register_history_routes(app: Flask) -> None:
             return jsonify({"error": "History entry not found", "id": entry_id}), 404
         return jsonify({"status": "deleted", "id": entry_id})
 
+    @app.route("/api/history/<int:entry_id>/receive-again", methods=["POST"])
+    def api_history_receive_again(entry_id: int):
+        if not app._history_store.forget_transfer(entry_id):
+            return jsonify({"error": "History entry not found", "id": entry_id}), 404
+        return jsonify({"ok": True})
+
     @app.route("/api/history/import", methods=["POST"])
     def api_history_import():
         payload = request.get_json(silent=True) or {}

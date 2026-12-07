@@ -1,4 +1,7 @@
-"""Folder selection in the generated sender: folders are zipped before sending."""
+"""Folder selection in Sequential mode: folders are zipped before sending.
+
+Fountain mode streams folders as segmented transfers instead (test_sender_segmented.py).
+"""
 from __future__ import annotations
 
 import io
@@ -24,8 +27,9 @@ def browser():
 
 
 def _open_sender(browser):
-    browser.get((ROOT / "sender.html").as_uri() + "?debugTitle=1")
+    browser.get((ROOT / "sender.html").as_uri() + "?debugTitle=1&protocol=sequential")
     browser.execute_script("localStorage.clear()")
+    browser.refresh()
 
 
 def _loaded_zip(browser) -> tuple[str, zipfile.ZipFile]:

@@ -64,6 +64,7 @@ def start_receiver_worker(
     import cv2
 
     from hdmi_transfer.adapters.receive_worker import ReceiverWorker
+    from hdmi_transfer.adapters.segment_store import SegmentStore
 
     old_worker = app._receiver_worker
     if old_worker is not None and old_worker.is_alive():
@@ -167,6 +168,9 @@ def start_receiver_worker(
         fallback_profile_ids=fallback_profile_ids,
         skip_identity=skip_identity,
         trial=trial,
+        # Trials ("Find best settings") stay on v2/Sequential: no segment store.
+        segment_store=None if trial else SegmentStore(output),
+        is_transfer_completed=app._history_store.is_completed_transfer,
     )
     app._receiver_worker = worker
     worker.start()
