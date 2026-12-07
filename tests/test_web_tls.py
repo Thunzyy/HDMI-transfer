@@ -92,3 +92,72 @@ def test_https_option_defaults_to_port_5443():
     assert args.https is True and args.port == 5443
     assert parse_args([]).port == 5000
     assert parse_args(["--https", "--port", "8443"]).port == 8443
+
+
+def test_tls_mode_option():
+    from hdmi_transfer.web.__main__ import parse_args
+
+    assert parse_args([]).tls == "http"
+    assert parse_args(["--https"]).tls == "https"
+    assert parse_args(["--tls", "auto"]).tls == "auto"
+    assert parse_args(["--tls", "auto"]).port is None
+    assert parse_args(["--tls", "http"]).port == 5000
+
+
+def test_auto_mode_uses_https_when_the_certificate_works(tmp_path):
+    from hdmi_transfer.web.__main__ import parse_args, resolve_tls
+
+    plan = resolve_tls(parse_args(["--tls", "auto"]), ensure=lambda: ensure_certificate(tmp_path),
+                       port_free=lambda host, port: True)
+    assert plan.scheme == "https" and plan.port == 5443
+    assert plan.cert and plan.key and plan.fallback_reason is None
+
+
+def test_auto_mode_falls_back_to_http_when_the_certificate_fails():
+    from hdmi_transfer.web.__main__ import parse_args, resolve_tls
+
+    def broken():
+        raise RuntimeError("no cryptography backend")
+
+    plan = resolve_tls(parse_args(["--tls", "auto"]), ensure=broken, port_free=lambda host, port: True)
+    assert plan.scheme == "http" and plan.port == 5000 and plan.cert is None
+    assert "no cryptography backend" in plan.fallback_reason
+
+
+def test_auto_mode_falls_back_to_http_when_the_https_port_is_taken(tmp_path):
+    from hdmi_transfer.web.__main__ import parse_args, resolve_tls
+
+    plan = resolve_tls(parse_args(["--tls", "auto"]), ensure=lambda: ensure_certificate(tmp_path),
+                       port_free=lambda host, port: port != 5443)
+    assert plan.scheme == "http" and plan.port == 5000
+    assert "5443" in plan.fallback_reason
+
+
+def test_auto_mode_keeps_an_explicit_port_on_fallback():
+    from hdmi_transfer.web.__main__ import parse_args, resolve_tls
+
+    def broken():
+        raise OSError("read-only state folder")
+
+    plan = resolve_tls(parse_args(["--tls", "auto", "--port", "8080"]), ensure=broken,
+                       port_free=lambda host, port: True)
+    assert plan.scheme == "http" and plan.port == 8080
+
+
+def test_https_mode_does_not_fall_back():
+    import pytest
+    from hdmi_transfer.web.__main__ import parse_args, resolve_tls
+
+    def broken():
+        raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError):
+        resolve_tls(parse_args(["--https"]), ensure=broken, port_free=lambda host, port: True)
+
+
+def test_later_mode_options_win_so_start_scripts_can_default_to_auto():
+    from hdmi_transfer.web.__main__ import parse_args
+
+    assert parse_args(["--tls", "auto", "--http"]).tls == "http"
+    assert parse_args(["--tls", "auto", "--https"]).tls == "https"
+    assert parse_args(["--tls", "auto"]).tls == "auto"

@@ -98,9 +98,7 @@ cd HDMI-transfer
 sh start.sh
 ```
 
-The launchers install web dependencies into `.venv`, then start the server. The first launch requires access to dependency downloads. Open **[http://localhost:5000](http://localhost:5000)** and keep the terminal open. Stop the server with `Ctrl+C`.
-
-For browser notifications from another PC, `start-https.bat` (or `sh start-https.sh`) serves the same receiver over HTTPS on port 5443. See [HTTPS mode](docs/getting-started.md#https-mode).
+The launchers install web dependencies into `.venv`, then start the server. The first launch requires access to dependency downloads. Open the address the banner shows and keep the terminal open: **https://localhost:5443** when HTTPS can start, otherwise **http://localhost:5000**. `--https` or `--http` forces a mode. Stop the server with `Ctrl+C`. See [HTTPS mode](docs/getting-started.md#https-mode) to trust the certificate on another PC.
 
 Windows is the automated quality-gate platform. A POSIX launcher is provided for Linux/macOS; capture-card and driver compatibility must be checked on each system.
 
