@@ -294,7 +294,7 @@ body.right-collapsed #panel{display:none}
           </span>
         </div>
         <select class="ui-field config-select" id="previewQualitySelect">
-          <option value="45" selected>Low - recommended</option>
+          <option value="45" selected>Low</option>
           <option value="60">Balanced</option>
           <option value="75">High</option>
           <option value="90">Max</option>
@@ -327,7 +327,7 @@ body.right-collapsed #panel{display:none}
       </div>
     </div>
     <div id="statusMsg" role="status" aria-live="polite"></div>
-    <div id="calibrationStatus" class="sub" role="status" aria-live="polite">With a saved calibration, files are received at once. Calibrate again only after changing the cable, resolution or PC.</div>
+    <div id="calibrationStatus" class="sub" role="status" aria-live="polite"></div>
     <div class="center-body">
       <div id="preview">
         <div class="preview-badges">
@@ -757,7 +757,7 @@ body.right-collapsed #panel{display:none}
     if (match) deviceSelect.value = match.value;
     // Open the selected device now so the idle preview shows without a click.
     warmDevice(deviceSelect.value);
-    statusMsg.textContent = devs.length + " device(s) found.";
+    statusMsg.textContent = "";
     startBtn.disabled = false;
     recalibrateBtn.disabled = false;
     resetBtn.disabled = false;
