@@ -556,7 +556,7 @@
     let text = "Applies to this browser";
     let warn = false;
     if (!("Notification" in window) || !window.isSecureContext) {
-      text = "Unavailable here: browsers only allow notifications on https or localhost. Start the receiver with start-https (HTTPS mode), or use email.";
+      text = "Unavailable here: browsers only allow notifications on https or localhost. Start the receiver with start.bat, which uses HTTPS when it can, or use email.";
       warn = true;
     } else if (Notification.permission === "denied") {
       text = "Blocked in this browser's site settings. Allow notifications for this site, then enable again.";
