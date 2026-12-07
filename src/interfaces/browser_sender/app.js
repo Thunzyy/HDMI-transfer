@@ -13,7 +13,7 @@
     fountainRedundancy: 1.5,
     sequentialRedundancy: 1,
     fountainAutoStop: true,
-    targetFps: 60, fpsMode: "profile", manualFps: 60, detectedHz: null,
+    targetFps: 60, fpsMode: "auto", manualFps: 60, detectedHz: null,
     cols: 0, rows: 0, bitsPerFrame: 0, bytesPerFrame: 0, payloadSize: 0,
   };
   const runtimeOptions = {
@@ -374,7 +374,7 @@
         if (d.width) config.width = d.width; if (d.height) config.height = d.height;
         if (d.blockSize) config.blockSize = d.blockSize;
       }
-      if (isLegacySettings) config.fpsMode = "profile";
+      if (isLegacySettings) config.fpsMode = "auto";
       else if (d.fpsMode) config.fpsMode = d.fpsMode;
       if (d.manualFps) config.manualFps = d.manualFps;
       if (typeof d.fountainRedundancy === "number" && Number.isFinite(d.fountainRedundancy)) {
@@ -524,9 +524,7 @@
         "Mode: Local 1-PC test. Receiver API is enabled for preflight and auto-stop coordination on this machine.";
       return;
     }
-    modeCallout.className = "callout mode-callout";
-    modeCallout.textContent =
-      "Offline: no link to the receiver. Calibrate, then press Enter when the receiver shows Calibrated.";
+    modeCallout.hidden = true;
   }
 
   function getDisplayedThroughputKbps() {
@@ -2170,7 +2168,7 @@
         setControl(fpsModeSelect, "manual");
         setControl(manualFpsInput, settings.fps);
       } else {
-        setControl(fpsModeSelect, "profile");
+        setControl(fpsModeSelect, "auto");
       }
     } finally {
       applyingSenderPc = false;

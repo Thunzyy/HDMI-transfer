@@ -433,9 +433,7 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
       <ul class="tune-results" id="tuneResults" aria-live="polite"></ul>
     </details>
   </div>
-  <div class="callout mode-callout" id="modeCallout">
-    Offline: no link to the receiver. Calibrate, then press Enter when the receiver shows Calibrated.
-  </div>
+  <div class="callout mode-callout" id="modeCallout" hidden></div>
   <div>
     <div class="side-head">
       <div class="side-label">Protocol</div>
@@ -445,7 +443,7 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
     </div>
     <select class="side-select" id="protocolSelect" style="width:100%">
       <option value="fountain" selected>Fountain</option>
-      <option value="sequential">Sequential (debug)</option>
+      <option value="sequential">Sequential</option>
     </select>
   </div>
 
@@ -529,7 +527,7 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
         />
       </div>
       <div class="side-row">
-        <span class="side-key">FPS mode <span class="help-tip" tabindex="0">?<span class="help-bubble">Profile default is the right choice for most setups. Auto follows the browser-detected refresh rate. Manual is only for targeted experiments.</span></span></span>
+        <span class="side-key">FPS mode <span class="help-tip" tabindex="0">?<span class="help-bubble">Auto follows the detected refresh rate of this display. Profile default uses the preset's rate. Manual sets a fixed rate.</span></span></span>
         <select class="side-select" id="fpsModeSelect">
           <option value="auto">Auto-detect</option>
           <option value="profile">Profile default</option>
@@ -1091,7 +1089,7 @@ function fmtDuration(seconds) {
     fountainRedundancy: 1.5,
     sequentialRedundancy: 1,
     fountainAutoStop: true,
-    targetFps: 60, fpsMode: "profile", manualFps: 60, detectedHz: null,
+    targetFps: 60, fpsMode: "auto", manualFps: 60, detectedHz: null,
     cols: 0, rows: 0, bitsPerFrame: 0, bytesPerFrame: 0, payloadSize: 0,
   };
   const runtimeOptions = {
@@ -1452,7 +1450,7 @@ function fmtDuration(seconds) {
         if (d.width) config.width = d.width; if (d.height) config.height = d.height;
         if (d.blockSize) config.blockSize = d.blockSize;
       }
-      if (isLegacySettings) config.fpsMode = "profile";
+      if (isLegacySettings) config.fpsMode = "auto";
       else if (d.fpsMode) config.fpsMode = d.fpsMode;
       if (d.manualFps) config.manualFps = d.manualFps;
       if (typeof d.fountainRedundancy === "number" && Number.isFinite(d.fountainRedundancy)) {
@@ -1602,9 +1600,7 @@ function fmtDuration(seconds) {
         "Mode: Local 1-PC test. Receiver API is enabled for preflight and auto-stop coordination on this machine.";
       return;
     }
-    modeCallout.className = "callout mode-callout";
-    modeCallout.textContent =
-      "Offline: no link to the receiver. Calibrate, then press Enter when the receiver shows Calibrated.";
+    modeCallout.hidden = true;
   }
 
   function getDisplayedThroughputKbps() {
@@ -3248,7 +3244,7 @@ function fmtDuration(seconds) {
         setControl(fpsModeSelect, "manual");
         setControl(manualFpsInput, settings.fps);
       } else {
-        setControl(fpsModeSelect, "profile");
+        setControl(fpsModeSelect, "auto");
       }
     } finally {
       applyingSenderPc = false;
