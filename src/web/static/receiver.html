@@ -46,11 +46,17 @@
 .auto-status.armed{color:var(--green)}
 .auto-status.warn{color:var(--yellow)}
 
-/* Collapsible side panels */
-body.left-collapsed #sidebar{display:none}
-body.right-collapsed #panel{display:none}
-#header .h-left .icon-btn{margin-left:-6px}
-#header .h-pill{margin-left:auto;margin-right:8px}
+/* Collapsible side panels: a collapsed panel stays as a rail with its button */
+.rail-head{display:flex;justify-content:flex-end;padding:8px 10px 0}
+.rail-head-start{justify-content:flex-start;padding:8px 10px 0;border-bottom:none}
+body.left-collapsed #sidebar{width:52px}
+body.left-collapsed #sidebar .config,body.left-collapsed #sidebar .nav a span{display:none}
+body.left-collapsed #sidebar .rail-head{justify-content:center;padding:8px 0 0}
+body.left-collapsed #sidebar .nav{padding:8px 6px}
+body.left-collapsed #sidebar .nav a{justify-content:center;padding:0}
+body.right-collapsed #panel{width:52px}
+body.right-collapsed #panel .panel-section{display:none}
+body.right-collapsed #panel .rail-head{justify-content:center;padding:8px 0 0}
 
 /* Center */
 #center{flex:1;display:flex;flex-direction:column;overflow:hidden;min-width:0}
@@ -119,6 +125,19 @@ body.right-collapsed #panel{display:none}
 .tb-track{height:8px;border-radius:4px;background:var(--surface-300);overflow:hidden}
 .tb-fill{height:100%;width:0;border-radius:4px;background:var(--accent);transition:width .6s var(--ease)}
 .transfer-bar.done .tb-fill{background:var(--green)}
+.tb-label{display:flex;align-items:center;gap:8px}
+.tb-status{font-weight:600;flex-shrink:0}
+.tb-status.ok{color:var(--green)}
+.tb-status.fail{color:var(--red)}
+.tb-file{display:inline-flex;align-items:center;gap:5px;min-width:0;color:var(--fg);font-weight:500;text-decoration:none}
+.tb-file span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tb-file svg{width:14px;height:14px;flex-shrink:0;color:var(--fg-lighter)}
+a.tb-file:hover{color:var(--accent)}
+a.tb-file:hover svg{color:var(--accent)}
+.tb-meta{flex-shrink:0;color:var(--fg-lighter);font-variant-numeric:tabular-nums}
+.tb-eta[hidden]{display:none}
+.metric-row[hidden]{display:none}
+.fountain-counts span:empty{display:none}
 @media (prefers-reduced-motion: reduce){.tb-fill{transition:none}}
 
 /* Log */
@@ -158,11 +177,20 @@ body.right-collapsed #panel{display:none}
 /* Right panel */
 #panel{
   width:288px;border-left:1px solid var(--border);background:var(--surface-75);
-  display:flex;flex-direction:column;flex-shrink:0;overflow-y:auto;
+  display:flex;flex-direction:column;flex-shrink:0;overflow-x:hidden;overflow-y:auto;scrollbar-width:none;
 }
+#panel::-webkit-scrollbar{display:none}
 .panel-section{padding:16px;border-bottom:1px solid var(--border)}
 .panel-section:last-child{border-bottom:none}
-.panel-title{display:flex;justify-content:space-between;align-items:baseline;font-size:12px;font-weight:600;color:var(--fg-light);margin-bottom:12px}
+.panel-title{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:600;color:var(--fg-light);margin-bottom:12px}
+.p-title{display:inline-flex;align-items:center;gap:7px}
+.p-ico{width:14px;height:14px;flex-shrink:0;color:var(--fg-lighter)}
+.file-card{display:flex;align-items:center;gap:10px;padding:10px;margin-bottom:8px;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface-100)}
+.file-ico{width:34px;height:34px;flex-shrink:0;display:flex;align-items:center;justify-content:center;border-radius:var(--radius);background:var(--accent-dim);color:var(--accent)}
+.file-ico svg{width:18px;height:18px}
+.file-id{min-width:0;display:flex;flex-direction:column;gap:2px}
+.file-name{font-size:13px;font-weight:600;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.file-size{font-size:12px;color:var(--fg-lighter);font-variant-numeric:tabular-nums}
 #fountainPct{font-weight:500;color:var(--accent);font-variant-numeric:tabular-nums}
 .pct-row{display:flex;align-items:baseline;gap:4px;margin-bottom:10px}
 .pct-big{font-size:34px;font-weight:600;color:var(--fg);letter-spacing:-0.03em;font-variant-numeric:tabular-nums;line-height:1}
@@ -180,15 +208,17 @@ body.right-collapsed #panel{display:none}
 .fblock.decoded{background:var(--accent);border-color:var(--accent)}
 .fblock.active{background:rgba(124,138,255,0.32);border-color:var(--accent-line)}
 .fountain-counts{
-  display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;margin-top:10px;
-  font-size:11.5px;color:var(--fg-lighter);font-variant-numeric:tabular-nums;
+  display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;
+  font-size:11.5px;color:var(--fg-light);font-variant-numeric:tabular-nums;
 }
+.fountain-counts span{padding:3px 8px;border-radius:999px;background:var(--surface-200);border:1px solid var(--border)}
 
 /* File metrics */
 .metric-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:5px 0}
-.m-label{font-size:12.5px;color:var(--fg-lighter);flex-shrink:0}
+.m-label{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--fg-lighter);flex-shrink:0}
 .m-value{font-size:12px;font-weight:500;color:var(--fg);font-family:var(--font-mono);text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.m-value.ok{color:var(--green)} .m-value.fail{color:var(--red)}
+.m-value.ok,.m-value.fail{padding:2px 8px;border-radius:999px;font-family:var(--font-ui);font-size:11.5px;font-weight:600}
+.m-value.ok{color:var(--green);background:var(--green-dim)} .m-value.fail{color:var(--red);background:var(--red-dim)}
 #downloadArea{display:none;margin-top:12px}
 #downloadArea.visible{display:block}
 .btn-dl{width:100%}
@@ -219,21 +249,24 @@ body.right-collapsed #panel{display:none}
 <body>
 
 <header id="header">
-  <div class="h-left">
-    <button class="icon-btn" id="toggleLeftPanel" type="button" aria-controls="sidebar" aria-expanded="true" data-tooltip-below data-tooltip="Hide sidebar" aria-label="Hide sidebar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
+  <div class="h-brand">
     <img class="h-logo" src="/static/images/logo.svg" alt="" width="24" height="24" />
     <span class="h-title">HDMI Transfer</span>
   </div>
-  <div class="h-pill" role="status" aria-live="polite">
-    <span class="h-dot idle" id="linkDot" aria-hidden="true"></span>
-    <span id="linkLabel">Idle</span>
+  <div class="h-end">
+    <div class="h-pill" role="status" aria-live="polite">
+      <span class="h-dot idle" id="linkDot" aria-hidden="true"></span>
+      <span id="linkLabel">Idle</span>
+    </div>
   </div>
-  <button class="icon-btn" id="toggleRightPanel" type="button" aria-controls="panel" aria-expanded="true" data-tooltip-below data-tooltip="Hide transfer panel" aria-label="Hide transfer panel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button>
 </header>
 
 <div id="layout">
 
   <aside id="sidebar">
+    <div class="rail-head">
+      <button class="icon-btn" id="toggleLeftPanel" type="button" aria-controls="sidebar" aria-expanded="true" data-float-tip="Hide sidebar" aria-label="Hide sidebar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
+    </div>
     <nav class="nav" aria-label="Main">
       <a class="active" href="/" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg><span>Receive</span></a>
       <a href="/sender"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4"/><path d="m7 9 5-5 5 5"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg><span>Send</span></a>
@@ -367,7 +400,7 @@ body.right-collapsed #panel{display:none}
       <div class="transfer-bar" id="transferBar">
         <div class="tb-head">
           <span class="tb-label" id="tbLabel">No transfer in progress</span>
-          <span class="tb-eta">ETA <strong id="tbEta">--</strong></span>
+          <span class="tb-eta" id="tbEtaWrap" hidden>ETA <strong id="tbEta">--</strong></span>
           <span class="tb-pct" id="tbPct">0%</span>
         </div>
         <div class="tb-track" role="progressbar" aria-label="Transfer progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="tbTrack">
@@ -399,8 +432,11 @@ body.right-collapsed #panel{display:none}
   </main>
 
   <aside id="panel" aria-label="Transfer status">
+    <div class="rail-head rail-head-start">
+      <button class="icon-btn" id="toggleRightPanel" type="button" aria-controls="panel" aria-expanded="true" data-float-tip="Hide transfer panel" aria-label="Hide transfer panel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button>
+    </div>
     <div class="panel-section">
-      <div class="panel-title">Progress</div>
+      <div class="panel-title"><span class="p-title"><svg class="p-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>Progress</span></div>
       <div class="pct-row">
         <span class="pct-big" id="pctBig">0.0</span>
         <span class="pct-unit">%</span>
@@ -416,25 +452,29 @@ body.right-collapsed #panel{display:none}
     </div>
 
     <div class="panel-section">
-      <div class="panel-title">Blocks <span id="fountainPct">0%</span></div>
+      <div class="panel-title"><span class="p-title"><svg class="p-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span id="blocksTitle">Blocks</span></span> <span id="fountainPct">0%</span></div>
       <div id="fountainGrid"></div>
       <div class="fountain-counts">
-        <span id="fountainRcvd">Solved: 0</span>
-        <span id="fountainTarget">Needed: 0</span>
-        <span id="fountainSenderTarget">Sender target: --</span>
-        <span id="fountainRxValid">Received: 0 (0%)</span>
-        <span id="fountainRxUnique">Unique: 0 (0%)</span>
+        <span id="fountainRcvd"></span>
+        <span id="fountainTarget"></span>
+        <span id="fountainSenderTarget"></span>
+        <span id="fountainRxValid"></span>
+        <span id="fountainRxUnique"></span>
       </div>
     </div>
 
     <div class="panel-section">
-      <div class="panel-title">File</div>
-      <div class="metric-row"><span class="m-label">Name</span><span class="m-value" id="metricName">--</span></div>
-      <div class="metric-row"><span class="m-label">Size</span><span class="m-value" id="metricSize">--</span></div>
-      <div class="metric-row"><span class="m-label">SHA-256</span><span class="m-value" id="metricSha">--</span></div>
-      <div class="metric-row"><span class="m-label">Duration</span><span class="m-value" id="metricDuration">--</span></div>
-      <div class="metric-row"><span class="m-label">Speed</span><span class="m-value" id="metricSpeed">--</span></div>
-      <div class="metric-row"><span class="m-label">ETA</span><span class="m-value" id="metricEta">--</span></div>
+      <div class="file-card">
+        <span class="file-ico" aria-hidden="true"><svg id="fileIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg></span>
+        <div class="file-id">
+          <div class="file-name" id="metricName">--</div>
+          <div class="file-size" id="metricSize">--</div>
+        </div>
+      </div>
+      <div class="metric-row"><span class="m-label"><svg class="p-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M10 2h4"/></svg>Duration</span><span class="m-value" id="metricDuration">--</span></div>
+      <div class="metric-row"><span class="m-label"><svg class="p-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>Speed</span><span class="m-value" id="metricSpeed">--</span></div>
+      <div class="metric-row" id="metricEtaRow" hidden><span class="m-label"><svg class="p-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.17a2 2 0 0 0-.59-1.42L12 12l-4.41 4.41A2 2 0 0 0 7 17.83V22"/><path d="M7 2v4.17a2 2 0 0 0 .59 1.42L12 12l4.41-4.41A2 2 0 0 0 17 6.17V2"/></svg>Time left</span><span class="m-value" id="metricEta">--</span></div>
+      <div class="metric-row"><span class="m-label"><svg class="p-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h16"/><path d="M4 15h16"/><path d="M10 3 8 21"/><path d="M16 3l-2 18"/></svg>SHA-256</span><span class="m-value" id="metricSha">--</span></div>
       <div id="downloadArea">
         <a class="ui-btn ui-btn-primary ui-btn-lg btn-dl" id="downloadBtn" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg>Download</a>
       </div>
@@ -487,6 +527,9 @@ body.right-collapsed #panel{display:none}
   const metricDuration = document.getElementById("metricDuration");
   const metricSpeed    = document.getElementById("metricSpeed");
   const metricEta      = document.getElementById("metricEta");
+  const metricEtaRow   = document.getElementById("metricEtaRow");
+  const tbEtaWrap      = document.getElementById("tbEtaWrap");
+  const blocksTitle    = document.getElementById("blocksTitle");
   const transferBar    = document.getElementById("transferBar");
   const tbLabel        = document.getElementById("tbLabel");
   const tbEta          = document.getElementById("tbEta");
@@ -503,7 +546,6 @@ body.right-collapsed #panel{display:none}
   const partialError   = document.getElementById("partialError");
 
   let sse = null, totalChunks = 0, speedHistory = [];
-  let expectedDroplets = null;
   let activeProtocol = null;
   const MAX_PTS = 30, GRID_N = 40;
   const SETTINGS_KEY = "hdmi_transfer_settings";
@@ -687,7 +729,7 @@ body.right-collapsed #panel{display:none}
       const label = (collapsed ? "Show " : "Hide ") + name;
       btn.setAttribute("aria-expanded", String(!collapsed));
       btn.setAttribute("aria-label", label);
-      btn.dataset.tooltip = label;
+      btn.dataset.floatTip = label;
     }
     if (typeof sizeCanvas === "function") requestAnimationFrame(sizeCanvas);
   }
@@ -813,8 +855,8 @@ body.right-collapsed #panel{display:none}
       resetBtn.disabled = false;
       // Ensure server has cache + pre-warms device (awaited to avoid race)
       const syncUrl = autoScanEnabled ? "/api/devices" : "/api/devices?cached_only=1";
-      fetch(syncUrl).then(r => r.json()).then(serverDevs => {
-        if (serverDevs && serverDevs.length) {
+      fetch(syncUrl).then(r => (r.ok ? r.json() : null)).then(serverDevs => {
+        if (Array.isArray(serverDevs) && serverDevs.length) {
           populateDevices(serverDevs);
           try { sessionStorage.setItem(DEVICE_CACHE_KEY, JSON.stringify(serverDevs)); } catch {}
         }
@@ -842,7 +884,11 @@ body.right-collapsed #panel{display:none}
     try {
       const url = cachedOnly ? "/api/devices?cached_only=1" : (force ? "/api/devices?force=1" : "/api/devices");
       const r = await fetch(url);
-      const devs = await r.json();
+      const body = await r.json().catch(() => null);
+      if (!r.ok || !Array.isArray(body)) {
+        throw new Error((body && body.error) || ("HTTP " + r.status));
+      }
+      const devs = body;
       populateDevices(devs);
       if (devs.length) {
         log("success", devs.length + (devs.length === 1 ? " device" : " devices") + " available. Ready.");
@@ -857,8 +903,8 @@ body.right-collapsed #panel{display:none}
       }
     } catch (e) {
       deviceSelect.innerHTML = '<option value="">Error</option>';
-      statusMsg.textContent = "Error: " + e.message;
-      log("error", "Detection failed: " + e.message);
+      statusMsg.textContent = "Device detection failed: " + e.message;
+      log("error", "Device detection failed: " + e.message);
     }
     deviceSelect.disabled = false;
     refreshBtn.disabled = false;
@@ -906,7 +952,7 @@ body.right-collapsed #panel{display:none}
           profile_id: activeProfileId,
         }),
       });
-      if (!r.ok) { const e = await r.json(); statusMsg.textContent = "Error: " + (e.error||"Failed"); log("error", e.error||"Start failed"); return; }
+      if (!r.ok) { const e = await r.json().catch(() => ({})); statusMsg.textContent = "Start failed: " + (e.error || "HTTP " + r.status); log("error", e.error || "Start failed"); return; }
     } catch (e) { statusMsg.textContent = "Network error: " + e.message; log("error", "Network: " + e.message); return; }
     startBtn.disabled = true; stopBtn.disabled = false; resetBtn.disabled = false;
     recalibrateBtn.disabled = false;
@@ -965,7 +1011,6 @@ body.right-collapsed #panel{display:none}
   function resetTransferStats() {
     totalChunks = 0;
     speedHistory = [];
-    expectedDroplets = null;
     hideSegmentInfo();
     activeProtocol = modeSelect.value === "auto" ? null : modeSelect.value;
 
@@ -990,36 +1035,20 @@ body.right-collapsed #panel{display:none}
     if (canvas.style.display !== "none") sizeCanvas();
 
     metricName.textContent = "--";
+    metricName.title = "";
     metricSize.textContent = "--";
+    setFileIcon(false);
     metricSha.textContent = "--";
     metricSha.className = "m-value";
     metricDuration.textContent = "--";
     metricSpeed.textContent = "--";
-    metricEta.textContent = "--";
+    setEta(-1);
+    blocksTitle.textContent = "Blocks";
     downloadArea.classList.remove("visible");
   }
 
-  function formatRxLabel(label, rx, total) {
-    if (!total || total <= 0) {
-      return label + ": " + rx.toLocaleString() + " (0%)";
-    }
-    const pct = (rx / total) * 100;
-    return label + ": " + rx.toLocaleString() + " (" + pct.toFixed(1) + "%)";
-  }
 
-  function normalizeExpectedDroplets(raw) {
-    const n = Number(raw);
-    if (!Number.isFinite(n) || n < 0) return null;
-    return Math.floor(n);
-  }
 
-  function formatSenderTargetLabel(total, expected) {
-    if (expected === 0) return "Sender target: loop";
-    if (Number.isFinite(expected) && expected > 0) {
-      return "Sender target: " + Math.max(total, expected).toLocaleString();
-    }
-    return "Sender target: --";
-  }
 
   function getDisplayProtocol(data = null) {
     const protocol = data && data.protocol;
@@ -1040,23 +1069,22 @@ body.right-collapsed #panel{display:none}
     const total = Number(data.total_chunks || 0);
     const decoded = Number(data.chunks_decoded || 0);
     if (protocol === "sequential") {
-      fountainRcvd.textContent = "Chunks: " + decoded.toLocaleString();
-      fountainTarget.textContent = "Total: " + total.toLocaleString();
-      fountainSenderTarget.textContent = "Start marker: " + (data.start_seen ? "seen" : "waiting");
-      fountainRxValid.textContent = "End marker: " + (data.end_seen ? "seen" : "waiting");
-      fountainRxUnique.textContent = "Passes: " + Number(data.pass_count || 0).toLocaleString();
+      fountainRcvd.textContent = "Frames " + decoded.toLocaleString() + " / " + total.toLocaleString();
+      fountainTarget.textContent = Number(data.pass_count || 0) > 1 ? "Passes " + Number(data.pass_count).toLocaleString() : "";
+      fountainSenderTarget.textContent = "";
+      fountainRxValid.textContent = "";
+      fountainRxUnique.textContent = "";
       return;
     }
 
     const droplets = Number(data.droplets_received || 0);
     const uniqueDroplets = Number(data.unique_droplets_received || 0);
-    const parsedExpected = normalizeExpectedDroplets(data.expected_droplets);
-    if (parsedExpected !== null) expectedDroplets = parsedExpected;
-    fountainRcvd.textContent = "Solved: " + decoded.toLocaleString();
-    fountainTarget.textContent = "Needed: " + total.toLocaleString();
-    fountainSenderTarget.textContent = formatSenderTargetLabel(total, expectedDroplets);
-    fountainRxValid.textContent = formatRxLabel("Received", droplets, total);
-    fountainRxUnique.textContent = formatRxLabel("Unique", uniqueDroplets, total);
+    fountainRcvd.textContent = "Decoded " + decoded.toLocaleString() + " / " + total.toLocaleString();
+    fountainTarget.textContent = "Frames " + uniqueDroplets.toLocaleString()
+      + (droplets > uniqueDroplets ? " (+" + (droplets - uniqueDroplets).toLocaleString() + " repeats)" : "");
+    fountainSenderTarget.textContent = "";
+    fountainRxValid.textContent = "";
+    fountainRxUnique.textContent = "";
   }
   /* ── SSE ────────────────────────────────── */
   function connectSSE() {
@@ -1157,8 +1185,7 @@ body.right-collapsed #panel{display:none}
         if (speedHistory.length > MAX_PTS) speedHistory.shift();
         drawSpeed();
       }
-      metricSpeed.textContent = spd > 0 ? spd.toFixed(1) + " KB/s" : "--";
-      metricEta.textContent = fmtEtaDhm(d.eta_seconds);
+      metricSpeed.textContent = fmtRate(spd);
       const unit = protocol === "sequential" ? " frames" : " droplets";
       const got = protocol === "sequential" ? decoded : Number(d.unique_droplets_received || 0);
       const need = protocol === "sequential" ? total : Number(d.droplets_needed_estimate || 0);
@@ -1231,13 +1258,31 @@ body.right-collapsed #panel{display:none}
     else { linkLabel.textContent = "Receiving"; }
   }
 
-  // Remaining time as days:hours:minutes ("0j 02h 05min"), rounded up so a
-  // few seconds left still reads as one minute.
-  function fmtEtaDhm(s) {
+  // Durations as "44 s", "2 min 05 s", "1 h 02 min" or "2 d 03 h".
+  function fmtDuration(s) {
     if (!(s >= 0)) return "--";
-    const totalMin = Math.max(s > 0 ? 1 : 0, Math.ceil(s / 60));
-    const d = Math.floor(totalMin / 1440), h = Math.floor((totalMin % 1440) / 60), m = totalMin % 60;
-    return d + "j " + String(h).padStart(2, "0") + "h " + String(m).padStart(2, "0") + "min";
+    const total = Math.round(s);
+    const d = Math.floor(total / 86400), h = Math.floor((total % 86400) / 3600);
+    const m = Math.floor((total % 3600) / 60), sec = total % 60;
+    const two = (n) => String(n).padStart(2, "0");
+    if (d > 0) return d + " d " + two(h) + " h";
+    if (h > 0) return h + " h " + two(m) + " min";
+    if (m > 0) return m + " min " + two(sec) + " s";
+    return sec + " s";
+  }
+
+  function fmtRate(kbps) {
+    if (!(kbps > 0)) return "--";
+    return kbps >= 1024 ? (kbps / 1024).toFixed(2) + " MB/s" : kbps.toFixed(1) + " KB/s";
+  }
+
+  // Time left, only while a transfer runs and an estimate exists.
+  function setEta(s) {
+    const known = s > 0;
+    metricEtaRow.hidden = !known;
+    tbEtaWrap.hidden = !known;
+    metricEta.textContent = known ? fmtDuration(s) : "--";
+    tbEta.textContent = known ? fmtDuration(s) : "--";
   }
 
   function setTransferBar(pct, etaSeconds, label, done = false) {
@@ -1245,7 +1290,7 @@ body.right-collapsed #panel{display:none}
     tbFill.style.width = clamped + "%";
     tbTrack.setAttribute("aria-valuenow", clamped.toFixed(0));
     tbPct.textContent = (done ? 100 : clamped).toFixed(clamped < 10 && !done ? 1 : 0) + "%";
-    tbEta.textContent = done ? fmtEtaDhm(0) : fmtEtaDhm(etaSeconds);
+    setEta(done ? -1 : etaSeconds);
     tbLabel.textContent = label;
     transferBar.classList.toggle("done", done);
   }
@@ -1303,14 +1348,21 @@ body.right-collapsed #panel{display:none}
     const finalKbps = Number((d.speed_mbps || 0) * 122.0703125);
     pctBig.textContent = "100.0";
     fountainPct.textContent = "100%";
-    setTransferBar(100, 0, "Complete: " + d.filename, true);
+    setTransferBar(100, -1, "", true);
+    showCompleteLine(d);
     if (Number.isFinite(finalKbps) && finalKbps > 0) {
       speedBadge.textContent = finalKbps.toFixed(1) + " KB/s";
       speedHistory.push(finalKbps);
       if (speedHistory.length > MAX_PTS) speedHistory.shift();
       drawSpeed();
     }
-    if (total > 0) {
+    if (d.segmented) {
+      const count = Number(d.segment_count || totalChunks || 0);
+      blocksTitle.textContent = "Segments";
+      fountainRcvd.textContent = count ? "Done " + count.toLocaleString() + " / " + count.toLocaleString() : "";
+      fountainTarget.textContent = "";
+      if (count) updateGrid(Array.from({length: count}, (_, i) => i), count);
+    } else if (total > 0) {
       renderTransferCounts(protocol, {
         ...d,
         chunks_decoded: solved,
@@ -1323,14 +1375,16 @@ body.right-collapsed #panel{display:none}
       if (canvas.style.display !== "none") drawCanvas(allDecoded, total);
     }
     metricName.textContent = d.filename;
-    metricSize.textContent = fmtBytes(d.size);
+    metricName.title = d.filename;
+    metricSize.textContent = fmtBytes(d.size) + (d.is_folder && d.file_count ? " · " + d.file_count + " files" : "");
+    setFileIcon(Boolean(d.is_folder));
     metricSha.textContent = shaSummary;
     metricSha.className = d.sha256_available
       ? "m-value " + (d.sha256_ok ? "ok" : "fail")
       : "m-value";
-    metricDuration.textContent = d.duration_s.toFixed(2) + "s";
-    metricSpeed.textContent = d.speed_mbps.toFixed(2) + " Mbps";
-    metricEta.textContent = fmtEtaDhm(0);
+    metricDuration.textContent = fmtDuration(Number(d.duration_s));
+    metricSpeed.textContent = fmtRate(Number(d.speed_mbps || 0) * 1e6 / 8 / 1024);
+    setEta(-1);
     if (d.segmented && d.save_path) log("info", "Saved to " + d.save_path);
     if (!d.trial && d.download_url) {
       downloadBtn.href = d.download_url; downloadBtn.download = d.filename;
@@ -1339,6 +1393,38 @@ body.right-collapsed #panel{display:none}
     previewIdle.classList.remove("hidden");
     previewIdle.textContent = "Transfer complete";
     // The receiver records this transfer (duration, speed, checksum) in its SQLite history.
+  }
+
+  const FILE_ICON = '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>';
+  const FOLDER_ICON = '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>';
+  function setFileIcon(folder) {
+    document.getElementById("fileIcon").innerHTML = folder ? FOLDER_ICON : FILE_ICON;
+  }
+
+  function showCompleteLine(d) {
+    tbLabel.textContent = "";
+    const failed = d.sha256_available !== false && d.sha256_ok === false;
+    const status = document.createElement("span");
+    status.className = "tb-status " + (failed ? "fail" : "ok");
+    status.textContent = d.trial ? "Test decoded" : (failed ? "Verification failed" : "Complete");
+    tbLabel.appendChild(status);
+    if (d.trial) return;
+    const file = document.createElement(d.download_url ? "a" : "span");
+    file.className = "tb-file";
+    if (d.download_url) {
+      file.href = d.download_url;
+      file.download = d.filename;
+      file.setAttribute("aria-label", "Download " + d.filename);
+      file.insertAdjacentHTML("afterbegin", '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg>');
+    }
+    const name = document.createElement("span");
+    name.textContent = d.filename;
+    file.appendChild(name);
+    tbLabel.appendChild(file);
+    const meta = document.createElement("span");
+    meta.className = "tb-meta";
+    meta.textContent = fmtBytes(d.size) + " · " + fmtDuration(Number(d.duration_s));
+    tbLabel.appendChild(meta);
   }
 
   /* ── Segmented transfers ───────────────── */
@@ -1366,10 +1452,13 @@ body.right-collapsed #panel{display:none}
     totalChunks = count;
     pctBig.textContent = pct.toFixed(1);
     fountainPct.textContent = pct.toFixed(0) + "%";
-    fountainRcvd.textContent = "Segments done: " + Number(d.segments_done || 0).toLocaleString();
-    fountainTarget.textContent = "Segments: " + count.toLocaleString();
-    fountainSenderTarget.textContent = "Current segment: " + Number(d.current_segment_percent || 0).toFixed(0) + "%";
-    fountainRxValid.textContent = "Skipped frames: " + Number(d.skipped_frames || 0).toLocaleString();
+    blocksTitle.textContent = "Segments";
+    if (d.name) { metricName.textContent = d.name; metricName.title = d.name; }
+    if (Number(d.total_size) > 0) metricSize.textContent = fmtBytes(Number(d.total_size));
+    fountainRcvd.textContent = "Done " + Number(d.segments_done || 0).toLocaleString() + " / " + count.toLocaleString();
+    fountainTarget.textContent = "Current " + Number(d.current_segment_percent || 0).toFixed(0) + "%";
+    fountainSenderTarget.textContent = "";
+    fountainRxValid.textContent = "";
     fountainRxUnique.textContent = "";
     showSegmentInfo(d);
     setTransferBar(pct, -1, "Receiving " + d.name + ": " + Number(d.segments_done || 0) + " / " + count + " segments");
@@ -1446,6 +1535,9 @@ body.right-collapsed #panel{display:none}
 
   /* ── Fountain grid ─────────────────────── */
   function updateGrid(decoded, total) {
+    // One cell per block when there are fewer blocks than cells.
+    const wanted = Math.min(total, GRID_N);
+    if (total && fountainGrid.children.length !== wanted) initGrid(wanted);
     const cells = fountainGrid.children, n = cells.length;
     if (!n || !total) return;
     const set = new Set(decoded), bk = Math.ceil(total / n);
@@ -1759,5 +1851,6 @@ body.right-collapsed #panel{display:none}
   sync();
 })();
 </script>
+<script src="/static/floating-tips.js"></script>
 </body>
 </html>
