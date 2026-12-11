@@ -15,9 +15,10 @@ run's candidate table, a way to test from there, editing and deletion.
 - It shows the best settings found by "Find best settings": measured rate,
   date, chosen bpc/fps, and every candidate of the last run (`tuning_json`).
 - It tests from the page: "Find best settings" and "Send a test file" open the
-  Send page with this PC selected and the action started
+  Send page with this PC selected and the matching button ready and focused
   (`/sender?pc=<id>&tune=1`, `/sender?pc=<id>&trial=1`), to be clicked on the
-  sender PC. Opened on the receiver, the page follows the run live from
+  sender PC. One click (or Enter) starts it: browsers only grant fullscreen
+  on a user gesture, and reloading the URL must not take the receiver again. Opened on the receiver, the page follows the run live from
   `/api/receive/status` (filtered on `sender_profile_id`) and reloads the best
   settings when a new measurement is saved.
 - It deletes the PC (confirm, then back to `/settings`).
@@ -50,9 +51,9 @@ run's candidate table, a way to test from there, editing and deletion.
   "Best settings" (rate, date, bpc/fps, candidate table), "Test" (two links,
   live status line), and a danger "Delete sender PC" action.
 - Send page: `sender-page.html` forwards its query string to the iframe.
-  `app.js` reads `pc` (select this PC), `tune=1` (start `findBestSettings`) and
-  `trial=1` (one trial with the saved bpc/fps, result shown in the sender PC
-  info line).
+  `app.js` reads `pc` (select this PC), `tune=1` (ready "Find best settings")
+  and `trial=1` (ready a new "Send a test file" button: one trial with the
+  saved bpc/fps, result shown in the sender PC info line).
 - Settings list: rows become links; edit/delete icon buttons and the edit mode
   of the inline form go away; "Add sender PC" stays.
 

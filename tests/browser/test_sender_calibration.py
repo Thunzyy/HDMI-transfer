@@ -506,22 +506,40 @@ def open_sender_with(browser, query):
     return injected
 
 
-def test_url_pc_and_tune_start_tuning_for_that_pc(browser):
+def test_url_pc_and_tune_prepare_tuning_that_starts_on_click(browser):
+    import time
+
+    # Fullscreen needs a user gesture, and a reload must not take the receiver
+    # again: the URL selects the PC and readies the button, the click starts it.
     injected = open_sender_with(browser, "pc=9&tune=1")
     try:
         wait = WebDriverWait(browser, 90)
+        wait.until(lambda d: d.execute_script("return document.getElementById('senderPcSelect').value") == "9")
+        time.sleep(1.5)
+        assert browser.execute_script("return window.tuning.starts") == []
+        assert browser.execute_script("""const b = document.getElementById('tuneBtn');
+          return b.classList.contains('primary') && document.activeElement === b""") is True
+        click_ready(browser, "tuneBtn")
         wait.until(lambda d: d.execute_script("return window.tuning.puts.length") == 1)
-        assert browser.execute_script("return document.getElementById('senderPcSelect').value") == "9"
         starts = browser.execute_script("return window.tuning.starts")
         assert starts and all(s["profile_id"] == 9 and s["trial"] is True for s in starts)
+        assert "primary" not in browser.find_element(By.ID, "tuneBtn").get_attribute("class")
     finally:
         browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)
 
 
-def test_url_trial_runs_one_test_and_saves_nothing(browser):
+def test_url_trial_prepares_one_test_file_that_saves_nothing(browser):
+    import time
+
     injected = open_sender_with(browser, "pc=7&trial=1")
     try:
         wait = WebDriverWait(browser, 30)
+        wait.until(lambda d: d.execute_script("return document.getElementById('senderPcSelect').value") == "7")
+        time.sleep(1.5)
+        assert browser.execute_script("return window.tuning.starts") == []
+        assert browser.execute_script("""const b = document.getElementById('testFileBtn');
+          return !b.hidden && b.classList.contains('primary') && document.activeElement === b""") is True
+        click_ready(browser, "testFileBtn")
         wait.until(lambda d: d.execute_script(
             "return document.getElementById('senderPcInfo').textContent").startswith("Test file"))
         starts = browser.execute_script("return window.tuning.starts")

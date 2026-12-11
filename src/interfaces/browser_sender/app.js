@@ -210,6 +210,7 @@
   const senderPcSelect = document.getElementById("senderPcSelect");
   const senderPcInfo = document.getElementById("senderPcInfo");
   const tuneBtn = document.getElementById("tuneBtn");
+  const testFileBtn = document.getElementById("testFileBtn");
   const tuneResults = document.getElementById("tuneResults");
   const tuneDetails = document.getElementById("tuneDetails");
   const newPcForm = document.getElementById("newPcForm");
@@ -2209,6 +2210,7 @@
       tuneDetails.hidden = results.length === 0;
     }
     tuneBtn.hidden = !pc;
+    testFileBtn.hidden = !pc;
     refreshTuneButton();
     updateModeCallout();
     updateCalibrationHint();
@@ -2219,6 +2221,7 @@
     if (!tuneBtn) return;
     tuneBtn.textContent = state.tuning ? "Stop tuning" : "Find best settings";
     tuneBtn.disabled = state.tuning ? false : (!runtimeOptions.senderPc || state.running);
+    testFileBtn.disabled = state.tuning || !runtimeOptions.senderPc || state.running;
   }
 
   function setControl(el, value) {
@@ -2285,8 +2288,13 @@
     const requestedPc = requested.senderPcId ? senderPcById(requested.senderPcId) : null;
     if (requestedPc) {
       selectSenderPc(requestedPc);
-      if (requested.senderPcAction === "tune") findBestSettings();
-      else if (requested.senderPcAction === "trial") runTestFile();
+      // Ready, not started: fullscreen needs the user's click, and a reload
+      // of this URL must not take the receiver again.
+      const button = { tune: tuneBtn, trial: testFileBtn }[requested.senderPcAction];
+      if (button) {
+        button.classList.add("primary");
+        button.focus();
+      }
       return;
     }
     let savedId = null;
@@ -2539,7 +2547,12 @@
   newPcForm.addEventListener("keydown", (event) => {
     if (event.key === "Escape") { event.stopPropagation(); closeNewPcForm(); }
   });
+  testFileBtn.addEventListener("click", () => {
+    testFileBtn.classList.remove("primary");
+    runTestFile();
+  });
   tuneBtn.addEventListener("click", () => {
+    tuneBtn.classList.remove("primary");
     if (state.tuning) {
       state.tuning = false;
       if (state.running) stopSending({ saveHistory: false, statusText: "Tuning stopped" });

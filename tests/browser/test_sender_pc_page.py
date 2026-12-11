@@ -211,11 +211,24 @@ def test_new_measurement_reloads_best_settings(browser, server):
     browser.execute_script("window.__status = arguments[0]", {
         "active": True, "trial": True, "state": "receiving", "sender_profile_id": pc["id"]})
     wait.until(lambda d: "Testing" in js(d, "document.getElementById('liveStatus').textContent"))
+    # Real order: the receiver finishes first, the sender saves its result later.
+    browser.execute_script("window.__status = arguments[0]", {
+        "active": False, "trial": True, "state": "complete", "sha256_ok": True,
+        "speed_kbps": 2048, "sender_profile_id": pc["id"]})
+    wait.until(lambda d: "Last test" in js(d, "document.getElementById('liveStatus').textContent"))
+    import time
+    time.sleep(3.5)  # a couple of polls after the run ended
     api(server, "PUT", f"/api/sender-profiles/{pc['id']}",
         {"tuned_at": 1765000000, "tuned_kbps": 2048, "tuning_json": TUNING})
-    browser.execute_script("window.__status = arguments[0]", {
-        "active": False, "preflight_required": False, "preflight_state": "inactive"})
     wait.until(lambda d: js(d, "document.getElementById('bestRate').textContent") == "2.00 MB/s")
+
+
+def test_pc_deleted_elsewhere_shows_not_found(browser, server):
+    pc = new_pc(server)
+    wait = open_page(browser, server, pc["id"])
+    wait.until(loaded)
+    api(server, "DELETE", f"/api/sender-profiles/{pc['id']}")
+    wait.until(lambda d: js(d, "document.getElementById('notFound').hidden") is False)
 
 
 def test_mobile_375_has_no_horizontal_scroll(browser, server):

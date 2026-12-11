@@ -212,7 +212,6 @@
   const POLL_MS = 1500;
   let pc = null;
   let devices = [];
-  let wasRunningHere = false;
 
   const fmtRate = (kbps) => !(kbps > 0) ? "--" : kbps >= 1024 ? (kbps / 1024).toFixed(2) + " MB/s" : Math.round(kbps) + " KB/s";
   const fmtDate = (seconds) => new Date(seconds * 1000).toLocaleDateString(undefined, {day: "numeric", month: "short", year: "numeric"});
@@ -360,15 +359,19 @@
         const live = $("liveStatus");
         live.textContent = text;
         live.dataset.tone = tone;
-        const runningHere = Boolean(rx.active) && Number(rx.sender_profile_id) === id;
-        // A run that just ended may have saved new best settings.
-        if (wasRunningHere && !runningHere) {
-          pc = await request("/api/sender-profiles/" + id);
+      } catch {}
+      // The sender saves a new measurement after the receiver is done, so
+      // follow the PC itself rather than the end of the run.
+      try {
+        const latest = await request("/api/sender-profiles/" + id);
+        if (latest.tuned_at !== pc.tuned_at || latest.name !== pc.name) {
+          pc = latest;
           renderTitle();
           renderBest();
         }
-        wasRunningHere = runningHere;
-      } catch {}
+      } catch (error) {
+        if (error.status === 404) { showMissing(); return; }
+      }
     }
     setTimeout(poll, POLL_MS);
   }
