@@ -47,14 +47,30 @@ def test_collapse_buttons_live_in_the_side_panels(browser, server):
     assert browser.execute_script("return arguments[0].closest('#sidebar') !== null", left)
     assert browser.execute_script("return arguments[0].closest('#panel') !== null", right)
 
+    browser.execute_script("""
+        window.__toggleClicks = [];
+        for (const id of ['toggleLeftPanel', 'toggleRightPanel'])
+          document.getElementById(id).addEventListener('click', () => window.__toggleClicks.push(id), true);
+    """)
+
+    def state(panel_id):
+        return browser.execute_script("""
+            const el = document.getElementById(arguments[0]);
+            return {width: el.offsetWidth, css: getComputedStyle(el).width, body: document.body.className,
+                    clicks: window.__toggleClicks, viewport: [innerWidth, innerHeight],
+                    stored: localStorage.getItem('hdmi_transfer_receive_layout')};
+        """, panel_id)
+
     def toggle(button, panel_id, collapsed):
         button.click()
         WebDriverWait(browser, 5).until(
             lambda d: button.get_attribute("aria-expanded") == str(not collapsed).lower(),
-            message=f"{button.get_attribute('id')} did not toggle",
+            message=f"{button.get_attribute('id')} did not toggle: {state(panel_id)}",
         )
-        width = browser.execute_script(f"return document.getElementById('{panel_id}').offsetWidth")
-        assert (width <= 64) == collapsed, f"{panel_id} width {width}"
+        WebDriverWait(browser, 5).until(
+            lambda d: (state(panel_id)["width"] <= 64) == collapsed,
+            message=f"{panel_id} width wrong: {state(panel_id)}",
+        )
 
     # Collapsed panels stay as rails that keep their button, so they can be reopened.
     toggle(left, "sidebar", True)
