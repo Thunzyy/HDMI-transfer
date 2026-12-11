@@ -97,6 +97,11 @@ def _register_page_routes(app: Flask, static_dir: Path) -> None:
     def settings_page():
         return send_from_directory(str(static_dir), "settings.html")
 
+    @app.route("/settings/sender-pcs/<int:profile_id>")
+    def sender_pc_page(profile_id: int):
+        # The page reads its id from the path and handles an unknown one itself.
+        return send_from_directory(str(static_dir), "sender-pc.html")
+
     @app.route("/sender")
     def sender_page():
         return send_from_directory(str(static_dir), "sender-page.html")

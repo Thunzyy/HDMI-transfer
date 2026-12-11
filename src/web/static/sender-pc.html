@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>HDMI Transfer · Sender PC</title>
+<link rel="icon" type="image/svg+xml" href="/static/images/logo.svg"/>
+<link rel="stylesheet" href="/static/shared.css" />
+<style>
+#center{flex:1;display:flex;flex-direction:column;overflow:hidden;min-width:0}
+.center-top{padding:20px 28px 16px;border-bottom:1px solid var(--border);flex-shrink:0}
+.crumb{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--fg-lighter);margin-bottom:4px}
+.crumb a{color:var(--fg-light);text-decoration:none}
+.crumb a:hover{color:var(--fg);text-decoration:underline;text-underline-offset:2px}
+.page-title{overflow-wrap:anywhere}
+
+.page-scroll{flex:1;overflow-y:auto;min-height:0}
+.page-body{padding:24px 28px;max-width:820px;display:grid;gap:16px}
+#senderPcPage{display:grid;gap:16px;min-width:0}
+
+.setting-group{background:var(--surface-100);border:1px solid var(--border);border-radius:var(--radius-lg);overflow:hidden}
+.setting-group-title{
+  display:flex;align-items:center;gap:8px;padding:12px 18px;border-bottom:1px solid var(--border);background:var(--surface-75);
+  font-size:13px;font-weight:600;color:var(--fg);
+}
+.group-icon{width:15px;height:15px;flex:none;color:var(--fg-light)}
+.card-body{padding:16px 18px}
+
+.form-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.field.wide{grid-column:span 2}
+.field label{font-size:12px;font-weight:500;color:var(--fg-light)}
+.field .ui-field{width:100%}
+.form-actions{display:flex;align-items:center;justify-content:flex-end;gap:12px;margin-top:14px}
+.form-status{margin-right:auto;font-size:12.5px;color:var(--fg-lighter);min-width:0}
+.form-status.ok{color:var(--green)}
+.form-status.error{color:var(--red)}
+
+.best-rate{font-size:24px;font-weight:600;letter-spacing:-0.02em;color:var(--fg);font-variant-numeric:tabular-nums}
+.best-meta{font-size:13px;color:var(--fg-lighter);margin-top:2px}
+.tune-table{width:100%;border-collapse:collapse;margin-top:14px;font-size:13px;font-variant-numeric:tabular-nums}
+.tune-table th{text-align:left;font-size:12px;font-weight:500;color:var(--fg-lighter);padding:0 0 8px}
+.tune-table td{padding:8px 0;border-top:1px solid var(--border-muted);color:var(--fg-light)}
+.tune-table th:last-child,.tune-table td:last-child{text-align:right}
+.tune-table tr.best td{color:var(--fg);font-weight:600}
+.tune-table tr.best .ui-badge{margin-left:8px;vertical-align:1px}
+.tune-table tr.fail td:last-child{color:var(--fg-lighter)}
+
+.test-actions{display:flex;flex-wrap:wrap;gap:8px}
+.test-hint{font-size:12.5px;color:var(--fg-lighter);margin-top:10px}
+.live{display:flex;align-items:center;gap:8px;margin-top:14px;padding-top:14px;border-top:1px solid var(--border-muted);font-size:13px;color:var(--fg-light);min-width:0}
+.live::before{content:"";width:7px;height:7px;border-radius:50%;flex:none;background:var(--fg-muted)}
+.live[data-tone="active"]::before{background:var(--accent);box-shadow:0 0 0 3px var(--accent-dim)}
+.live[data-tone="ok"]::before{background:var(--green)}
+.live[data-tone="error"]::before{background:var(--red)}
+
+.danger-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 18px}
+.danger-label{font-size:13px;font-weight:500;color:var(--fg)}
+.danger-hint{font-size:12px;color:var(--fg-lighter);margin-top:3px}
+
+.not-found{padding:16px 18px;font-size:13px;color:var(--fg-light)}
+.not-found a{color:var(--accent);text-underline-offset:2px}
+
+@media (max-width: 760px) {
+  #center{overflow:visible}
+  .center-top{padding:16px}
+  .page-scroll{overflow:visible}
+  .page-body{padding:16px}
+  .form-grid{grid-template-columns:1fr 1fr}
+  .field .ui-field{height:44px}
+  .test-actions .ui-btn{flex:1 1 auto}
+  .danger-row{flex-direction:column;align-items:stretch}
+}
+</style>
+</head>
+<body data-state="loading">
+
+<header id="header">
+  <div class="h-brand">
+    <img class="h-logo" src="/static/images/logo.svg" alt="" width="24" height="24" />
+    <span class="h-title">HDMI Transfer</span>
+  </div>
+</header>
+
+<div id="layout">
+  <aside id="sidebar">
+    <nav class="nav" aria-label="Main">
+      <a href="/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg><span>Receive</span></a>
+      <a href="/sender"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4"/><path d="m7 9 5-5 5 5"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg><span>Send</span></a>
+      <a href="/history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.6-6.4L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg><span>History</span></a>
+      <a class="active" href="/settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9"/><path d="M17 6h3"/><path d="M4 12h3"/><path d="M11 12h9"/><path d="M4 18h11"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg><span>Settings</span></a>
+    </nav>
+  </aside>
+
+  <main id="center">
+    <div class="center-top">
+      <nav class="crumb" aria-label="Breadcrumb"><a href="/settings">Settings</a><span aria-hidden="true">/</span><span>Sender PCs</span></nav>
+      <h1 class="page-title" id="pcTitle">Sender PC</h1>
+    </div>
+
+    <div class="page-scroll">
+      <div class="page-body">
+        <section class="setting-group" id="notFound" hidden>
+          <p class="not-found">This sender PC does not exist anymore. <a href="/settings">Back to Settings</a></p>
+        </section>
+
+        <div id="senderPcPage" hidden>
+          <section class="setting-group" aria-labelledby="settingsTitle">
+            <h2 class="setting-group-title" id="settingsTitle"><svg class="group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9"/><path d="M17 6h3"/><path d="M4 12h3"/><path d="M11 12h9"/><path d="M4 18h11"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>Settings</h2>
+            <form class="card-body" id="pcForm" novalidate>
+              <div class="form-grid">
+                <div class="field wide">
+                  <label for="pcName">Name</label>
+                  <input class="ui-field" id="pcName" maxlength="60" required autocomplete="off"/>
+                </div>
+                <div class="field wide">
+                  <label for="pcDevice">Capture device</label>
+                  <select class="ui-field" id="pcDevice"></select>
+                </div>
+                <div class="field">
+                  <label for="pcProfile">Profile</label>
+                  <select class="ui-field" id="pcProfile">
+                    <option value="speed">Speed</option>
+                    <option value="balanced">Balanced</option>
+                    <option value="quality">Quality</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="pcMode">Mode</label>
+                  <select class="ui-field" id="pcMode">
+                    <option value="fountain">Fountain</option>
+                    <option value="auto">Auto-detect</option>
+                    <option value="sequential">Sequential</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="pcBpc">Encoding</label>
+                  <select class="ui-field" id="pcBpc">
+                    <option value="1">1 bpc</option>
+                    <option value="2">2 bpc</option>
+                    <option value="3">3 bpc</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="pcFps">Frame rate</label>
+                  <select class="ui-field" id="pcFps">
+                    <option value="">Profile rate</option>
+                    <option value="60">60 fps</option>
+                    <option value="50">50 fps</option>
+                    <option value="30">30 fps</option>
+                    <option value="25">25 fps</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-actions">
+                <p class="form-status" id="pcFormStatus" role="status" aria-live="polite"></p>
+                <button class="ui-btn ui-btn-primary" id="pcSave" type="submit">Save</button>
+              </div>
+            </form>
+          </section>
+
+          <section class="setting-group" aria-labelledby="bestTitle">
+            <h2 class="setting-group-title" id="bestTitle"><svg class="group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>Best settings</h2>
+            <div class="card-body">
+              <div class="best-rate" id="bestRate" hidden></div>
+              <p class="best-meta" id="bestMeta"></p>
+              <table class="tune-table" id="tuneTable" hidden>
+                <caption class="sr-only">Last measurement</caption>
+                <thead><tr><th scope="col">Encoding</th><th scope="col">Frame rate</th><th scope="col">Result</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="setting-group" aria-labelledby="testTitle">
+            <h2 class="setting-group-title" id="testTitle"><svg class="group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2"/><path d="M6.453 15h11.094"/><path d="M8.5 2h7"/></svg>Test</h2>
+            <div class="card-body">
+              <div class="test-actions">
+                <a class="ui-btn" id="tuneLink" href="#">Find best settings</a>
+                <a class="ui-btn ui-btn-outline" id="trialLink" href="#">Send a test file</a>
+              </div>
+              <p class="test-hint">Open these on the sender PC, with its screen on the HDMI output.</p>
+              <p class="live" id="liveStatus" role="status" aria-live="polite">Receiver idle</p>
+            </div>
+          </section>
+
+          <section class="setting-group" aria-labelledby="deleteTitle">
+            <div class="danger-row">
+              <div>
+                <h2 class="danger-label" id="deleteTitle">Delete sender PC</h2>
+                <p class="danger-hint">Its saved calibration is deleted too.</p>
+              </div>
+              <button class="ui-btn ui-btn-danger" id="deleteBtn" type="button">Delete</button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+(() => {
+  const id = Number(location.pathname.split("/").pop());
+  const $ = (elementId) => document.getElementById(elementId);
+  const page = $("senderPcPage");
+  const form = $("pcForm");
+  const status = $("pcFormStatus");
+  const fields = {name: $("pcName"), device: $("pcDevice"), profile: $("pcProfile"),
+                  mode: $("pcMode"), bpc: $("pcBpc"), fps: $("pcFps")};
+  const HEADERS = {"Content-Type": "application/json"};
+  const POLL_MS = 1500;
+  let pc = null;
+  let devices = [];
+
+  const fmtRate = (kbps) => !(kbps > 0) ? "--" : kbps >= 1024 ? (kbps / 1024).toFixed(2) + " MB/s" : Math.round(kbps) + " KB/s";
+  const fmtDate = (seconds) => new Date(seconds * 1000).toLocaleDateString(undefined, {day: "numeric", month: "short", year: "numeric"});
+  const fpsLabel = (fps) => fps ? fps + " fps" : "Profile rate";
+
+  async function request(path, options = {}) {
+    const response = await fetch(path, {cache: "no-store", headers: HEADERS, ...options});
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(body.error || "HTTP " + response.status);
+      error.status = response.status;
+      throw error;
+    }
+    return body;
+  }
+
+  function setStatus(text, tone) {
+    status.textContent = text;
+    status.className = "form-status" + (tone ? " " + tone : "");
+  }
+
+  function fillDevices() {
+    const select = fields.device;
+    select.innerHTML = "";
+    select.add(new Option("No device", ""));
+    devices.forEach(d => select.add(new Option(
+      d.width ? `${d.name} (${d.width}x${d.height} @ ${Math.round(d.fps)} fps)` : d.name, String(d.index))));
+    if (pc.device_name && !devices.some(d => d.name === pc.device_name)) {
+      select.add(new Option(pc.device_name + " (not connected)", "saved"));
+      select.value = "saved";
+      return;
+    }
+    const match = devices.find(d => d.index === pc.device_index && d.name === pc.device_name)
+      || devices.find(d => d.name === pc.device_name);
+    select.value = match ? String(match.index) : "";
+  }
+
+  function fillForm() {
+    fields.name.value = pc.name;
+    fields.profile.value = pc.profile;
+    fields.mode.value = pc.mode;
+    fields.bpc.value = String(pc.bpc);
+    const fps = pc.fps ? String(pc.fps) : "";
+    if (fps && ![...fields.fps.options].some(o => o.value === fps)) fields.fps.add(new Option(fps + " fps", fps));
+    fields.fps.value = fps;
+    fillDevices();
+  }
+
+  function renderTitle() {
+    $("pcTitle").textContent = pc.name;
+    document.title = "HDMI Transfer · " + pc.name;
+  }
+
+  function renderBest() {
+    const results = Array.isArray(pc.tuning_json) ? pc.tuning_json : [];
+    const measured = results.filter(r => r.ok);
+    const best = measured.reduce((top, r) => (!top || r.kbps > top.kbps ? r : top), null);
+    const rate = $("bestRate");
+    const table = $("tuneTable");
+    if (!pc.tuned_at) {
+      rate.hidden = true;
+      table.hidden = true;
+      $("bestMeta").textContent = "Not measured yet";
+      return;
+    }
+    rate.hidden = false;
+    rate.textContent = fmtRate(pc.tuned_kbps);
+    const chosen = best || pc;
+    $("bestMeta").textContent = [chosen.bpc + " bpc", fpsLabel(chosen.fps), fmtDate(pc.tuned_at)].join(" · ");
+    const body = table.tBodies[0];
+    body.innerHTML = "";
+    results.forEach(r => {
+      const row = body.insertRow();
+      row.className = r === best ? "best" : (r.ok ? "" : "fail");
+      row.insertCell().textContent = r.bpc + " bpc";
+      row.insertCell().textContent = fpsLabel(r.fps);
+      const result = row.insertCell();
+      result.textContent = r.ok ? fmtRate(r.kbps) : r.skipped ? "Skipped" : (r.reason ? r.reason[0].toUpperCase() + r.reason.slice(1) : "Failed");
+      if (r === best) {
+        const badge = document.createElement("span");
+        badge.className = "ui-badge ui-badge-accent";
+        badge.textContent = "Best";
+        result.append(badge);
+      }
+    });
+    table.hidden = results.length === 0;
+  }
+
+  function render() {
+    renderTitle();
+    renderBest();
+    $("tuneLink").href = `/sender?pc=${pc.id}&tune=1`;
+    $("trialLink").href = `/sender?pc=${pc.id}&trial=1`;
+  }
+
+  function showMissing() {
+    $("notFound").hidden = false;
+    page.hidden = true;
+    $("pcTitle").textContent = "Sender PC";
+    document.body.dataset.state = "missing";
+  }
+
+  async function load() {
+    try {
+      pc = await request("/api/sender-profiles/" + id);
+    } catch (error) {
+      if (error.status === 404 || !Number.isInteger(id)) { showMissing(); return; }
+      throw error;
+    }
+    render();
+  }
+
+  // What the receiver is doing, as seen from this sender PC.
+  function describe(rx) {
+    const here = Number(rx.sender_profile_id) === id;
+    if (!here) {
+      return rx.active ? ["Receiver busy with another sender PC", ""] : ["Receiver idle", ""];
+    }
+    const run = rx.trial ? "Testing" : "Receiving";
+    if (rx.state === "complete") {
+      const label = rx.trial ? "Last test" : "Last transfer";
+      return rx.sha256_ok === false
+        ? [label + ": file damaged", "error"]
+        : [`${label}: ${fmtRate(Number(rx.speed_kbps))}`, "ok"];
+    }
+    if (!rx.active) {
+      if (rx.state === "error") return [rx.message || "Receiver error", "error"];
+      return ["Receiver idle", ""];
+    }
+    if (rx.state === "no_signal") return ["No signal from this PC", "error"];
+    if (rx.state === "receiving" || rx.state === "detected") {
+      const parts = [run];
+      if (rx.transfer_bpc) parts.push(rx.transfer_bpc + " bpc");
+      if (Number.isFinite(Number(rx.progress)) && rx.progress !== null) parts.push(Math.round(Number(rx.progress)) + "%");
+      return [parts.join(" · "), "active"];
+    }
+    return [`${run}: waiting for the sender PC`, "active"];
+  }
+
+  async function poll() {
+    if (!document.hidden && pc) {
+      try {
+        const rx = await request("/api/receive/status");
+        const [text, tone] = describe(rx);
+        const live = $("liveStatus");
+        live.textContent = text;
+        live.dataset.tone = tone;
+      } catch {}
+      // The sender saves a new measurement after the receiver is done, so
+      // follow the PC itself rather than the end of the run.
+      try {
+        const latest = await request("/api/sender-profiles/" + id);
+        if (latest.tuned_at !== pc.tuned_at || latest.name !== pc.name) {
+          pc = latest;
+          renderTitle();
+          renderBest();
+        }
+      } catch (error) {
+        if (error.status === 404) { showMissing(); return; }
+      }
+    }
+    setTimeout(poll, POLL_MS);
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const device = devices.find(d => String(d.index) === fields.device.value);
+    const saved = fields.device.value === "saved";
+    const body = {
+      name: fields.name.value,
+      device_name: device ? device.name : (saved ? pc.device_name : null),
+      device_index: device ? device.index : (saved ? pc.device_index : null),
+      profile: fields.profile.value, mode: fields.mode.value,
+      bpc: +fields.bpc.value, fps: fields.fps.value ? +fields.fps.value : null,
+    };
+    $("pcSave").disabled = true;
+    try {
+      pc = await request("/api/sender-profiles/" + id, {method: "PUT", body: JSON.stringify(body)});
+      render();
+      fillForm();
+      setStatus("Saved", "ok");
+    } catch (error) {
+      setStatus(error.message, "error");
+    } finally {
+      $("pcSave").disabled = false;
+    }
+  });
+  form.addEventListener("input", () => setStatus(""));
+
+  $("deleteBtn").addEventListener("click", async () => {
+    if (!window.confirm(`Delete "${pc.name}"? Its saved calibration is deleted too.`)) return;
+    try {
+      await request("/api/sender-profiles/" + id, {method: "DELETE"});
+      location.assign("/settings");
+    } catch (error) {
+      setStatus("Could not delete: " + error.message, "error");
+    }
+  });
+
+  (async () => {
+    try {
+      const [, list] = await Promise.all([
+        load(),
+        fetch("/api/devices?cached_only=1").then(r => r.json()).catch(() => []),
+      ]);
+      devices = Array.isArray(list) ? list : [];
+      if (!pc) return;
+      fillForm();
+      page.hidden = false;
+      document.body.dataset.state = "ready";
+      poll();
+    } catch (error) {
+      $("notFound").hidden = false;
+      $("notFound").querySelector("p").textContent = "Could not load this sender PC (" + error.message + ").";
+      document.body.dataset.state = "missing";
+    }
+  })();
+})();
+</script>
+<script src="/static/floating-tips.js"></script>
+</body>
+</html>

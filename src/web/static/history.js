@@ -161,7 +161,7 @@
     if (normalized === "sequential") return "Sequential";
     if (normalized === "disk") return "Disk import";
     if (normalized === "unknown") return "Unknown";
-    return normalized.toUpperCase();
+    return normalized.charAt(0).toUpperCase() + normalized.slice(1);
   }
 
   function typeLabel(value) {
@@ -191,6 +191,17 @@
     }
     return "--";
   }
+
+  // The File column already names the file: the Location column shows its folder.
+  function folderFor(item) {
+    const path = locationFor(item);
+    if (!item.systemPath || item.isFolder) return path;
+    const cut = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
+    return cut > 0 ? path.slice(0, cut) : path;
+  }
+
+  // A badge only for the states that need attention; a normal row carries none.
+  const ALERT_STATUSES = new Set(["missing", "failed"]);
 
   function periodCutoff(range) {
     const now = Date.now();
@@ -347,6 +358,7 @@
     setTag("protocol", prefs.protocol !== "all" ? "Protocol: " + protocolLabel(prefs.protocol) : "");
     setTag("origin", prefs.origin !== "all" ? "Source: " + (prefs.origin === "disk" ? "Receiver disk" : "History log") : "");
     setTag("range", prefs.range !== "all" ? "Period: " + els.rangeFilter.selectedOptions[0].textContent : "");
+    els.clearFiltersBtn.hidden = !document.querySelector("#filterTags .filter-tag.visible");
   }
 
   // Only says something when filters hide items: the counters above say the rest.
@@ -363,7 +375,7 @@
       return;
     }
     els.emptyTitle.textContent = "No results for current filters";
-    els.emptySub.textContent = "Adjust the search, filters or period selection. The history exists, but nothing matches the current view.";
+    els.emptySub.textContent = "Change the search or the filters.";
   }
 
   // Selection survives re-renders and filtering; keys identify an item, not a row index.
@@ -435,7 +447,6 @@
         : "--";
       const status = statusInfo(item);
       const typeClass = item.type === "sent" ? "tag-sent" : "tag-received";
-      const originClass = originKey(item) === "disk" ? "origin-disk" : "origin-history";
       const canDeleteFile = item.type === "received" && Boolean(item.filename) && item.fileExists !== false;
       const canOpenLocation = item.type === "received" && Boolean(item.filename) && Boolean(item.systemPath);
       // A received folder can be revealed and deleted, not downloaded as one file.
@@ -459,20 +470,19 @@
       row.dataset.key = itemKey(item);
       row.innerHTML = `
         <td class="select-col"><input type="checkbox" data-select aria-label="Select ${fileLabel}"/></td>
-        <td class="mono">${escapeHtml(dateText)}</td>
+        <td class="date-cell">${escapeHtml(dateText)}</td>
         <td>
           <div class="type-cell"><span class="type-dot ${typeClass}" aria-hidden="true"></span>${escapeHtml(typeLabel(item.type))}</div>
-          <div class="cell-sub origin-tag ${originClass}">${escapeHtml(originLabel(item))}</div>
         </td>
         <td class="file-cell">
           <div class="cell-primary">${escapeHtml(item.filename || "--")}</div>
-          <div class="cell-sub">${escapeHtml(protocolLabel(item.protocol))}</div>
+          ${normalizeProtocol(item.protocol) === "disk" ? "" : `<div class="cell-sub">${escapeHtml(protocolLabel(item.protocol))}</div>`}
         </td>
-        <td class="path-cell"><div class="path-text${item.systemPath ? "" : " dim"}" title="${escapeHtml(locationFor(item))}"><span dir="ltr">${escapeHtml(locationFor(item))}</span></div></td>
+        <td class="path-cell"><div class="path-text${item.systemPath ? "" : " dim"}" title="${escapeHtml(locationFor(item))}"><span dir="ltr">${escapeHtml(folderFor(item))}</span></div></td>
         <td>${formatSize(item.size)}</td>
         <td>${formatDuration(item.duration)}</td>
         <td>${formatSpeed(item.speed)}</td>
-        <td><span class="ui-badge ${STATUS_BADGE[status.className] || ""} ${status.className}">${escapeHtml(status.label)}</span></td>
+        <td>${ALERT_STATUSES.has(status.key) ? `<span class="ui-badge ${STATUS_BADGE[status.className] || ""} ${status.className}">${escapeHtml(status.label)}</span>` : ""}</td>
         <td class="actions-col">
           <div class="row-actions">
             ${actionButtons.join("")}
@@ -512,6 +522,10 @@
 
     els.table.style.display = "";
     els.emptyState.style.display = "none";
+    // Columns with no value in any shown row only repeat "--": hide them.
+    els.table.classList.toggle("no-duration", !viewItems.some((item) => Number.isFinite(Number(item.duration)) && item.duration != null));
+    els.table.classList.toggle("no-status", !viewItems.some((item) => ALERT_STATUSES.has(statusInfo(item).key)));
+    els.table.classList.toggle("no-speed", !viewItems.some((item) => Number.isFinite(Number(item.speed)) && item.speed != null));
     renderRows();
     renderSelection();
   }

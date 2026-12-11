@@ -257,7 +257,9 @@ def test_history_received_folder_is_on_disk_and_deletes_as_a_folder(browser, ser
     WebDriverWait(browser, 10).until(
         lambda d: len(d.find_elements(By.CSS_SELECTOR, "#historyBody tr")) == 1)
     row = browser.find_element(By.CSS_SELECTOR, "#historyBody tr")
-    assert "Missing" not in row.text and "OK" in row.text
+    assert "Missing" not in row.text
+    assert not row.find_elements(By.CSS_SELECTOR, ".ui-badge")  # a normal row carries no status badge
+    assert "Segmented" in row.text
     assert not row.find_elements(By.CSS_SELECTOR, "a[download]")  # a folder is not one download
     assert row.find_elements(By.CSS_SELECTOR, "button[data-action=open]")
     delete = row.find_element(By.CSS_SELECTOR, "button[data-action=delete]")

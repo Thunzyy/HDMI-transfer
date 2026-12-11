@@ -1,0 +1,266 @@
+"""Sender PC detail page and the Settings list that links to it, on the real Flask app."""
+from __future__ import annotations
+
+import json
+import os
+import threading
+import urllib.request
+
+import pytest
+from selenium import webdriver
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import WebDriverWait
+from werkzeug.serving import make_server
+
+from hdmi_transfer.interfaces.web.app_factory import create_app
+
+pytestmark = pytest.mark.browser
+
+# Before the page scripts run: fixed capture devices, a controllable receiver
+# status and confirm() always accepted. Everything else reaches Flask.
+STUB = """
+(() => {
+  window.__status = {active: false, preflight_required: false, preflight_state: 'inactive'};
+  window.__confirms = [];
+  window.confirm = (message) => { window.__confirms.push(message); return true; };
+  const json = (body) => Promise.resolve(new Response(JSON.stringify(body), {
+    status: 200, headers: {'Content-Type': 'application/json'}}));
+  const realFetch = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    const url = typeof input === 'string' ? input : input.url;
+    if (url.startsWith('/api/devices')) {
+      return json([{index: 0, name: 'Elgato 4K X', width: 1920, height: 1080, fps: 60},
+                   {index: 1, name: 'USB Capture', width: 1280, height: 720, fps: 30}]);
+    }
+    if (url.startsWith('/api/receive/status')) return json(window.__status);
+    return realFetch(input, init);
+  };
+})();
+"""
+
+TUNING = [
+    {"bpc": 3, "fps": 60, "ok": False, "reason": "not decoded"},
+    {"bpc": 2, "fps": 60, "ok": True, "kbps": 1234.5},
+    {"bpc": 1, "fps": 60, "ok": False, "skipped": True},
+]
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory):
+    previous = os.environ.get("HDMI_TRANSFER_STATE_DIR")
+    os.environ["HDMI_TRANSFER_STATE_DIR"] = str(tmp_path_factory.mktemp("state"))
+    app = create_app(str(tmp_path_factory.mktemp("out")), runtime=False)
+    srv = make_server("127.0.0.1", 0, app, threaded=True)
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{srv.server_port}"
+    srv.shutdown()
+    if previous is None:
+        os.environ.pop("HDMI_TRANSFER_STATE_DIR", None)
+    else:
+        os.environ["HDMI_TRANSFER_STATE_DIR"] = previous
+
+
+@pytest.fixture(scope="module")
+def browser():
+    options = webdriver.ChromeOptions()
+    options.add_argument("--headless=new")
+    options.add_argument("--window-size=1600,1000")
+    with webdriver.Chrome(options=options) as driver:
+        driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": STUB})
+        yield driver
+
+
+def api(server, method, path, body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    request = urllib.request.Request(server + path, data=data, method=method,
+                                     headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request) as response:
+            return response.status, json.loads(response.read() or b"{}")
+    except urllib.error.HTTPError as error:
+        return error.code, json.loads(error.read() or b"{}")
+
+
+_names = iter(range(1000))
+
+
+def new_pc(server, **overrides):
+    body = {"name": f"PC {next(_names)}", "device_name": "Elgato 4K X", "device_index": 0,
+            "profile": "balanced", "mode": "fountain", "bpc": 2, "fps": 60}
+    body.update(overrides)
+    status, created = api(server, "POST", "/api/sender-profiles", body)
+    assert status == 201, created
+    return created
+
+
+def open_page(browser, server, pc_id):
+    browser.set_window_size(1600, 1000)
+    browser.get(f"{server}/settings/sender-pcs/{pc_id}")
+    return WebDriverWait(browser, 10)
+
+
+def js(browser, script):
+    return browser.execute_script("return " + script)
+
+
+def loaded(driver):
+    return driver.execute_script("return document.body.dataset.state") in ("ready", "missing")
+
+
+def test_shows_settings_and_best_settings(browser, server):
+    pc = new_pc(server, tuned_at=1765000000, tuned_kbps=1234.5, tuning_json=TUNING)
+    wait = open_page(browser, server, pc["id"])
+    wait.until(loaded)
+    assert js(browser, "document.getElementById('pcTitle').textContent") == pc["name"]
+    assert js(browser, "document.getElementById('pcBpc').value") == "2"
+    assert js(browser, "document.getElementById('pcFps').value") == "60"
+    assert js(browser, "document.getElementById('pcDevice').selectedOptions[0].textContent").startswith("Elgato 4K X")
+    assert js(browser, "document.getElementById('bestRate').textContent") == "1.21 MB/s"
+    assert js(browser, "document.querySelectorAll('#tuneTable tbody tr').length") == 3
+    assert js(browser, "document.getElementById('tuneLink').getAttribute('href')") == f"/sender?pc={pc['id']}&tune=1"
+    assert js(browser, "document.getElementById('trialLink').getAttribute('href')") == f"/sender?pc={pc['id']}&trial=1"
+    assert js(browser, "document.querySelector('#sidebar a.active').getAttribute('href')") == "/settings"
+
+
+def test_untuned_pc_has_no_table(browser, server):
+    pc = new_pc(server)
+    wait = open_page(browser, server, pc["id"])
+    wait.until(loaded)
+    assert js(browser, "document.getElementById('tuneTable').hidden") is True
+    assert js(browser, "document.getElementById('bestMeta').textContent").strip()
+
+
+def test_edit_saves_via_put(browser, server):
+    pc = new_pc(server)
+    wait = open_page(browser, server, pc["id"])
+    wait.until(loaded)
+    name = browser.find_element(By.ID, "pcName")
+    name.clear()
+    name.send_keys("Renamed PC")
+    browser.execute_script("const s = document.getElementById('pcBpc'); s.value = '3';"
+                           "s.dispatchEvent(new Event('change'));")
+    browser.find_element(By.ID, "pcSave").click()
+    wait.until(lambda d: api(server, "GET", f"/api/sender-profiles/{pc['id']}")[1]["bpc"] == 3)
+    saved = api(server, "GET", f"/api/sender-profiles/{pc['id']}")[1]
+    assert saved["name"] == "Renamed PC"
+    assert saved["device_name"] == "Elgato 4K X"
+    wait.until(lambda d: js(d, "document.getElementById('pcTitle').textContent") == "Renamed PC")
+
+
+def test_edit_error_is_shown(browser, server):
+    taken = new_pc(server)
+    pc = new_pc(server)
+    wait = open_page(browser, server, pc["id"])
+    wait.until(loaded)
+    name = browser.find_element(By.ID, "pcName")
+    name.clear()
+    name.send_keys(taken["name"])
+    browser.find_element(By.ID, "pcSave").click()
+    wait.until(lambda d: "already exists" in js(d, "document.getElementById('pcFormStatus').textContent"))
+
+
+def test_delete_confirms_and_returns_to_settings(browser, server):
+    pc = new_pc(server)
+    wait = open_page(browser, server, pc["id"])
+    wait.until(loaded)
+    browser.find_element(By.ID, "deleteBtn").click()
+    wait.until(lambda d: d.current_url.endswith("/settings"))
+    assert api(server, "GET", f"/api/sender-profiles/{pc['id']}")[0] == 404
+
+
+def test_unknown_id_shows_not_found(browser, server):
+    wait = open_page(browser, server, 99999)
+    wait.until(loaded)
+    assert js(browser, "document.getElementById('notFound').hidden") is False
+    assert js(browser, "document.querySelector('#notFound a').getAttribute('href')") == "/settings"
+    assert js(browser, "document.getElementById('pcForm').closest('[hidden]') !== null") is True
+
+
+def test_name_is_text_not_html(browser, server):
+    pc = new_pc(server, name="<b>x</b>")
+    wait = open_page(browser, server, pc["id"])
+    wait.until(loaded)
+    assert js(browser, "document.getElementById('pcTitle').textContent") == "<b>x</b>"
+    assert js(browser, "document.querySelectorAll('main b').length") == 0
+
+
+def test_live_status_follows_this_pc_only(browser, server):
+    pc = new_pc(server)
+    other = new_pc(server)
+    wait = open_page(browser, server, pc["id"])
+    wait.until(loaded)
+    live = "document.getElementById('liveStatus').textContent"
+    browser.execute_script("window.__status = arguments[0]", {
+        "active": True, "trial": True, "state": "receiving", "sender_profile_id": other["id"]})
+    wait.until(lambda d: "another sender PC" in js(d, live))
+    browser.execute_script("window.__status = arguments[0]", {
+        "active": True, "trial": True, "state": "receiving", "transfer_bpc": 2,
+        "sender_profile_id": pc["id"]})
+    wait.until(lambda d: "Testing" in js(d, live))
+    browser.execute_script("window.__status = arguments[0]", {
+        "active": False, "trial": True, "state": "complete", "sha256_ok": True,
+        "speed_kbps": 900, "sender_profile_id": pc["id"]})
+    wait.until(lambda d: "900 KB/s" in js(d, live))
+
+
+def test_new_measurement_reloads_best_settings(browser, server):
+    pc = new_pc(server)
+    wait = open_page(browser, server, pc["id"])
+    wait.until(loaded)
+    browser.execute_script("window.__status = arguments[0]", {
+        "active": True, "trial": True, "state": "receiving", "sender_profile_id": pc["id"]})
+    wait.until(lambda d: "Testing" in js(d, "document.getElementById('liveStatus').textContent"))
+    # Real order: the receiver finishes first, the sender saves its result later.
+    browser.execute_script("window.__status = arguments[0]", {
+        "active": False, "trial": True, "state": "complete", "sha256_ok": True,
+        "speed_kbps": 2048, "sender_profile_id": pc["id"]})
+    wait.until(lambda d: "Last test" in js(d, "document.getElementById('liveStatus').textContent"))
+    import time
+    time.sleep(3.5)  # a couple of polls after the run ended
+    api(server, "PUT", f"/api/sender-profiles/{pc['id']}",
+        {"tuned_at": 1765000000, "tuned_kbps": 2048, "tuning_json": TUNING})
+    wait.until(lambda d: js(d, "document.getElementById('bestRate').textContent") == "2.00 MB/s")
+
+
+def test_pc_deleted_elsewhere_shows_not_found(browser, server):
+    pc = new_pc(server)
+    wait = open_page(browser, server, pc["id"])
+    wait.until(loaded)
+    api(server, "DELETE", f"/api/sender-profiles/{pc['id']}")
+    wait.until(lambda d: js(d, "document.getElementById('notFound').hidden") is False)
+
+
+def test_mobile_375_has_no_horizontal_scroll(browser, server):
+    pc = new_pc(server, tuned_at=1765000000, tuned_kbps=1234.5, tuning_json=TUNING)
+    browser.set_window_size(375, 812)
+    browser.get(f"{server}/settings/sender-pcs/{pc['id']}")
+    WebDriverWait(browser, 10).until(loaded)
+    assert js(browser, "document.documentElement.scrollWidth <= window.innerWidth") is True
+    assert js(browser, "[...document.querySelectorAll('main *')].every(e => e.getBoundingClientRect().right <= window.innerWidth + 0.5)") is True
+    browser.set_window_size(1600, 1000)
+
+
+def test_settings_rows_link_to_the_detail_page(browser, server):
+    pc = new_pc(server)
+    browser.set_window_size(1600, 1000)
+    browser.get(f"{server}/settings")
+    WebDriverWait(browser, 10).until(
+        lambda d: js(d, "document.querySelectorAll('#senderProfileList .profile-item').length") > 0)
+    href = js(browser, f"""[...document.querySelectorAll('#senderProfileList a.profile-item')]
+      .map(a => a.getAttribute('href')).find(h => h === '/settings/sender-pcs/{pc['id']}') || null""")
+    assert href == f"/settings/sender-pcs/{pc['id']}"
+    assert js(browser, "document.querySelectorAll('#senderProfileList [data-edit], #senderProfileList [data-delete]').length") == 0
+    browser.find_element(By.CSS_SELECTOR, f"a[href='/settings/sender-pcs/{pc['id']}']").click()
+    WebDriverWait(browser, 10).until(lambda d: d.current_url.endswith(f"/settings/sender-pcs/{pc['id']}"))
+    WebDriverWait(browser, 10).until(loaded)
+
+
+def test_settings_add_form_still_creates(browser, server):
+    browser.set_window_size(1600, 1000)
+    browser.get(f"{server}/settings")
+    WebDriverWait(browser, 10).until(lambda d: js(d, "!!document.querySelector('#senderProfileList ul, #senderProfileList .profile-empty')"))
+    browser.find_element(By.ID, "addSenderProfileBtn").click()
+    browser.find_element(By.ID, "pfName").send_keys("Created from Settings")
+    browser.find_element(By.ID, "pfSave").click()
+    WebDriverWait(browser, 10).until(lambda d: "Created from Settings" in js(d, "document.getElementById('senderProfileList').textContent"))

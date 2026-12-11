@@ -210,6 +210,7 @@
   const senderPcSelect = document.getElementById("senderPcSelect");
   const senderPcInfo = document.getElementById("senderPcInfo");
   const tuneBtn = document.getElementById("tuneBtn");
+  const testFileBtn = document.getElementById("testFileBtn");
   const tuneResults = document.getElementById("tuneResults");
   const tuneDetails = document.getElementById("tuneDetails");
   const newPcForm = document.getElementById("newPcForm");
@@ -463,6 +464,10 @@
       payloadUrl: params.get("payload") || params.get("payloadUrl") || "",
       payloadName: params.get("name") || params.get("payloadName") || "",
       autoStart: parseBoolParam(params.get("autostart")) === true,
+      // From a sender PC's page on the receiver: select it, then tune or send one test file.
+      senderPcId: params.get("pc") || "",
+      senderPcAction: parseBoolParam(params.get("tune")) === true ? "tune"
+        : parseBoolParam(params.get("trial")) === true ? "trial" : "",
     };
   }
 
@@ -502,7 +507,7 @@
   function updateRefreshRateHint() {
     const detected = Number(config.detectedHz || 0);
     const target = Number(getEffectiveFps() || 0);
-    statMonitor.textContent = detected > 0 ? `${detected} Hz` : "measuring...";
+    statMonitor.textContent = detected > 0 ? `${detected} Hz` : "measuring…";
     let hint = "";
     if (detected > 0 && config.profileName === "speed" && detected < 120) {
       hint = `Speed needs a 120 Hz or faster output; this one runs at ${detected} Hz.`;
@@ -668,14 +673,14 @@
   function updateCalibrationHint() {
     if (runtimeOptions.senderPc) {
       calibrationHint.textContent =
-        "Calibration runs by itself before each file. Calibrate checks the signal now and saves the encoding to this profile.";
+        "Calibration runs by itself before each file. Calibrate checks the signal now and saves the encoding to this sender PC.";
       return;
     }
     calibrationHint.textContent = isReceiverApiEnabled()
       ? "Calibration is confirmed automatically by the receiver before sending."
       : calibrationMemory.confirmed(config)
         ? "Calibrated: a short signal check runs before sending. Calibrate again if the hardware or display changes."
-        : "Not calibrated: click Calibrate on the receiver and here, then press Enter when the receiver shows Calibrated. Starting a file also calibrates first.";
+        : "Not calibrated. Calibrate here and on the receiver, then press Enter.";
   }
 
   async function waitForFullscreenSettle(runId) {
@@ -2174,8 +2179,8 @@
   }
 
   function describeSenderPc(pc) {
-    if (!pc) return "Offline: settings below, calibration confirmed with Enter.";
-    const fps = pc.fps ? `${pc.fps} fps` : "preset rate";
+    if (!pc) return "";
+    const fps = pc.fps ? `${pc.fps} fps` : "profile rate";
     if (!pc.tuned_at) return `${pc.bpc} bpc · ${fps} · not measured yet`;
     return `${pc.bpc} bpc · ${fps} · ${fmtRate(pc.tuned_kbps)}`;
   }
@@ -2205,6 +2210,7 @@
       tuneDetails.hidden = results.length === 0;
     }
     tuneBtn.hidden = !pc;
+    testFileBtn.hidden = !pc;
     refreshTuneButton();
     updateModeCallout();
     updateCalibrationHint();
@@ -2215,6 +2221,7 @@
     if (!tuneBtn) return;
     tuneBtn.textContent = state.tuning ? "Stop tuning" : "Find best settings";
     tuneBtn.disabled = state.tuning ? false : (!runtimeOptions.senderPc || state.running);
+    testFileBtn.disabled = state.tuning || !runtimeOptions.senderPc || state.running;
   }
 
   function setControl(el, value) {
@@ -2262,11 +2269,11 @@
   function fillSenderPcOptions() {
     senderPcSelect.innerHTML = "";
     senderPcs.forEach((pc) => senderPcSelect.add(new Option(pc.name, String(pc.id))));
-    senderPcSelect.add(new Option("New profile...", "__new"));
-    senderPcSelect.add(new Option("Offline (no profile)", ""));
+    senderPcSelect.add(new Option("New sender PC…", "__new"));
+    senderPcSelect.add(new Option("No sender PC", ""));
   }
 
-  async function loadSenderPcs() {
+  async function loadSenderPcs(requested = {}) {
     if (!/^https?:$/.test(window.location.protocol) && !runtimeOptions.apiBaseUrl) return;
     let body;
     try {
@@ -2278,6 +2285,18 @@
     senderPcs = body.profiles;
     fillSenderPcOptions();
     senderPcBlock.hidden = false;
+    const requestedPc = requested.senderPcId ? senderPcById(requested.senderPcId) : null;
+    if (requestedPc) {
+      selectSenderPc(requestedPc);
+      // Ready, not started: fullscreen needs the user's click, and a reload
+      // of this URL must not take the receiver again.
+      const button = { tune: tuneBtn, trial: testFileBtn }[requested.senderPcAction];
+      if (button) {
+        button.classList.add("primary");
+        button.focus();
+      }
+      return;
+    }
     let savedId = null;
     try { savedId = localStorage.getItem(SENDER_PC_KEY); } catch {}
     if (savedId === "") {
@@ -2349,9 +2368,14 @@
     }, 400);
   }
 
-  function tuningCandidates() {
+  // The highest rate worth trying: the display's refresh rate, capped by the profile.
+  function topTuningFps() {
     const profile = PROFILES[config.profileName] || PROFILES.balanced;
-    const top = Math.max(10, Math.min(config.detectedHz || 60, profile.targetFps));
+    return Math.max(10, Math.min(config.detectedHz || 60, profile.targetFps));
+  }
+
+  function tuningCandidates() {
+    const top = topTuningFps();
     const rates = [...new Set([top, Math.round(top / 2)])].filter((fps) => fps >= 10);
     const candidates = [];
     [3, 2, 1].forEach((bpc) => rates.forEach((fps) => candidates.push({
@@ -2400,11 +2424,10 @@
     return { ...candidate, ok: false, reason };
   }
 
-  async function findBestSettings() {
-    const pc = runtimeOptions.senderPc;
-    if (!pc || state.running || state.tuning) return;
+  // Trials run fullscreen and send their own test payloads; the user's files
+  // come back afterwards. Returns whether the run was stopped, and any error.
+  async function trialSession(work) {
     state.tuning = true;
-    // Trials send their own v2 test payloads; the user's files come back afterwards.
     const previousSelection = state.selection;
     const previous = !previousSelection && state.rawBytes ? { raw: state.rawBytes, name: state.fileName } : null;
     state.selection = null;
@@ -2413,9 +2436,7 @@
     config.fountainAutoStop = true;
     refreshTuneButton();
     senderPcSelect.disabled = true;
-    const results = [];
-    let best = null;
-    let tuningError = null;
+    let error = null;
     try {
       if (!hasFullscreenViewport() && document.documentElement.requestFullscreen) {
         senderPcInfo.textContent = "Entering fullscreen...";
@@ -2423,6 +2444,27 @@
         // Let the browser's fullscreen notice clear before the first pattern.
         if (document.fullscreenElement) await sleep(PREFLIGHT_FULLSCREEN_SETTLE_MS);
       }
+      await work();
+    } catch (caught) {
+      console.error("Sender PC trial failed", caught);
+      error = caught;
+    }
+    const cancelled = !state.tuning;
+    state.tuning = false;
+    config.fountainAutoStop = previousAutoStop;
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    if (previousSelection) await loadSelection(previousSelection);
+    else if (previous) await applyLoadedBytes(previous.raw, previous.name);
+    else clearLoadedFile();
+    return { cancelled, error };
+  }
+
+  async function findBestSettings() {
+    const pc = runtimeOptions.senderPc;
+    if (!pc || state.running || state.tuning) return;
+    const results = [];
+    let best = null;
+    const { cancelled, error } = await trialSession(async () => {
       for (const candidate of tuningCandidates()) {
         if (!state.tuning) break;
         if (best && candidate.ceilingKbps <= best.kbps) {
@@ -2438,19 +2480,27 @@
         if (result.ok && (!best || result.kbps > best.kbps)) best = result;
         renderTuneResults(results, best ? `${best.bpc}/${best.fps}` : "");
       }
-    } catch (error) {
-      console.error("Find best settings failed", error);
-      tuningError = error;
-    } finally {
-      const cancelled = !state.tuning;
-      state.tuning = false;
-      config.fountainAutoStop = previousAutoStop;
-      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-      if (previousSelection) await loadSelection(previousSelection);
-      else if (previous) await applyLoadedBytes(previous.raw, previous.name);
-      else clearLoadedFile();
-      await finishTuning(pc, results, best, cancelled, tuningError);
-    }
+    });
+    await finishTuning(pc, results, best, cancelled, error);
+  }
+
+  // One trial with the sender PC's saved encoding and rate. Saves nothing.
+  async function runTestFile() {
+    const pc = runtimeOptions.senderPc;
+    if (!pc || state.running || state.tuning) return;
+    const candidate = { bpc: pc.bpc, fps: pc.fps || topTuningFps() };
+    let result = null;
+    const { cancelled, error } = await trialSession(async () => {
+      senderPcInfo.textContent = `Testing ${candidate.bpc} bpc at ${candidate.fps} fps...`;
+      result = await runTrial(candidate);
+    });
+    applySenderPcSettings(runtimeOptions.senderPc || pc);
+    refreshSenderPcUi();
+    senderPcInfo.textContent = error ? `Test file failed: ${error.message || error}`
+      : cancelled || !result ? "Test file stopped"
+      : result.ok ? `Test file: ${fmtRate(result.kbps)} at ${candidate.bpc} bpc · ${candidate.fps} fps`
+      : `Test file failed: ${result.reason}`;
+    setSettingsEnabled(true);
   }
 
   async function finishTuning(pc, results, best, cancelled, error = null) {
@@ -2497,7 +2547,12 @@
   newPcForm.addEventListener("keydown", (event) => {
     if (event.key === "Escape") { event.stopPropagation(); closeNewPcForm(); }
   });
+  testFileBtn.addEventListener("click", () => {
+    testFileBtn.classList.remove("primary");
+    runTestFile();
+  });
   tuneBtn.addEventListener("click", () => {
+    tuneBtn.classList.remove("primary");
     if (state.tuning) {
       state.tuning = false;
       if (state.running) stopSending({ saveHistory: false, statusText: "Tuning stopped" });
@@ -2551,7 +2606,7 @@
     });
   }
 
-  loadSenderPcs();
+  loadSenderPcs(urlOptions);
 
   detectRefreshRate().then((hz) => {
     config.detectedHz = hz;

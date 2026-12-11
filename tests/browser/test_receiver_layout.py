@@ -27,7 +27,7 @@ def _open_receiver(browser, server):
     _wait_stream(browser)
 
 
-@pytest.mark.parametrize("page", ["/", "/history", "/settings", "/sender"])
+@pytest.mark.parametrize("page", ["/", "/history", "/settings", "/sender", "/settings/sender-pcs/1"])
 def test_brand_is_centered_in_the_header(browser, server, page):
     _open(browser, server + page, NO_PARTIALS)
     brand, header = browser.execute_script("""

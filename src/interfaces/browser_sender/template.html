@@ -52,7 +52,7 @@ button:disabled,select:disabled{cursor:not-allowed}
 
 /* Drop zone (Supabase dashed dropzone) */
 #dropZone{
-  flex:1;min-height:180px;position:relative;
+  flex:1;min-height:180px;position:relative;padding:24px 0;
   border:1px dashed var(--border-stronger);border-radius:var(--radius-lg);background:var(--surface-100);
   display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
   cursor:pointer;transition:border-color .2s var(--ease),background-color .2s var(--ease);
@@ -147,6 +147,7 @@ button:disabled,select:disabled{cursor:not-allowed}
 .start-at-hint{font-size:12px;color:var(--fg-lighter);font-family:var(--font-mono)}
 .start-at-hint[hidden]{display:none}
 .shortcut-hint{text-align:center;font-size:12px;color:var(--fg-lighter);margin-top:-6px}
+@media (hover:none){.shortcut-hint,.dz-hint{display:none}}
 .shortcut-hint kbd{
   display:inline-flex;align-items:center;height:18px;padding:0 5px;border-radius:var(--radius-sm);
   background:var(--surface-200);border:1px solid var(--border-strong);
@@ -178,7 +179,7 @@ button:disabled,select:disabled{cursor:not-allowed}
 .sender-pc{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface-100)}
 .sender-pc[hidden]{display:none}
 .sender-pc .side-label{margin-bottom:0}
-#tuneBtn{width:100%}
+#tuneBtn,#testFileBtn{width:100%}
 .tune-results{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--fg-lighter);font-variant-numeric:tabular-nums}
 .tune-results li{display:flex;justify-content:space-between;gap:8px}
 .tune-results li.best{color:var(--green)}
@@ -209,6 +210,7 @@ button:disabled,select:disabled{cursor:not-allowed}
 .side-select:disabled{opacity:.5}
 .side-sep{height:1px;background:var(--border);margin:2px 0}
 .side-note{font-size:12px;color:var(--fg-lighter);line-height:1.6}
+.side-note:empty{display:none}
 .side-note.ok{color:var(--green)}
 .side-note.warn{color:var(--red)}
 .help-tip{
@@ -356,7 +358,7 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
       </div>
       <div class="dz-title">Drop files or a folder to send</div>
-      <div class="dz-hint">Click anywhere to browse files, or drop a whole folder.</div>
+      <div class="dz-hint">Or click anywhere to browse.</div>
       <div class="change-btn">
         Choose folder
         <input type="file" id="folderInput" webkitdirectory aria-label="Choose a folder to send"/>
@@ -409,7 +411,7 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
   </div>
   <div class="shortcut-hint"><kbd>Space</kbd> start or stop &middot; <kbd>Esc</kbd> cancel</div>
   <div class="calibration-controls">
-    <p id="calibrationHint" role="status">Not calibrated: click Calibrate on the receiver and here, then press Enter when the receiver shows Calibrated.</p>
+    <p id="calibrationHint" role="status">Not calibrated. Calibrate here and on the receiver, then press Enter.</p>
     <button id="recalibrateBtn" type="button">Calibrate</button>
   </div>
 </div>
@@ -418,21 +420,22 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
 <div id="side">
   <div class="sender-pc" id="senderPcBlock" hidden>
     <div class="side-head">
-      <label class="side-label" for="senderPcSelect">Profile</label>
+      <label class="side-label" for="senderPcSelect">Sender PC</label>
       <span class="help-tip" tabindex="0">?
         <span class="help-bubble">The settings saved on the receiver for this PC. Start uses them and arms the receiver by itself: no Calibrate or Enter needed.</span>
       </span>
     </div>
     <select class="side-select" id="senderPcSelect"></select>
     <form class="pc-new" id="newPcForm" hidden>
-      <input class="side-input" id="newPcName" maxlength="60" required placeholder="Name, for example Work laptop" autocomplete="off" aria-label="New profile name"/>
+      <input class="side-input" id="newPcName" maxlength="60" required placeholder="Name, for example Work laptop" autocomplete="off" aria-label="New sender PC name"/>
       <div class="pc-new-actions">
         <button class="side-btn" id="newPcCancel" type="button">Cancel</button>
-        <button class="side-btn primary" id="newPcSave" type="submit">Add profile</button>
+        <button class="side-btn primary" id="newPcSave" type="submit">Add sender PC</button>
       </div>
     </form>
     <div class="side-note" id="senderPcInfo"></div>
     <button class="side-btn" id="tuneBtn" type="button" disabled>Find best settings</button>
+    <button class="side-btn" id="testFileBtn" type="button" disabled hidden>Send a test file</button>
     <details class="tune-details" id="tuneDetails" hidden>
       <summary>Last measurement</summary>
       <ul class="tune-results" id="tuneResults" aria-live="polite"></ul>
@@ -441,7 +444,7 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
   <div class="callout mode-callout" id="modeCallout" hidden></div>
   <div>
     <div class="side-head">
-      <div class="side-label">Protocol</div>
+      <div class="side-label">Mode</div>
       <span class="help-tip" tabindex="0">?
         <span class="help-bubble">Fountain is the best default for real transfers and packet loss tolerance. Sequential is mainly a debug or worst-case compatibility path.</span>
       </span>
@@ -468,9 +471,9 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
 
   <div>
     <div class="side-head">
-      <div class="side-label">Preset</div>
+      <div class="side-label">Profile</div>
       <span class="help-tip" tabindex="0">?
-        <span class="help-bubble">Geometry and target framerate preset. Balanced is the safest default. Speed only helps when the sender output itself is running on a dedicated high-refresh HDMI path.</span>
+        <span class="help-bubble">Geometry and target frame rate. Balanced is the safest default. Speed only helps when the sender output itself is running on a dedicated high-refresh HDMI path.</span>
       </span>
     </div>
     <select class="side-select" id="profileSelect" style="width:100%">
@@ -532,7 +535,7 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
         />
       </div>
       <div class="side-row">
-        <span class="side-key">FPS mode <span class="help-tip" tabindex="0">?<span class="help-bubble">Auto follows the detected refresh rate of this display. Profile default uses the preset's rate. Manual sets a fixed rate.</span></span></span>
+        <span class="side-key">FPS mode <span class="help-tip" tabindex="0">?<span class="help-bubble">Auto follows the detected refresh rate of this display. Profile default uses the profile's rate. Manual sets a fixed rate.</span></span></span>
         <select class="side-select" id="fpsModeSelect">
           <option value="auto">Auto-detect</option>
           <option value="profile">Profile default</option>
