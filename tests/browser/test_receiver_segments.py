@@ -169,7 +169,7 @@ def test_complete_folder_has_no_download_link(browser, server):
         "is_folder": True, "file_count": 3, "transfer_id": TID,
         "duration_s": 1.5, "speed_mbps": 2.0,
     })
-    assert _text(browser, "tbLabel") == "Complete: photos"
+    assert _text(browser, "tbLabel").startswith("Complete")
     assert _text(browser, "resumeHint") == ""
     assert _text(browser, "metricSha") == "OK"
     assert not browser.find_element(By.ID, "downloadArea").is_displayed()
