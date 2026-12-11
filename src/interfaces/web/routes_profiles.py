@@ -35,10 +35,13 @@ def register_profile_routes(app: Flask) -> None:
         except ProfileError as exc:
             return _error(str(exc), 400)
 
-    @app.route("/api/sender-profiles/<int:profile_id>", methods=["PUT", "DELETE"])
+    @app.route("/api/sender-profiles/<int:profile_id>", methods=["GET", "PUT", "DELETE"])
     def api_sender_profile(profile_id: int):
-        if store.get(profile_id) is None:
+        profile = store.get(profile_id)
+        if profile is None:
             return _error("Unknown sender PC", 404)
+        if request.method == "GET":
+            return jsonify(profile)
         if request.method == "DELETE":
             store.delete(profile_id)
             CalibrationStore().delete_profile(profile_id)
