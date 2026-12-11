@@ -145,3 +145,43 @@ def test_block_grid_has_one_cell_per_block_when_few(browser, server):
     })
     assert len(browser.find_elements(By.CSS_SELECTOR, "#fountainGrid .fblock")) == 4
     assert len(browser.find_elements(By.CSS_SELECTOR, "#fountainGrid .fblock.decoded")) == 4
+
+
+def test_device_detection_failure_reads_clearly(browser, server):
+    # The test server runs without a capture runtime, so /api/devices fails.
+    _open_receiver(browser, server)
+    WebDriverWait(browser, 5).until(
+        lambda d: d.find_element(By.ID, "statusMsg").text.startswith("Device detection failed"))
+    text = browser.find_element(By.ID, "statusMsg").text
+    assert "Unexpected token" not in text and "doctype" not in text.lower()
+
+
+def test_info_panel_file_card_and_icons(browser, server):
+    _open_receiver(browser, server)
+    for section in browser.find_elements(By.CSS_SELECTOR, "#panel .panel-title .p-title"):
+        assert section.find_elements(By.CSS_SELECTOR, "svg.p-ico")
+    _emit(browser, "complete", {
+        "segmented": True, "protocol": "segmented", "filename": "photos", "size": 2048,
+        "sha256_ok": True, "is_folder": True, "file_count": 3, "duration_s": 5, "speed_mbps": 1,
+    })
+    assert browser.find_element(By.ID, "metricName").text == "photos"
+    assert browser.find_element(By.ID, "metricSize").text == "2.0 KB · 3 files"
+    assert "M3 7a2" in browser.find_element(By.ID, "fileIcon").get_attribute("innerHTML")  # folder glyph
+    for row in browser.find_elements(By.CSS_SELECTOR, "#panel .metric-row .m-label"):
+        if row.is_displayed():
+            assert row.find_elements(By.TAG_NAME, "svg")
+
+
+def test_segmented_panel_names_the_file_while_receiving_and_keeps_segment_counts(browser, server):
+    _open_receiver(browser, server)
+    summary = {"protocol": "segmented", "transfer_id": "a5e56f6d8a6c2b97", "name": "movie.mkv",
+               "total_size": 2 * 1024 * 1024, "segment_count": 4, "segments_done": 1, "next_missing_segment": 1}
+    _emit(browser, "progress", {**summary, "decoded_indices": [0], "total_chunks": 4,
+                                "current_segment": 1, "current_segment_percent": 10, "percent": 30})
+    assert browser.find_element(By.ID, "metricName").text == "movie.mkv"
+    assert browser.find_element(By.ID, "metricSize").text == "2.00 MB"
+    _emit(browser, "complete", {"segmented": True, "protocol": "segmented", "filename": "movie.mkv",
+                                "size": 2 * 1024 * 1024, "sha256_ok": True, "segment_count": 4,
+                                "duration_s": 3, "speed_mbps": 1})
+    assert browser.find_element(By.ID, "fountainRcvd").text == "Done 4 / 4"
+    assert "Decoded" not in browser.find_element(By.ID, "panel").text

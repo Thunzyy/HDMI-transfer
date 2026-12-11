@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 from pathlib import Path
 
-from flask import Flask, Response, send_file, send_from_directory
+from flask import Flask, Response, jsonify, request, send_file, send_from_directory
+from werkzeug.exceptions import HTTPException, InternalServerError
+
+log = logging.getLogger(__name__)
 
 _SOURCE_ROOT = Path(__file__).resolve().parents[2]
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -28,6 +32,22 @@ def _find_sender_html() -> Path:
 
 def _should_prime_persistent_capture(open_device: int | str, backend: int | None) -> bool:
     return not isinstance(open_device, str)
+
+
+def _register_api_error_handler(app: Flask) -> None:
+    """API callers parse JSON: never answer them with an HTML error page."""
+
+    @app.errorhandler(Exception)
+    def _handle_error(exc: Exception):
+        api = request.path.startswith("/api/")
+        if isinstance(exc, HTTPException):
+            if api:
+                return jsonify({"error": exc.description or exc.name}), exc.code
+            return exc
+        log.exception("Unhandled error on %s", request.path)
+        if api:
+            return jsonify({"error": f"The receiver hit an internal error ({type(exc).__name__})."}), 500
+        return InternalServerError()
 
 
 def shutdown_runtime(app: Flask) -> None:
@@ -131,6 +151,7 @@ def create_app(
     sender_html = _find_sender_html()
 
     app = Flask(__name__, static_folder=str(STATIC_DIR))
+    _register_api_error_handler(app)
     app.config["OUTPUT_DIR"] = output_dir
     app.config["SENDER_HTML"] = str(sender_html)
     app._receiver_worker = None
