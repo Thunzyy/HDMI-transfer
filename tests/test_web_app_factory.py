@@ -218,3 +218,11 @@ def test_sender_pc_page_route_serves_the_detail_page():
     assert page.status_code == 200
     assert page.mimetype == "text/html"
     assert b'id="senderPcPage"' in page.data
+
+
+def test_send_wrapper_forwards_its_query_to_the_sender_app():
+    from hdmi_transfer.interfaces.web.app_factory import create_app
+
+    page = create_app(runtime=False).test_client().get("/sender?pc=3&tune=1").data
+    # A sender PC's page opens /sender?pc=<id>&tune=1: the iframe must receive it.
+    assert b'frame.src = "/sender/app" + location.search' in page

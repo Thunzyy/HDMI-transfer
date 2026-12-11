@@ -38,6 +38,13 @@
   <main id="center">
     <h1 class="sr-only">Send</h1>
     <iframe id="sender-frame" src="/sender/app" allow="fullscreen" title="HDMI Transfer sender"></iframe>
+    <script>
+      // ?pc=<id>&tune=1 or &trial=1 from a sender PC's page reaches the sender app.
+      if (location.search) {
+        const frame = document.getElementById("sender-frame");
+        frame.src = "/sender/app" + location.search;
+      }
+    </script>
   </main>
 </div>
 
