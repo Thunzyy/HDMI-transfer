@@ -71,11 +71,12 @@
 }
 .filter-tag.visible{display:inline-flex}
 .filter-tag button{
-  width:18px;height:18px;border:none;border-radius:999px;
+  width:18px;height:18px;padding:0;border:none;border-radius:999px;
   background:transparent;color:var(--fg-light);font-size:13px;line-height:1;
   display:inline-flex;align-items:center;justify-content:center;
 }
 .filter-tag button:hover{background:var(--red-dim);color:var(--red)}
+.filter-tag button svg{width:12px;height:12px}
 
 /* Table (Supabase Table: 40px head, hairline rows, hover surface) */
 .table-wrap{flex:1;overflow:auto;padding:0 24px 24px}
@@ -94,7 +95,8 @@ tbody td{
 }
 tbody tr{transition:background-color .12s var(--ease)}
 tbody tr:hover{background:var(--surface-100)}
-td.mono{font-family:var(--font-mono);font-size:12px;color:var(--fg-light)}
+.date-cell{color:var(--fg-light)}
+#historyTable.no-duration th:nth-child(7),#historyTable.no-duration td:nth-child(7),#historyTable.no-speed th:nth-child(8),#historyTable.no-speed td:nth-child(8),#historyTable.no-status th:nth-child(9),#historyTable.no-status td:nth-child(9){display:none}
 .type-cell{display:flex;align-items:center;gap:7px;color:var(--fg)}
 .type-dot{width:7px;height:7px;border-radius:2px;flex-shrink:0}
 .tag-received{background:var(--green)}
@@ -102,7 +104,6 @@ td.mono{font-family:var(--font-mono);font-size:12px;color:var(--fg-light)}
 .file-cell{white-space:normal;min-width:180px;max-width:320px}
 .cell-primary{color:var(--fg);font-weight:500;overflow-wrap:anywhere;line-height:1.4}
 .cell-sub{margin-top:3px;color:var(--fg-lighter);font-size:12px}
-.origin-disk::before{content:"";display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--yellow);margin-right:6px;vertical-align:middle}
 /* One line per path; the start is elided so the folder that matters stays visible. Full path in the title. */
 .path-cell{width:30%}
 .path-text{
@@ -208,7 +209,7 @@ thead th.actions-col{text-align:right}
         </div>
         <div class="top-actions">
           <button class="ui-btn ui-btn-danger-hover" id="clearBtn" type="button">Clear history</button>
-          <button class="ui-btn" id="refreshBtn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>Refresh</button>
+          <button class="ui-btn" id="refreshBtn" type="button">Refresh</button>
         </div>
       </div>
 
@@ -227,7 +228,7 @@ thead th.actions-col{text-align:right}
       <div class="search-row">
         <div class="search-wrap">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input class="ui-field search-big" id="searchInput" type="search" placeholder="Search files, paths or protocols..." aria-label="Search history"/>
+          <input class="ui-field search-big" id="searchInput" type="search" placeholder="Search files or folders…" aria-label="Search history"/>
         </div>
         <select class="ui-field sort-inline" id="sortSelect" aria-label="Sort">
           <option value="newest">Newest first</option>
@@ -296,12 +297,12 @@ thead th.actions-col{text-align:right}
 
       <div class="results-bar">
         <div class="filter-tags" id="filterTags">
-          <span class="filter-tag" id="tagSearch"><span id="tagSearchText"></span><button data-clear="search" type="button" aria-label="Clear search">×</button></span>
-          <span class="filter-tag" id="tagType"><span id="tagTypeText"></span><button data-clear="type" type="button" aria-label="Clear type">×</button></span>
-          <span class="filter-tag" id="tagStatus"><span id="tagStatusText"></span><button data-clear="status" type="button" aria-label="Clear status">×</button></span>
-          <span class="filter-tag" id="tagProtocol"><span id="tagProtocolText"></span><button data-clear="protocol" type="button" aria-label="Clear protocol">×</button></span>
-          <span class="filter-tag" id="tagOrigin"><span id="tagOriginText"></span><button data-clear="origin" type="button" aria-label="Clear origin">×</button></span>
-          <span class="filter-tag" id="tagRange"><span id="tagRangeText"></span><button data-clear="range" type="button" aria-label="Clear range">×</button></span>
+          <span class="filter-tag" id="tagSearch"><span id="tagSearchText"></span><button data-clear="search" type="button" aria-label="Clear search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10"/><path d="M17 7L7 17"/></svg></button></span>
+          <span class="filter-tag" id="tagType"><span id="tagTypeText"></span><button data-clear="type" type="button" aria-label="Clear type"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10"/><path d="M17 7L7 17"/></svg></button></span>
+          <span class="filter-tag" id="tagStatus"><span id="tagStatusText"></span><button data-clear="status" type="button" aria-label="Clear status"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10"/><path d="M17 7L7 17"/></svg></button></span>
+          <span class="filter-tag" id="tagProtocol"><span id="tagProtocolText"></span><button data-clear="protocol" type="button" aria-label="Clear protocol"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10"/><path d="M17 7L7 17"/></svg></button></span>
+          <span class="filter-tag" id="tagOrigin"><span id="tagOriginText"></span><button data-clear="origin" type="button" aria-label="Clear origin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10"/><path d="M17 7L7 17"/></svg></button></span>
+          <span class="filter-tag" id="tagRange"><span id="tagRangeText"></span><button data-clear="range" type="button" aria-label="Clear range"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10"/><path d="M17 7L7 17"/></svg></button></span>
         </div>
         <div class="results-copy" id="resultsCopy">Showing <strong>0</strong> items.</div>
         <button class="ui-btn ui-btn-outline" id="clearFiltersBtn" type="button">Clear filters</button>

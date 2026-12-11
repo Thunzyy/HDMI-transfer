@@ -66,6 +66,7 @@ html,body{
 /* Interaction affordances */
 a[href],button,summary,select,label[for],[role="button"]{cursor:pointer}
 button:disabled,select:disabled{cursor:not-allowed}
+[hidden]{display:none !important}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:var(--radius-sm)}
 .sr-only{
   position:absolute;width:1px;height:1px;padding:0;margin:-1px;

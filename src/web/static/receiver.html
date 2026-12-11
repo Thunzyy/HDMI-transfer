@@ -197,6 +197,13 @@ body.right-collapsed #panel{display:none}
   #panel{width:240px}
 }
 @media (max-width: 760px) {
+  /* The sidebar becomes the tab row; its capture form moves below the main column */
+  #sidebar{display:contents}
+  .nav{order:0;border-bottom:1px solid var(--border);background:var(--surface-75)}
+  #center{order:1}
+  .config{order:2;background:var(--surface-75)}
+  #panel{order:3}
+  #toggleLeftPanel,#toggleRightPanel{display:none}
   #center{overflow:visible}
   .config{margin-top:0;border-top:1px solid var(--border)}
   .config-select{height:44px}
@@ -268,9 +275,9 @@ body.right-collapsed #panel{display:none}
           </span>
         </div>
         <select class="ui-field config-select" id="profileSelect">
-          <option value="speed">Speed - 120/144/240Hz HDMI</option>
-          <option value="balanced" selected>Balanced - recommended</option>
-          <option value="quality">Quality - 4K cleaner</option>
+          <option value="speed">Speed (120/144/240 Hz HDMI)</option>
+          <option value="balanced" selected>Balanced</option>
+          <option value="quality">Quality (4K, cleaner)</option>
         </select>
       </div>
       <div class="config-field">
@@ -282,8 +289,8 @@ body.right-collapsed #panel{display:none}
         </div>
         <select class="ui-field config-select" id="modeSelect">
           <option value="auto">Auto-detect</option>
-          <option value="fountain" selected>Fountain - recommended</option>
-          <option value="sequential">Sequential - debug</option>
+          <option value="fountain" selected>Fountain</option>
+          <option value="sequential">Sequential (debug)</option>
         </select>
       </div>
       <div class="config-field">
@@ -294,9 +301,9 @@ body.right-collapsed #panel{display:none}
           </span>
         </div>
         <select class="ui-field config-select" id="bpcSelect">
-          <option value="1">1 bpc - safest fallback</option>
-          <option value="2" selected>2 bpc - recommended</option>
-          <option value="3">3 bpc - very clean only</option>
+          <option value="1">1 bpc (safest fallback)</option>
+          <option value="2" selected>2 bpc</option>
+          <option value="3">3 bpc (very clean HDMI only)</option>
         </select>
       </div>
       <div class="config-field">
@@ -349,7 +356,7 @@ body.right-collapsed #panel{display:none}
           </span>
           <span class="badge" id="badgeRes">--</span>
         </div>
-        <span class="badge-frm" id="badgeFrm">FRM: 0</span>
+        <span class="badge-frm" id="badgeFrm">Frame 0</span>
         <img id="previewStream" style="display:none" alt="Live capture preview" />
         <canvas id="previewCanvas" style="display:none" aria-label="Decoded frame preview"></canvas>
         <div class="preview-idle" id="previewIdle">
@@ -413,10 +420,10 @@ body.right-collapsed #panel{display:none}
       <div id="fountainGrid"></div>
       <div class="fountain-counts">
         <span id="fountainRcvd">Solved: 0</span>
-        <span id="fountainTarget">Needed(min): 0</span>
-        <span id="fountainSenderTarget">Target(sender): --</span>
-        <span id="fountainRxValid">Rx(valid): 0 (0%)</span>
-        <span id="fountainRxUnique">Rx(unique): 0 (0%)</span>
+        <span id="fountainTarget">Needed: 0</span>
+        <span id="fountainSenderTarget">Sender target: --</span>
+        <span id="fountainRxValid">Received: 0 (0%)</span>
+        <span id="fountainRxUnique">Unique: 0 (0%)</span>
       </div>
     </div>
 
@@ -777,7 +784,7 @@ body.right-collapsed #panel{display:none}
       o.value = d.index;
       o.dataset.name = d.name;
       o.textContent = d.name + " · " + d.height + "p" + Math.round(d.fps);
-      o.title = d.name + " (" + d.width + "x" + d.height + " @ " + Math.round(d.fps) + " fps)";
+      o.title = d.name + " (" + d.width + "×" + d.height + " · " + Math.round(d.fps) + " fps)";
       deviceSelect.appendChild(o);
     });
     const wanted = previousName || savedDeviceName();
@@ -800,7 +807,7 @@ body.right-collapsed #panel{display:none}
       if (!Array.isArray(devs) || !devs.length) return false;
       if (!devs[0].backend) { sessionStorage.removeItem(DEVICE_CACHE_KEY); return false; }
       populateDevices(devs);
-      log("info", devs.length + " cached device(s) loaded. Ready.");
+      log("info", devs.length + (devs.length === 1 ? " cached device" : " cached devices") + " loaded. Ready.");
       deviceSelect.disabled = false;
       refreshBtn.disabled = false;
       resetBtn.disabled = false;
@@ -838,7 +845,7 @@ body.right-collapsed #panel{display:none}
       const devs = await r.json();
       populateDevices(devs);
       if (devs.length) {
-        log("success", devs.length + " device(s) available. Ready.");
+        log("success", devs.length + (devs.length === 1 ? " device" : " devices") + " available. Ready.");
         try { sessionStorage.setItem(DEVICE_CACHE_KEY, JSON.stringify(devs)); } catch {}
       } else {
         if (cachedOnly) {
@@ -861,7 +868,7 @@ body.right-collapsed #panel{display:none}
   }
 
   function updateBadge() {
-    const m = {speed:"1920x1080 @ 240fps", balanced:"1920x1080 @ 60fps", quality:"3840x2160 @ 30fps"};
+    const m = {speed:"1920×1080 · 240 fps", balanced:"1920×1080 · 60 fps", quality:"3840×2160 · 30 fps"};
     badgeRes.textContent = m[profileSelect.value] || profileSelect.value;
   }
   profileSelect.addEventListener("change", updateBadge);
@@ -966,7 +973,7 @@ body.right-collapsed #panel{display:none}
     fountainPct.textContent = "0%";
     setTransferBar(0, -1, "No transfer in progress");
     speedBadge.textContent = "--";
-    badgeFrm.textContent = "FRM: 0";
+    badgeFrm.textContent = "Frame 0";
     renderTransferCounts(activeProtocol || "fountain", {
       chunks_decoded: 0,
       total_chunks: 0,
@@ -997,7 +1004,7 @@ body.right-collapsed #panel{display:none}
       return label + ": " + rx.toLocaleString() + " (0%)";
     }
     const pct = (rx / total) * 100;
-    return label + ": " + rx.toLocaleString() + " (" + pct.toFixed(1) + "% of K)";
+    return label + ": " + rx.toLocaleString() + " (" + pct.toFixed(1) + "%)";
   }
 
   function normalizeExpectedDroplets(raw) {
@@ -1007,11 +1014,11 @@ body.right-collapsed #panel{display:none}
   }
 
   function formatSenderTargetLabel(total, expected) {
-    if (expected === 0) return "Target(sender): loop";
+    if (expected === 0) return "Sender target: loop";
     if (Number.isFinite(expected) && expected > 0) {
-      return "Target(sender): " + Math.max(total, expected).toLocaleString();
+      return "Sender target: " + Math.max(total, expected).toLocaleString();
     }
-    return "Target(sender): --";
+    return "Sender target: --";
   }
 
   function getDisplayProtocol(data = null) {
@@ -1035,8 +1042,8 @@ body.right-collapsed #panel{display:none}
     if (protocol === "sequential") {
       fountainRcvd.textContent = "Chunks: " + decoded.toLocaleString();
       fountainTarget.textContent = "Total: " + total.toLocaleString();
-      fountainSenderTarget.textContent = "START: " + (data.start_seen ? "seen" : "waiting");
-      fountainRxValid.textContent = "END: " + (data.end_seen ? "seen" : "waiting");
+      fountainSenderTarget.textContent = "Start marker: " + (data.start_seen ? "seen" : "waiting");
+      fountainRxValid.textContent = "End marker: " + (data.end_seen ? "seen" : "waiting");
       fountainRxUnique.textContent = "Passes: " + Number(data.pass_count || 0).toLocaleString();
       return;
     }
@@ -1046,10 +1053,10 @@ body.right-collapsed #panel{display:none}
     const parsedExpected = normalizeExpectedDroplets(data.expected_droplets);
     if (parsedExpected !== null) expectedDroplets = parsedExpected;
     fountainRcvd.textContent = "Solved: " + decoded.toLocaleString();
-    fountainTarget.textContent = "Needed(min): " + total.toLocaleString();
+    fountainTarget.textContent = "Needed: " + total.toLocaleString();
     fountainSenderTarget.textContent = formatSenderTargetLabel(total, expectedDroplets);
-    fountainRxValid.textContent = formatRxLabel("Rx(valid)", droplets, total);
-    fountainRxUnique.textContent = formatRxLabel("Rx(unique)", uniqueDroplets, total);
+    fountainRxValid.textContent = formatRxLabel("Received", droplets, total);
+    fountainRxUnique.textContent = formatRxLabel("Unique", uniqueDroplets, total);
   }
   /* ── SSE ────────────────────────────────── */
   function connectSSE() {
@@ -1097,7 +1104,7 @@ body.right-collapsed #panel{display:none}
         (d.state === "waiting" || d.state === "preflight_wait")
         && Number.isFinite(Number(d.frames_captured))
       ) {
-        badgeFrm.textContent = "FRM: " + Number(d.frames_captured).toLocaleString();
+        badgeFrm.textContent = "Frame " + Number(d.frames_captured).toLocaleString();
       }
       // Waiting heartbeats are frequent; keep only the initial waiting line.
       if (
@@ -1140,7 +1147,7 @@ body.right-collapsed #panel{display:none}
       pctBig.textContent = pct.toFixed(1);
       // The Blocks grid shows decoded chunks, so its title uses the decoded share.
       fountainPct.textContent = (total > 0 ? Math.min(99.9, decoded / total * 100) : 0).toFixed(0) + "%";
-      badgeFrm.textContent = "FRM: " + d.frames_captured.toLocaleString();
+      badgeFrm.textContent = "Frame " + d.frames_captured.toLocaleString();
       renderTransferCounts(protocol, d);
       totalChunks = total;
       const spd = d.speed_kbps || 0;

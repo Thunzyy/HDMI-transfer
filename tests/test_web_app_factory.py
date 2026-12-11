@@ -78,7 +78,7 @@ def test_history_page_exposes_filters_and_static_script() -> None:
 
     history_page = client.get("/history")
     assert history_page.status_code == 200
-    assert b"Search files, paths or protocols" in history_page.data
+    assert b"Search files or folders" in history_page.data
     assert b"All statuses" in history_page.data
     assert b'/static/history.js' in history_page.data
 

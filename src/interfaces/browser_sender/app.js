@@ -502,7 +502,7 @@
   function updateRefreshRateHint() {
     const detected = Number(config.detectedHz || 0);
     const target = Number(getEffectiveFps() || 0);
-    statMonitor.textContent = detected > 0 ? `${detected} Hz` : "measuring...";
+    statMonitor.textContent = detected > 0 ? `${detected} Hz` : "measuring…";
     let hint = "";
     if (detected > 0 && config.profileName === "speed" && detected < 120) {
       hint = `Speed needs a 120 Hz or faster output; this one runs at ${detected} Hz.`;
@@ -668,14 +668,14 @@
   function updateCalibrationHint() {
     if (runtimeOptions.senderPc) {
       calibrationHint.textContent =
-        "Calibration runs by itself before each file. Calibrate checks the signal now and saves the encoding to this profile.";
+        "Calibration runs by itself before each file. Calibrate checks the signal now and saves the encoding to this sender PC.";
       return;
     }
     calibrationHint.textContent = isReceiverApiEnabled()
       ? "Calibration is confirmed automatically by the receiver before sending."
       : calibrationMemory.confirmed(config)
         ? "Calibrated: a short signal check runs before sending. Calibrate again if the hardware or display changes."
-        : "Not calibrated: click Calibrate on the receiver and here, then press Enter when the receiver shows Calibrated. Starting a file also calibrates first.";
+        : "Not calibrated. Calibrate here and on the receiver, then press Enter.";
   }
 
   async function waitForFullscreenSettle(runId) {
@@ -2174,8 +2174,8 @@
   }
 
   function describeSenderPc(pc) {
-    if (!pc) return "Offline: settings below, calibration confirmed with Enter.";
-    const fps = pc.fps ? `${pc.fps} fps` : "preset rate";
+    if (!pc) return "";
+    const fps = pc.fps ? `${pc.fps} fps` : "profile rate";
     if (!pc.tuned_at) return `${pc.bpc} bpc · ${fps} · not measured yet`;
     return `${pc.bpc} bpc · ${fps} · ${fmtRate(pc.tuned_kbps)}`;
   }
@@ -2262,8 +2262,8 @@
   function fillSenderPcOptions() {
     senderPcSelect.innerHTML = "";
     senderPcs.forEach((pc) => senderPcSelect.add(new Option(pc.name, String(pc.id))));
-    senderPcSelect.add(new Option("New profile...", "__new"));
-    senderPcSelect.add(new Option("Offline (no profile)", ""));
+    senderPcSelect.add(new Option("New sender PC…", "__new"));
+    senderPcSelect.add(new Option("No sender PC", ""));
   }
 
   async function loadSenderPcs() {
