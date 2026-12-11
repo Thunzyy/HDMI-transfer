@@ -47,16 +47,22 @@ def test_collapse_buttons_live_in_the_side_panels(browser, server):
     assert browser.execute_script("return arguments[0].closest('#sidebar') !== null", left)
     assert browser.execute_script("return arguments[0].closest('#panel') !== null", right)
 
-    left.click()
-    right.click()
+    def toggle(button, panel_id, collapsed):
+        button.click()
+        WebDriverWait(browser, 5).until(
+            lambda d: button.get_attribute("aria-expanded") == str(not collapsed).lower(),
+            message=f"{button.get_attribute('id')} did not toggle",
+        )
+        width = browser.execute_script(f"return document.getElementById('{panel_id}').offsetWidth")
+        assert (width <= 64) == collapsed, f"{panel_id} width {width}"
+
     # Collapsed panels stay as rails that keep their button, so they can be reopened.
+    toggle(left, "sidebar", True)
+    toggle(right, "panel", True)
     assert left.is_displayed() and right.is_displayed()
-    widths = browser.execute_script(
-        "return [document.getElementById('sidebar').offsetWidth, document.getElementById('panel').offsetWidth]")
-    assert widths[0] <= 64 and widths[1] <= 64
     assert not browser.find_element(By.ID, "senderProfileSelect").is_displayed()
-    left.click()
-    right.click()
+    toggle(left, "sidebar", False)
+    toggle(right, "panel", False)
     assert browser.find_element(By.ID, "senderProfileSelect").is_displayed()
 
 
