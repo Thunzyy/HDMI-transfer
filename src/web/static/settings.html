@@ -22,7 +22,7 @@
 /* Supabase Card: header strip, divided rows */
 .setting-group{background:var(--surface-100);border:1px solid var(--border);border-radius:var(--radius-lg);overflow:hidden}
 .setting-group-title{
-  display:block;padding:12px 18px;border-bottom:1px solid var(--border);background:var(--surface-75);
+  display:flex;align-items:center;gap:8px;padding:12px 18px;border-bottom:1px solid var(--border);background:var(--surface-75);
   font-size:13px;font-weight:600;color:var(--fg);
 }
 .setting-row{
@@ -52,18 +52,18 @@
 .toast.show{opacity:1;transform:translate(-50%,0)}
 
 /* Defaults without a sender PC: folded, they matter less once PCs exist */
-.defaults-group summary{cursor:pointer;list-style:none;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.defaults-group summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .defaults-group summary::-webkit-details-marker{display:none}
 .defaults-group summary::before{content:"";width:6px;height:6px;border-right:1.5px solid var(--fg-lighter);border-bottom:1.5px solid var(--fg-lighter);transform:rotate(-45deg);margin-right:2px;align-self:center;transition:transform .2s var(--ease)}
 .defaults-group[open] summary::before{transform:rotate(45deg)}
 .defaults-group:not([open]) summary{border-bottom:none}
-.summary-hint{font-size:12px;font-weight:400;color:var(--fg-lighter)}
 .profile-tuned{font-size:12px;color:var(--fg-lighter);margin-top:2px}
 .profile-tuned.ok{color:var(--green)}
 
 /* Sender PCs card */
 .group-title-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:8px;padding-bottom:8px}
-.group-title-row h2{font-size:13px;font-weight:600;color:var(--fg)}
+.group-title-row h2{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--fg)}
+.group-icon{width:15px;height:15px;flex:none;color:var(--fg-light)}
 .profile-empty{padding:16px 18px;font-size:13px;color:var(--fg-lighter)}
 .profile-empty.error{color:var(--red)}
 .profile-list{list-style:none;margin-top:8px}
@@ -143,7 +143,7 @@
       <div class="settings-body">
         <section class="setting-group" id="senderProfiles" aria-labelledby="senderProfilesTitle">
           <div class="setting-group-title group-title-row">
-            <h2 id="senderProfilesTitle">Sender PCs</h2>
+            <h2 id="senderProfilesTitle"><svg class="group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>Sender PCs</h2>
             <button class="ui-btn" id="addSenderProfileBtn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>Add sender PC</button>
           </div>
           <div id="senderProfileList" aria-live="polite"><p class="profile-empty">Loading sender PCs...</p></div>
@@ -202,7 +202,7 @@
         </section>
 
         <section class="setting-group" aria-labelledby="receiverTitle">
-          <h2 class="setting-group-title" id="receiverTitle">Receiver</h2>
+          <h2 class="setting-group-title" id="receiverTitle"><svg class="group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>Receiver</h2>
           <div class="setting-row">
             <div class="setting-copy">
               <div class="setting-head">
@@ -250,7 +250,7 @@
         </section>
 
         <section class="setting-group" id="notifications" aria-labelledby="notificationsTitle">
-          <h2 class="setting-group-title" id="notificationsTitle">Notifications</h2>
+          <h2 class="setting-group-title" id="notificationsTitle"><svg class="group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg>Notifications</h2>
           <div class="setting-row">
             <div class="setting-copy">
               <div class="setting-head">
@@ -326,9 +326,7 @@
         </section>
 
         <details class="setting-group defaults-group">
-          <summary class="setting-group-title">Without a sender PC
-            <span class="summary-hint">Used when Receive has no sender PC selected, and by an offline sender</span>
-          </summary>
+          <summary class="setting-group-title"><svg class="group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 17H4a2 2 0 0 1-2-2V5c0-1.5 1-2 1-2"/><path d="M22 15V5a2 2 0 0 0-2-2H9"/><path d="M8 21h8"/><path d="M12 17v4"/><path d="m2 2 20 20"/></svg>Without a sender PC</summary>
           <div class="setting-row">
             <div class="setting-copy">
               <div class="setting-head">
@@ -337,7 +335,6 @@
                   <span class="help-bubble">Receiver-side capture source. In a 2-PC setup, this should be the HDMI capture card connected to the sender PC.</span>
                 </span>
               </div>
-              <div class="setting-hint">Applied when opening Receive</div>
             </div>
             <select class="ui-field setting-select" id="defaultDevice" disabled>
               <option value="">Loading devices...</option>
@@ -351,7 +348,6 @@
                   <span class="help-bubble">Geometry and target framerate preset. Balanced is the default for broad compatibility. Speed only helps when the sender HDMI path itself is running above 60 Hz.</span>
                 </span>
               </div>
-              <div class="setting-hint">Shared by Send and Receive</div>
             </div>
             <select class="ui-field setting-select" id="defaultProfile">
               <option value="speed">Speed - 120/144/240Hz</option>
@@ -367,7 +363,6 @@
                   <span class="help-bubble">Fountain is the best default for real transfers. Auto helps during bring-up on the receiver when you do not know the sender protocol yet. Sequential is mostly a debug path.</span>
                 </span>
               </div>
-              <div class="setting-hint">Receiver uses Auto too; sender falls back to Fountain</div>
             </div>
             <select class="ui-field setting-select" id="defaultMode">
               <option value="auto">Auto-detect</option>
@@ -383,7 +378,6 @@
                   <span class="help-bubble">Bits per color channel used to encode payload data. 2 bpc is the best default. The sender preflight can automatically step down if the HDMI path cannot keep the signal clean.</span>
                 </span>
               </div>
-              <div class="setting-hint">Shared by Send and Receive</div>
             </div>
             <select class="ui-field setting-select" id="defaultBpc">
               <option value="1">1 bpc - safest fallback</option>
