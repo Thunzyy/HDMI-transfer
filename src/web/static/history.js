@@ -161,7 +161,7 @@
     if (normalized === "sequential") return "Sequential";
     if (normalized === "disk") return "Disk import";
     if (normalized === "unknown") return "Unknown";
-    return normalized.toUpperCase();
+    return normalized.charAt(0).toUpperCase() + normalized.slice(1);
   }
 
   function typeLabel(value) {
