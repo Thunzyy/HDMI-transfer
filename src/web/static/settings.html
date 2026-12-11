@@ -144,7 +144,7 @@
         <section class="setting-group" id="senderProfiles" aria-labelledby="senderProfilesTitle">
           <div class="setting-group-title group-title-row">
             <h2 id="senderProfilesTitle"><svg class="group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>Sender PCs</h2>
-            <button class="ui-btn" id="addSenderProfileBtn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>Add sender PC</button>
+            <button class="ui-btn" id="addSenderProfileBtn" type="button">Add sender PC</button>
           </div>
           <div id="senderProfileList" aria-live="polite"><p class="profile-empty">Loading sender PCs...</p></div>
           <form class="profile-form" id="senderProfileForm" hidden>
@@ -256,7 +256,7 @@
               <div class="setting-head">
                 <div class="setting-label">Browser notification</div>
                 <span class="help-tip" tabindex="0">?
-                  <span class="help-bubble">Shows a system notification when a file is received while this browser has the Receive page open, even in a background tab. Saved for this browser only.</span>
+                  <span class="help-bubble">Shows a system notification when a file is received while this browser has the Receive page open, even in a background tab.</span>
                 </span>
               </div>
               <div class="setting-hint" id="browserNotifyHint">Applies to this browser</div>
@@ -272,7 +272,7 @@
                 <div class="setting-head">
                   <div class="setting-label">Email when a transfer completes</div>
                   <span class="help-tip" tabindex="0">?
-                    <span class="help-bubble">The receiver sends the email itself, so it works with Auto receive and no browser open. The password is kept in the receiver's state folder and never shown again.</span>
+                    <span class="help-bubble">The receiver sends the email itself, so it works with Auto receive and no browser open.</span>
                   </span>
                 </div>
               </div>
@@ -350,9 +350,9 @@
               </div>
             </div>
             <select class="ui-field setting-select" id="defaultProfile">
-              <option value="speed">Speed - 120/144/240Hz</option>
-              <option value="balanced" selected>Balanced - recommended</option>
-              <option value="quality">Quality - 4K cleaner</option>
+              <option value="speed">Speed (120/144/240 Hz)</option>
+              <option value="balanced" selected>Balanced (recommended)</option>
+              <option value="quality">Quality (4K, cleaner)</option>
             </select>
           </div>
           <div class="setting-row">
@@ -366,8 +366,8 @@
             </div>
             <select class="ui-field setting-select" id="defaultMode">
               <option value="auto">Auto-detect</option>
-              <option value="fountain" selected>Fountain - recommended</option>
-              <option value="sequential">Sequential - debug</option>
+              <option value="fountain" selected>Fountain (recommended)</option>
+              <option value="sequential">Sequential (debug)</option>
             </select>
           </div>
           <div class="setting-row">
@@ -380,9 +380,9 @@
               </div>
             </div>
             <select class="ui-field setting-select" id="defaultBpc">
-              <option value="1">1 bpc - safest fallback</option>
-              <option value="2" selected>2 bpc - recommended</option>
-              <option value="3">3 bpc - very clean HDMI only</option>
+              <option value="1">1 bpc (safest fallback)</option>
+              <option value="2" selected>2 bpc (recommended)</option>
+              <option value="3">3 bpc (very clean HDMI only)</option>
             </select>
           </div>
         </details>
