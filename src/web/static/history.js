@@ -192,6 +192,17 @@
     return "--";
   }
 
+  // The File column already names the file: the Location column shows its folder.
+  function folderFor(item) {
+    const path = locationFor(item);
+    if (!item.systemPath || item.isFolder) return path;
+    const cut = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
+    return cut > 0 ? path.slice(0, cut) : path;
+  }
+
+  // A badge only for the states that need attention; a normal row carries none.
+  const ALERT_STATUSES = new Set(["missing", "failed"]);
+
   function periodCutoff(range) {
     const now = Date.now();
     if (range === "24h") return now - 24 * 60 * 60 * 1000;
@@ -467,11 +478,11 @@
           <div class="cell-primary">${escapeHtml(item.filename || "--")}</div>
           ${normalizeProtocol(item.protocol) === "disk" ? "" : `<div class="cell-sub">${escapeHtml(protocolLabel(item.protocol))}</div>`}
         </td>
-        <td class="path-cell"><div class="path-text${item.systemPath ? "" : " dim"}" title="${escapeHtml(locationFor(item))}"><span dir="ltr">${escapeHtml(locationFor(item))}</span></div></td>
+        <td class="path-cell"><div class="path-text${item.systemPath ? "" : " dim"}" title="${escapeHtml(locationFor(item))}"><span dir="ltr">${escapeHtml(folderFor(item))}</span></div></td>
         <td>${formatSize(item.size)}</td>
         <td>${formatDuration(item.duration)}</td>
         <td>${formatSpeed(item.speed)}</td>
-        <td><span class="ui-badge ${STATUS_BADGE[status.className] || ""} ${status.className}">${escapeHtml(status.label)}</span></td>
+        <td>${ALERT_STATUSES.has(status.key) ? `<span class="ui-badge ${STATUS_BADGE[status.className] || ""} ${status.className}">${escapeHtml(status.label)}</span>` : ""}</td>
         <td class="actions-col">
           <div class="row-actions">
             ${actionButtons.join("")}
@@ -513,6 +524,7 @@
     els.emptyState.style.display = "none";
     // Columns with no value in any shown row only repeat "--": hide them.
     els.table.classList.toggle("no-duration", !viewItems.some((item) => Number.isFinite(Number(item.duration)) && item.duration != null));
+    els.table.classList.toggle("no-status", !viewItems.some((item) => ALERT_STATUSES.has(statusInfo(item).key)));
     els.table.classList.toggle("no-speed", !viewItems.some((item) => Number.isFinite(Number(item.speed)) && item.speed != null));
     renderRows();
     renderSelection();

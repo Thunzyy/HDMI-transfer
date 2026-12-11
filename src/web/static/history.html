@@ -96,7 +96,7 @@ tbody td{
 tbody tr{transition:background-color .12s var(--ease)}
 tbody tr:hover{background:var(--surface-100)}
 .date-cell{color:var(--fg-light)}
-#historyTable.no-duration th:nth-child(7),#historyTable.no-duration td:nth-child(7),#historyTable.no-speed th:nth-child(8),#historyTable.no-speed td:nth-child(8){display:none}
+#historyTable.no-duration th:nth-child(7),#historyTable.no-duration td:nth-child(7),#historyTable.no-speed th:nth-child(8),#historyTable.no-speed td:nth-child(8),#historyTable.no-status th:nth-child(9),#historyTable.no-status td:nth-child(9){display:none}
 .type-cell{display:flex;align-items:center;gap:7px;color:var(--fg)}
 .type-dot{width:7px;height:7px;border-radius:2px;flex-shrink:0}
 .tag-received{background:var(--green)}
@@ -209,7 +209,7 @@ thead th.actions-col{text-align:right}
         </div>
         <div class="top-actions">
           <button class="ui-btn ui-btn-danger-hover" id="clearBtn" type="button">Clear history</button>
-          <button class="ui-btn" id="refreshBtn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>Refresh</button>
+          <button class="ui-btn" id="refreshBtn" type="button">Refresh</button>
         </div>
       </div>
 
@@ -228,7 +228,7 @@ thead th.actions-col{text-align:right}
       <div class="search-row">
         <div class="search-wrap">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input class="ui-field search-big" id="searchInput" type="search" placeholder="Search files, paths or protocols..." aria-label="Search history"/>
+          <input class="ui-field search-big" id="searchInput" type="search" placeholder="Search files or folders…" aria-label="Search history"/>
         </div>
         <select class="ui-field sort-inline" id="sortSelect" aria-label="Sort">
           <option value="newest">Newest first</option>

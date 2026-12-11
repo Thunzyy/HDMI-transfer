@@ -502,7 +502,7 @@
   function updateRefreshRateHint() {
     const detected = Number(config.detectedHz || 0);
     const target = Number(getEffectiveFps() || 0);
-    statMonitor.textContent = detected > 0 ? `${detected} Hz` : "measuring...";
+    statMonitor.textContent = detected > 0 ? `${detected} Hz` : "measuring…";
     let hint = "";
     if (detected > 0 && config.profileName === "speed" && detected < 120) {
       hint = `Speed needs a 120 Hz or faster output; this one runs at ${detected} Hz.`;
@@ -675,7 +675,7 @@
       ? "Calibration is confirmed automatically by the receiver before sending."
       : calibrationMemory.confirmed(config)
         ? "Calibrated: a short signal check runs before sending. Calibrate again if the hardware or display changes."
-        : "Not calibrated. Click Calibrate here and on the receiver, then press Enter once the receiver shows Calibrated.";
+        : "Not calibrated. Calibrate here and on the receiver, then press Enter.";
   }
 
   async function waitForFullscreenSettle(runId) {

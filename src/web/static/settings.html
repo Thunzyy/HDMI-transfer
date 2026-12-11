@@ -301,7 +301,7 @@
                 </div>
                 <div class="pf-field pf-wide">
                   <label for="smtpUser">Username</label>
-                  <input class="ui-field" id="smtpUser" autocomplete="off" spellcheck="false" placeholder="Leave empty if not required"/>
+                  <input class="ui-field" id="smtpUser" autocomplete="off" spellcheck="false" placeholder="Optional"/>
                 </div>
                 <div class="pf-field pf-wide">
                   <label for="smtpPassword">Password</label>
@@ -351,7 +351,7 @@
             </div>
             <select class="ui-field setting-select" id="defaultProfile">
               <option value="speed">Speed (120/144/240 Hz)</option>
-              <option value="balanced" selected>Balanced (recommended)</option>
+              <option value="balanced" selected>Balanced</option>
               <option value="quality">Quality (4K, cleaner)</option>
             </select>
           </div>
@@ -366,7 +366,7 @@
             </div>
             <select class="ui-field setting-select" id="defaultMode">
               <option value="auto">Auto-detect</option>
-              <option value="fountain" selected>Fountain (recommended)</option>
+              <option value="fountain" selected>Fountain</option>
               <option value="sequential">Sequential (debug)</option>
             </select>
           </div>
@@ -381,7 +381,7 @@
             </div>
             <select class="ui-field setting-select" id="defaultBpc">
               <option value="1">1 bpc (safest fallback)</option>
-              <option value="2" selected>2 bpc (recommended)</option>
+              <option value="2" selected>2 bpc</option>
               <option value="3">3 bpc (very clean HDMI only)</option>
             </select>
           </div>
@@ -698,7 +698,7 @@
 
   function render() {
     if (!profiles.length) {
-      list.innerHTML = '<p class="profile-empty">No sender PC yet. Add one to keep its settings and calibration.</p>';
+      list.innerHTML = '<p class="profile-empty">No sender PC yet.</p>';
       return;
     }
     list.innerHTML = '<ul class="profile-list">' + profiles.map(p => {
