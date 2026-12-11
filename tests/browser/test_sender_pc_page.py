@@ -226,3 +226,28 @@ def test_mobile_375_has_no_horizontal_scroll(browser, server):
     assert js(browser, "document.documentElement.scrollWidth <= window.innerWidth") is True
     assert js(browser, "[...document.querySelectorAll('main *')].every(e => e.getBoundingClientRect().right <= window.innerWidth + 0.5)") is True
     browser.set_window_size(1600, 1000)
+
+
+def test_settings_rows_link_to_the_detail_page(browser, server):
+    pc = new_pc(server)
+    browser.set_window_size(1600, 1000)
+    browser.get(f"{server}/settings")
+    WebDriverWait(browser, 10).until(
+        lambda d: js(d, "document.querySelectorAll('#senderProfileList .profile-item').length") > 0)
+    href = js(browser, f"""[...document.querySelectorAll('#senderProfileList a.profile-item')]
+      .map(a => a.getAttribute('href')).find(h => h === '/settings/sender-pcs/{pc['id']}') || null""")
+    assert href == f"/settings/sender-pcs/{pc['id']}"
+    assert js(browser, "document.querySelectorAll('#senderProfileList [data-edit], #senderProfileList [data-delete]').length") == 0
+    browser.find_element(By.CSS_SELECTOR, f"a[href='/settings/sender-pcs/{pc['id']}']").click()
+    WebDriverWait(browser, 10).until(lambda d: d.current_url.endswith(f"/settings/sender-pcs/{pc['id']}"))
+    WebDriverWait(browser, 10).until(loaded)
+
+
+def test_settings_add_form_still_creates(browser, server):
+    browser.set_window_size(1600, 1000)
+    browser.get(f"{server}/settings")
+    WebDriverWait(browser, 10).until(lambda d: js(d, "!!document.querySelector('#senderProfileList ul, #senderProfileList .profile-empty')"))
+    browser.find_element(By.ID, "addSenderProfileBtn").click()
+    browser.find_element(By.ID, "pfName").send_keys("Created from Settings")
+    browser.find_element(By.ID, "pfSave").click()
+    WebDriverWait(browser, 10).until(lambda d: "Created from Settings" in js(d, "document.getElementById('senderProfileList').textContent"))
