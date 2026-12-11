@@ -21,7 +21,7 @@ def test_web_pages_load_shared_stylesheet():
     assert response.mimetype == "text/css"
     assert b"--font-ui:" in response.data
     assert b".nav a.active{" in response.data
-    for route in ("/", "/history", "/settings", "/sender", "/sender/test"):
+    for route in ("/", "/history", "/settings", "/settings/sender-pcs/3", "/sender", "/sender/test"):
         page = client.get(route)
         assert page.status_code == 200
         assert b'<link rel="stylesheet" href="/static/shared.css"' in page.data
@@ -208,3 +208,21 @@ def test_shutdown_runtime_stops_worker_and_releases_capture() -> None:
     assert worker.stop_calls == 1
     assert capture_manager.release_calls == 1
     assert app._receiver_worker is None
+
+
+def test_sender_pc_page_route_serves_the_detail_page():
+    from hdmi_transfer.interfaces.web.app_factory import create_app
+
+    client = create_app(runtime=False).test_client()
+    page = client.get("/settings/sender-pcs/3")
+    assert page.status_code == 200
+    assert page.mimetype == "text/html"
+    assert b'id="senderPcPage"' in page.data
+
+
+def test_send_wrapper_forwards_its_query_to_the_sender_app():
+    from hdmi_transfer.interfaces.web.app_factory import create_app
+
+    page = create_app(runtime=False).test_client().get("/sender?pc=3&tune=1").data
+    # A sender PC's page opens /sender?pc=<id>&tune=1: the iframe must receive it.
+    assert b'frame.src = "/sender/app" + location.search' in page

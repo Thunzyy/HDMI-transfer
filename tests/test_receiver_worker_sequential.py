@@ -568,3 +568,11 @@ def test_notifier_failure_does_not_block_complete_event() -> None:
     queue_ = worker.subscribe()
     worker._publish("complete", {"filename": "a.bin"})
     assert queue_.get_nowait()["type"] == "complete"
+
+
+def test_runtime_state_says_whether_the_run_is_a_trial() -> None:
+    # A sender PC's page follows a test run live and needs to know it is one
+    # before it completes.
+    profile = PROFILES["balanced"]
+    assert ReceiverWorker(device=0, profile=profile, trial=True).get_runtime_state()["trial"] is True
+    assert ReceiverWorker(device=0, profile=profile).get_runtime_state()["trial"] is False

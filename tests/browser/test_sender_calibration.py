@@ -452,3 +452,114 @@ def test_saved_calibration_sends_data_at_once_without_the_pattern(browser, tmp_p
     assert titles and all(t.endswith(" pf=0") for t in titles), titles
     stop(browser)
     browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)
+
+
+# A fake receiver with two sender PCs (7 and 9), installed before the page loads.
+URL_RECEIVER = """
+  window.tuning = {starts: [], puts: []};
+  const pcs = {
+    7: {id: 7, name: 'Lab PC', profile: 'balanced', mode: 'fountain', bpc: 1, fps: 30,
+        tuned_at: null, tuned_kbps: null, tuning_json: null},
+    9: {id: 9, name: 'Desk PC', profile: 'balanced', mode: 'fountain', bpc: 2, fps: null,
+        tuned_at: null, tuned_kbps: null, tuning_json: null},
+  };
+  const rate = {3: 900, 2: 1000, 1: 500};
+  let rx = {active: false, preflight_required: false, preflight_state: 'inactive'};
+  const reply = (body, ok = true) => ({ok, status: ok ? 200 : 400, json: async () => body});
+  window.fetch = async (url, options = {}) => {
+    const path = new URL(url).pathname;
+    if (path === '/api/sender-profiles') return reply({profiles: [pcs[7], pcs[9]], active_profile_id: 7});
+    const match = path.match(/^\\/api\\/sender-profiles\\/(\\d+)$/);
+    if (match) {
+      const body = JSON.parse(options.body);
+      window.tuning.puts.push(body);
+      Object.assign(pcs[match[1]], body);
+      return reply(pcs[match[1]]);
+    }
+    if (path === '/api/receive/start') {
+      const body = JSON.parse(options.body);
+      window.tuning.starts.push(body);
+      rx = {active: true, preflight_required: true, preflight_state: 'waiting',
+            state: 'preflight_wait', sender_profile_id: body.profile_id};
+      setTimeout(() => Object.assign(rx, {preflight_state: 'ok', transfer_bpc: body.bpc}), 400);
+      setTimeout(() => { rx = {active: false, state: 'complete', sha256_ok: true, trial: true,
+        preflight_required: true, preflight_state: 'ok', transfer_bpc: body.bpc,
+        speed_kbps: rate[body.bpc]}; }, 1500);
+      return reply({status: 'started'});
+    }
+    if (path === '/api/receive/status') return reply(rx);
+    return reply({}, false);
+  };
+  document.addEventListener('DOMContentLoaded', () => {
+    document.documentElement.requestFullscreen = () => Promise.resolve();
+  });
+"""
+
+
+def open_sender_with(browser, query):
+    browser.set_window_size(1920, 1080)
+    browser.get((ROOT / "sender.html").as_uri() + "?debugTitle=1")
+    browser.execute_script("localStorage.clear()")
+    injected = browser.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": URL_RECEIVER})
+    browser.get((ROOT / "sender.html").as_uri()
+                + "?debugTitle=1&receiverApi=1&apiBaseUrl=http://127.0.0.1:59999&" + query)
+    return injected
+
+
+def test_url_pc_and_tune_prepare_tuning_that_starts_on_click(browser):
+    import time
+
+    # Fullscreen needs a user gesture, and a reload must not take the receiver
+    # again: the URL selects the PC and readies the button, the click starts it.
+    injected = open_sender_with(browser, "pc=9&tune=1")
+    try:
+        wait = WebDriverWait(browser, 90)
+        wait.until(lambda d: d.execute_script("return document.getElementById('senderPcSelect').value") == "9")
+        time.sleep(1.5)
+        assert browser.execute_script("return window.tuning.starts") == []
+        assert browser.execute_script("""const b = document.getElementById('tuneBtn');
+          return b.classList.contains('primary') && document.activeElement === b""") is True
+        click_ready(browser, "tuneBtn")
+        wait.until(lambda d: d.execute_script("return window.tuning.puts.length") == 1)
+        starts = browser.execute_script("return window.tuning.starts")
+        assert starts and all(s["profile_id"] == 9 and s["trial"] is True for s in starts)
+        assert "primary" not in browser.find_element(By.ID, "tuneBtn").get_attribute("class")
+    finally:
+        browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)
+
+
+def test_url_trial_prepares_one_test_file_that_saves_nothing(browser):
+    import time
+
+    injected = open_sender_with(browser, "pc=7&trial=1")
+    try:
+        wait = WebDriverWait(browser, 30)
+        wait.until(lambda d: d.execute_script("return document.getElementById('senderPcSelect').value") == "7")
+        time.sleep(1.5)
+        assert browser.execute_script("return window.tuning.starts") == []
+        assert browser.execute_script("""const b = document.getElementById('testFileBtn');
+          return !b.hidden && b.classList.contains('primary') && document.activeElement === b""") is True
+        click_ready(browser, "testFileBtn")
+        wait.until(lambda d: d.execute_script(
+            "return document.getElementById('senderPcInfo').textContent").startswith("Test file"))
+        starts = browser.execute_script("return window.tuning.starts")
+        assert len(starts) == 1
+        assert (starts[0]["profile_id"], starts[0]["trial"], starts[0]["bpc"]) == (7, True, 1)
+        assert browser.execute_script("return window.tuning.puts") == []
+        info = browser.execute_script("return document.getElementById('senderPcInfo').textContent")
+        assert info == "Test file: 500 KB/s at 1 bpc · 30 fps"
+    finally:
+        browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)
+
+
+def test_url_unknown_pc_starts_nothing(browser):
+    import time
+
+    injected = open_sender_with(browser, "pc=99&tune=1")
+    try:
+        WebDriverWait(browser, 10).until(lambda d: d.execute_script(
+            "return document.getElementById('senderPcSelect').value") == "7")
+        time.sleep(2)
+        assert browser.execute_script("return window.tuning.starts") == []
+    finally:
+        browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)

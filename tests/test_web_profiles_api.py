@@ -43,6 +43,7 @@ def test_duplicate_name_returns_400(client):
 
 
 def test_unknown_profile_returns_404(client):
+    assert client.get("/api/sender-profiles/99").status_code == 404
     assert client.put("/api/sender-profiles/99", json={"bpc": 1}).status_code == 404
     assert client.delete("/api/sender-profiles/99").status_code == 404
     assert client.post("/api/sender-profiles/99/activate").status_code == 404
@@ -207,3 +208,12 @@ def test_auto_start_passes_the_last_identity(client, monkeypatch):
                "profile": "balanced", "mode": "fountain", "bpc": 2}
     routes_receive.start_worker_for_profile(app, profile)
     assert seen["skip_identity"] == ("a.bin", 3, "f" * 64)
+
+
+def test_get_single_profile(client):
+    created = new_profile(client, tuning_json=[{"bpc": 2, "fps": 60, "ok": True, "kbps": 900}]).get_json()
+    response = client.get(f"/api/sender-profiles/{created['id']}")
+    assert response.status_code == 200
+    body = response.get_json()
+    assert (body["name"], body["bpc"]) == ("PC BNP", 2)
+    assert body["tuning_json"] == [{"bpc": 2, "fps": 60, "ok": True, "kbps": 900}]

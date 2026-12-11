@@ -191,6 +191,7 @@ class ReceiverWorker(threading.Thread):
             "active_device": self._active_device,
             "active_backend": self._active_backend,
             "sender_profile_id": self._sender_profile_id,
+            "trial": self._trial,
             "matched_profile_id": None,
             "direct_ready": False,
             # Segmented (v3) progress, filled by segmented events.

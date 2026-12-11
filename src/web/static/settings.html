@@ -67,12 +67,14 @@
 .profile-empty{padding:16px 18px;font-size:13px;color:var(--fg-lighter)}
 .profile-empty.error{color:var(--red)}
 .profile-list{list-style:none;margin-top:8px}
-.profile-item{display:flex;align-items:center;gap:12px;padding:10px 12px 10px 18px;border-top:1px solid var(--border-muted)}
+.profile-item{display:flex;align-items:center;gap:12px;padding:10px 16px 10px 18px;border-top:1px solid var(--border-muted);color:inherit;text-decoration:none;transition:background-color .15s var(--ease)}
+.profile-item:hover{background:var(--surface-200)}
+.profile-item:focus-visible{outline-offset:-2px}
+.profile-go{width:16px;height:16px;flex:none;color:var(--fg-lighter)}
 .profile-item.is-active .profile-name::after{content:"Active";margin-left:8px;font-size:11px;font-weight:500;color:var(--accent);padding:1px 7px;border-radius:999px;border:1px solid var(--accent-line);background:var(--accent-dim)}
 .profile-text{flex:1;min-width:0}
 .profile-name{font-size:13px;font-weight:500;color:var(--fg)}
 .profile-meta{font-size:12px;color:var(--fg-lighter);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.profile-actions{display:flex;gap:2px;flex-shrink:0}
 .profile-form{margin:12px 18px 18px;padding:16px;border:1px solid var(--border-strong);border-radius:var(--radius-lg);background:var(--surface-75)}
 .profile-form-title{font-size:13px;font-weight:600;color:var(--fg);margin-bottom:12px}
 .profile-form-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
@@ -671,7 +673,6 @@
 (() => {
   const list = document.getElementById("senderProfileList");
   const form = document.getElementById("senderProfileForm");
-  const formTitle = document.getElementById("senderProfileFormTitle");
   const formError = document.getElementById("senderProfileFormError");
   const addBtn = document.getElementById("addSenderProfileBtn");
   const fields = {
@@ -684,14 +685,11 @@
   };
   const HEADERS = {"Content-Type": "application/json"};
   const LABELS = {speed: "Speed", balanced: "Balanced", quality: "Quality", fountain: "Fountain", auto: "Auto-detect", sequential: "Sequential"};
-  const ICONS = {
-    edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>',
-    trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>',
-  };
+  // Disclosure mark at the end of each row: the row opens the PC's page.
+  const GO = '<svg class="profile-go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
   let profiles = [];
   let activeId = null;
   let devices = [];
-  let editingId = null;
 
   const fmtRate = (kbps) => !(kbps > 0) ? "--" : kbps >= 1024 ? (kbps / 1024).toFixed(2) + " MB/s" : Math.round(kbps) + " KB/s";
   const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
@@ -707,13 +705,10 @@
       const tuned = p.tuned_at
         ? `<div class="profile-tuned ok">Best settings measured ${escapeHtml(new Date(p.tuned_at * 1000).toLocaleDateString(undefined, {day: "numeric", month: "short", year: "numeric"}))}: ${escapeHtml(fmtRate(p.tuned_kbps))}</div>`
         : '<div class="profile-tuned">Not tuned yet: on this PC, open Send from this receiver and click Find best settings.</div>';
-      return `<li class="profile-item${p.id === activeId ? " is-active" : ""}">
+      return `<li><a class="profile-item${p.id === activeId ? " is-active" : ""}" href="/settings/sender-pcs/${p.id}">
         <div class="profile-text"><div class="profile-name">${name}</div><div class="profile-meta">${escapeHtml(meta)}</div>${tuned}</div>
-        <div class="profile-actions">
-          <button class="icon-btn" type="button" data-edit="${p.id}" data-tooltip="Edit" aria-label="Edit ${name}">${ICONS.edit}</button>
-          <button class="icon-btn is-danger" type="button" data-delete="${p.id}" data-tooltip="Delete" aria-label="Delete ${name}">${ICONS.trash}</button>
-        </div>
-      </li>`;
+        ${GO}
+      </a></li>`;
     }).join("") + "</ul>";
   }
 
@@ -737,35 +732,21 @@
     } catch { devices = []; }
   }
 
-  function fillDeviceOptions(selected) {
+  function fillDeviceOptions() {
     fields.device.innerHTML = "";
     fields.device.add(new Option("No device", ""));
     devices.forEach(d => fields.device.add(new Option(
       d.width ? `${d.name} (${d.width}x${d.height} @ ${Math.round(d.fps)} fps)` : d.name, String(d.index))));
-    if (selected && selected.device_name && !devices.some(d => d.name === selected.device_name)) {
-      fields.device.add(new Option(selected.device_name + " (not connected)", "saved"));
-      fields.device.value = "saved";
-    } else if (selected) {
-      const match = devices.find(d => d.index === selected.device_index && d.name === selected.device_name)
-        || devices.find(d => d.name === selected.device_name)
-        || devices.find(d => d.index === selected.device_index);
-      fields.device.value = match ? String(match.index) : "";
-    } else if (devices.length) {
-      fields.device.value = String(devices[0].index);
-    }
+    if (devices.length) fields.device.value = String(devices[0].index);
   }
 
-  function openForm(profile) {
-    editingId = profile ? profile.id : null;
-    formTitle.textContent = profile ? "Edit " + profile.name : "New sender PC";
-    fields.name.value = profile ? profile.name : "";
-    fields.profile.value = profile ? profile.profile : "balanced";
-    fields.mode.value = profile ? profile.mode : "fountain";
-    fields.bpc.value = String(profile ? profile.bpc : 2);
-    const fps = profile && profile.fps ? String(profile.fps) : "";
-    if (fps && ![...fields.fps.options].some(o => o.value === fps)) fields.fps.add(new Option(fps + " fps", fps));
-    fields.fps.value = fps;
-    fillDeviceOptions(profile);
+  function openForm() {
+    fields.name.value = "";
+    fields.profile.value = "balanced";
+    fields.mode.value = "fountain";
+    fields.bpc.value = "2";
+    fields.fps.value = "";
+    fillDeviceOptions();
     formError.hidden = true;
     form.hidden = false;
     addBtn.disabled = true;
@@ -775,25 +756,21 @@
   function closeForm() {
     form.hidden = true;
     addBtn.disabled = false;
-    editingId = null;
     addBtn.focus();
   }
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const current = profiles.find(p => p.id === editingId);
-    const deviceValue = fields.device.value;
-    const device = devices.find(d => String(d.index) === deviceValue);
+    const device = devices.find(d => String(d.index) === fields.device.value);
     const body = {
       name: fields.name.value,
-      device_name: device ? device.name : (deviceValue === "saved" && current ? current.device_name : null),
-      device_index: device ? device.index : (deviceValue === "saved" && current ? current.device_index : null),
+      device_name: device ? device.name : null,
+      device_index: device ? device.index : null,
       profile: fields.profile.value, mode: fields.mode.value,
       bpc: +fields.bpc.value, fps: fields.fps.value ? +fields.fps.value : null,
     };
-    const url = editingId == null ? "/api/sender-profiles" : "/api/sender-profiles/" + editingId;
     try {
-      const r = await fetch(url, {method: editingId == null ? "POST" : "PUT", headers: HEADERS, body: JSON.stringify(body)});
+      const r = await fetch("/api/sender-profiles", {method: "POST", headers: HEADERS, body: JSON.stringify(body)});
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || "Save failed");
       closeForm();
@@ -806,27 +783,7 @@
 
   document.getElementById("pfCancel").addEventListener("click", closeForm);
   form.addEventListener("keydown", (event) => { if (event.key === "Escape") closeForm(); });
-  addBtn.addEventListener("click", async () => { await loadDevices(); openForm(null); });
-
-  list.addEventListener("click", async (event) => {
-    const edit = event.target.closest("[data-edit]");
-    const del = event.target.closest("[data-delete]");
-    if (edit) {
-      await loadDevices();
-      openForm(profiles.find(p => p.id === +edit.dataset.edit));
-      return;
-    }
-    if (!del) return;
-    const profile = profiles.find(p => p.id === +del.dataset.delete);
-    if (!profile) return;
-    if (!window.confirm(`Delete "${profile.name}"? Its saved calibration is deleted too.`)) return;
-    const r = await fetch("/api/sender-profiles/" + profile.id, {method: "DELETE"});
-    if (!r.ok) {
-      list.insertAdjacentHTML("afterbegin", '<p class="profile-empty error">Could not delete ' + escapeHtml(profile.name) + ".</p>");
-      return;
-    }
-    await load();
-  });
+  addBtn.addEventListener("click", async () => { await loadDevices(); openForm(); });
 
   load();
 })();
