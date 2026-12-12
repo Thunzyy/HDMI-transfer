@@ -8,16 +8,18 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
+from hdmi_transfer.application.preflight import (
+    build_calibration_payload,
+    is_preflight_start_result,
+)
+from hdmi_transfer.core.capture.sampler import sample_frame
+from hdmi_transfer.core.config import PROFILES
+from hdmi_transfer.core.protocols import get_protocol
 from selenium import webdriver
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
-
-from hdmi_transfer.application.preflight import build_calibration_payload, is_preflight_start_result
-from hdmi_transfer.core.capture.sampler import sample_frame
-from hdmi_transfer.core.config import PROFILES
-from hdmi_transfer.core.protocols import get_protocol
 
 pytestmark = pytest.mark.browser
 ROOT = Path(__file__).resolve().parents[2]
@@ -131,6 +133,9 @@ def test_offline_first_confirmation_saved_recheck_and_forced_calibration(browser
     stop(browser)
     resize(browser, 1920, 1080)
     # Calibrate shows the pattern right away, without sending the file.
+    assert not browser.find_elements(By.CSS_SELECTOR, ".calibration-controls, #calibrationHint")
+    assert browser.find_element(By.CSS_SELECTOR, "#side #senderPcBlock #recalibrateBtn").text == "Calibrate"
+    assert not browser.find_element(By.ID, "senderPcOptions").is_displayed()
     click_ready(browser, "recalibrateBtn")
     assert browser.execute_script("return localStorage.getItem('hdmi_transfer_calibration_v1')") is None
     wait.until(lambda d: label(d) == "Receiver ready? Press Enter")
@@ -385,7 +390,7 @@ def test_find_best_settings_measures_candidates_and_saves_the_fastest(browser):
     browser.refresh()
     wait = WebDriverWait(browser, 90)
     wait.until(lambda d: d.execute_script(
-        "return !document.getElementById('senderPcBlock').hidden"
+        "return !document.getElementById('senderPcOptions').hidden"
         " && document.getElementById('senderPcSelect').value === '7'"))
     click_ready(browser, "tuneBtn")
     wait.until(lambda d: d.execute_script("return window.tuning.puts.length") == 1)

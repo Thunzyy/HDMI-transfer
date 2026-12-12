@@ -180,7 +180,6 @@
   const startBtn = document.getElementById("startBtn");
   const stopBtn = document.getElementById("stopBtn");
   const recalibrateBtn = document.getElementById("recalibrateBtn");
-  const calibrationHint = document.getElementById("calibrationHint");
 
   const bpcSelect = document.getElementById("bpcSelect");
   const protocolSelect = document.getElementById("protocolSelect");
@@ -207,7 +206,7 @@
   const modeCallout = document.getElementById("modeCallout");
   const advToggle = document.getElementById("advToggle");
   const advBody = document.getElementById("advBody");
-  const senderPcBlock = document.getElementById("senderPcBlock");
+  const senderPcOptions = document.getElementById("senderPcOptions");
   const senderPcSelect = document.getElementById("senderPcSelect");
   const senderPcInfo = document.getElementById("senderPcInfo");
   const tuneBtn = document.getElementById("tuneBtn");
@@ -320,7 +319,7 @@
         loadSelection(state.selection);
       }
     } else { startBtn.disabled = true; }
-    updateDerivedStats(); updateChips(); saveSettings(); updateCalibrationHint();
+    updateDerivedStats(); updateChips(); saveSettings();
   }
 
   const APP_SETTINGS_KEY = "hdmi_transfer_settings";
@@ -669,23 +668,6 @@
       window.clearTimeout(timeout);
       receiverStatusRequests.delete(controller);
     }
-  }
-
-  function updateCalibrationHint() {
-    if (isSegmentedLoaded() && !runtimeOptions.receiverApi) {
-      calibrationHint.textContent = "To resume, enter the first missing segment shown on the receiver.";
-      return;
-    }
-    if (runtimeOptions.senderPc) {
-      calibrationHint.textContent =
-        "Calibration runs by itself before each file. Calibrate checks the signal now and saves the encoding to this sender PC.";
-      return;
-    }
-    calibrationHint.textContent = isReceiverApiEnabled()
-      ? "Calibration is confirmed automatically by the receiver before sending."
-      : calibrationMemory.confirmed(config)
-        ? "Calibrated: a short signal check runs before sending. Calibrate again if the hardware or display changes."
-        : "Not calibrated. Calibrate here and on the receiver, then press Enter.";
   }
 
   async function waitForFullscreenSettle(runId) {
@@ -1111,7 +1093,6 @@
     startBtn.textContent = show && Number(startSegmentInput.value) > 1
       ? "Resume transmission" : "Start transmission";
     startAtRow.hidden = !show;
-    updateCalibrationHint();
     if (!show) return;
     startSegmentInput.max = String(state.transfer.segmentCount);
     segmentTotal.textContent = "of " + state.transfer.segmentCount;
@@ -1732,7 +1713,6 @@
     receiverStatusRequests.clear();
     state.offlineConfirmationReady = false;
     recalibrateBtn.disabled = false;
-    updateCalibrationHint();
     if (state.raf) cancelAnimationFrame(state.raf);
     state.raf = null;
     // Tuning runs several trials in a row: stay fullscreen between them.
@@ -2085,7 +2065,6 @@
   stopBtn.addEventListener("click", () => stopSending());
   recalibrateBtn.addEventListener("click", () => {
     calibrationMemory.forget();
-    updateCalibrationHint();
     startSending({ calibrateOnly: true });
   });
 
@@ -2169,12 +2148,12 @@
     manualRow.style.display = config.fpsMode === "manual" ? "" : "none";
     if (config.fpsMode === "auto") config.targetFps = config.detectedHz || 60;
     else if (config.fpsMode === "profile") { const p = PROFILES[config.profileName]; config.targetFps = p ? p.targetFps : 60; }
-    updateDerivedStats(); updateChips(); saveSettings(); updateCalibrationHint();
+    updateDerivedStats(); updateChips(); saveSettings();
   });
   manualFpsInput.addEventListener("change", () => {
     const val = Math.max(1, Math.min(360, Number(manualFpsInput.value)));
     config.manualFps = val; config.targetFps = val; manualFpsInput.value = val;
-    updateDerivedStats(); updateChips(); saveSettings(); updateCalibrationHint();
+    updateDerivedStats(); updateChips(); saveSettings();
   });
   sequentialRedundancyInput.addEventListener("change", () => {
     const val = Math.max(1, Math.min(16, Math.floor(Number(sequentialRedundancyInput.value))));
@@ -2253,7 +2232,6 @@
     testFileBtn.hidden = !pc;
     refreshTuneButton();
     updateModeCallout();
-    updateCalibrationHint();
     updateStartSegmentUi();
   }
 
@@ -2324,7 +2302,7 @@
     if (!Array.isArray(body.profiles)) return;
     senderPcs = body.profiles;
     fillSenderPcOptions();
-    senderPcBlock.hidden = false;
+    senderPcOptions.hidden = false;
     const requestedPc = requested.senderPcId ? senderPcById(requested.senderPcId) : null;
     if (requestedPc) {
       selectSenderPc(requestedPc);
@@ -2607,7 +2585,6 @@
   loadSettings();
   const urlOptions = applyUrlParams();
   updateModeCallout();
-  updateCalibrationHint();
   recalcDerived();
   bpcSelect.value = String(config.bpc);
   protocolSelect.value = config.protocol;

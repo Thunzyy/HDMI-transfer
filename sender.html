@@ -156,19 +156,14 @@ button:disabled,select:disabled{cursor:not-allowed}
   background:var(--surface-200);border:1px solid var(--border-strong);
   font-family:var(--font-mono);font-size:11px;color:var(--fg-light);
 }
-.calibration-controls{
-  display:flex;align-items:center;gap:12px;padding:12px 14px;
-  border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface-100);
-}
-.calibration-controls p{flex:1;margin:0;font-size:13px;line-height:1.5;color:var(--fg-light)}
-#recalibrateBtn,.side-btn{
+.side-btn{
   height:30px;padding:0 12px;border-radius:var(--radius);
   background:var(--surface-200);border:1px solid var(--border-strong);
   color:var(--fg);font:inherit;font-size:13px;font-weight:500;
   transition:background-color .2s var(--ease),border-color .2s var(--ease);
 }
-#recalibrateBtn:hover:not(:disabled),.side-btn:hover:not(:disabled){background:var(--surface-300);border-color:var(--border-stronger)}
-#recalibrateBtn:disabled,.side-btn:disabled{opacity:.45}
+.side-btn:hover:not(:disabled){background:var(--surface-300);border-color:var(--border-stronger)}
+.side-btn:disabled{opacity:.45}
 .side-btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg,#0b0d1c)}
 .side-btn.primary:hover:not(:disabled){background:var(--accent);filter:brightness(1.08)}
 .pc-new{display:flex;flex-direction:column;gap:8px}
@@ -178,9 +173,9 @@ button:disabled,select:disabled{cursor:not-allowed}
 .tune-details summary:hover{color:var(--fg-light)}
 .tune-details[hidden]{display:none}
 .tune-details .tune-results{margin-top:6px}
-.mode-callout[hidden],.calibration-controls[hidden]{display:none}
+.mode-callout[hidden]{display:none}
 .sender-pc{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface-100)}
-.sender-pc[hidden]{display:none}
+.pc-options:not([hidden]){display:flex;flex-direction:column;gap:8px}
 .sender-pc .side-label{margin-bottom:0}
 #tuneBtn,#testFileBtn{width:100%}
 .tune-results{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--fg-lighter);font-variant-numeric:tabular-nums}
@@ -414,36 +409,32 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
     </button>
   </div>
   <div class="shortcut-hint"><kbd>Space</kbd> start or stop &middot; <kbd>Esc</kbd> cancel</div>
-  <div class="calibration-controls">
-    <p id="calibrationHint" role="status">Not calibrated. Calibrate here and on the receiver, then press Enter.</p>
-    <button id="recalibrateBtn" type="button">Calibrate</button>
-  </div>
 </div>
 
 <!-- Right: settings sidebar -->
 <div id="side">
-  <div class="sender-pc" id="senderPcBlock" hidden>
+  <div class="sender-pc" id="senderPcBlock">
     <div class="side-head">
       <label class="side-label" for="senderPcSelect">Sender PC</label>
-      <span class="help-tip" tabindex="0">?
-        <span class="help-bubble">The settings saved on the receiver for this PC. Start uses them and arms the receiver by itself: no Calibrate or Enter needed.</span>
-      </span>
     </div>
-    <select class="side-select" id="senderPcSelect"></select>
-    <form class="pc-new" id="newPcForm" hidden>
-      <input class="side-input" id="newPcName" maxlength="60" required placeholder="Name, for example Work laptop" autocomplete="off" aria-label="New sender PC name"/>
-      <div class="pc-new-actions">
-        <button class="side-btn" id="newPcCancel" type="button">Cancel</button>
-        <button class="side-btn primary" id="newPcSave" type="submit">Add sender PC</button>
-      </div>
-    </form>
-    <div class="side-note" id="senderPcInfo"></div>
-    <button class="side-btn" id="tuneBtn" type="button" disabled>Find best settings</button>
-    <button class="side-btn" id="testFileBtn" type="button" disabled hidden>Send a test file</button>
-    <details class="tune-details" id="tuneDetails" hidden>
-      <summary>Last measurement</summary>
-      <ul class="tune-results" id="tuneResults" aria-live="polite"></ul>
-    </details>
+    <div class="pc-options" id="senderPcOptions" hidden>
+      <select class="side-select" id="senderPcSelect"></select>
+      <form class="pc-new" id="newPcForm" hidden>
+        <input class="side-input" id="newPcName" maxlength="60" required placeholder="Name, for example Work laptop" autocomplete="off" aria-label="New sender PC name"/>
+        <div class="pc-new-actions">
+          <button class="side-btn" id="newPcCancel" type="button">Cancel</button>
+          <button class="side-btn primary" id="newPcSave" type="submit">Add sender PC</button>
+        </div>
+      </form>
+      <div class="side-note" id="senderPcInfo"></div>
+      <button class="side-btn" id="tuneBtn" type="button" disabled>Find best settings</button>
+      <button class="side-btn" id="testFileBtn" type="button" disabled hidden>Send a test file</button>
+      <details class="tune-details" id="tuneDetails" hidden>
+        <summary>Last measurement</summary>
+        <ul class="tune-results" id="tuneResults" aria-live="polite"></ul>
+      </details>
+    </div>
+    <button class="side-btn" id="recalibrateBtn" type="button">Calibrate</button>
   </div>
   <div class="callout mode-callout" id="modeCallout" hidden></div>
   <div>
@@ -1266,7 +1257,6 @@ function fmtDuration(seconds) {
   const startBtn = document.getElementById("startBtn");
   const stopBtn = document.getElementById("stopBtn");
   const recalibrateBtn = document.getElementById("recalibrateBtn");
-  const calibrationHint = document.getElementById("calibrationHint");
 
   const bpcSelect = document.getElementById("bpcSelect");
   const protocolSelect = document.getElementById("protocolSelect");
@@ -1293,7 +1283,7 @@ function fmtDuration(seconds) {
   const modeCallout = document.getElementById("modeCallout");
   const advToggle = document.getElementById("advToggle");
   const advBody = document.getElementById("advBody");
-  const senderPcBlock = document.getElementById("senderPcBlock");
+  const senderPcOptions = document.getElementById("senderPcOptions");
   const senderPcSelect = document.getElementById("senderPcSelect");
   const senderPcInfo = document.getElementById("senderPcInfo");
   const tuneBtn = document.getElementById("tuneBtn");
@@ -1406,7 +1396,7 @@ function fmtDuration(seconds) {
         loadSelection(state.selection);
       }
     } else { startBtn.disabled = true; }
-    updateDerivedStats(); updateChips(); saveSettings(); updateCalibrationHint();
+    updateDerivedStats(); updateChips(); saveSettings();
   }
 
   const APP_SETTINGS_KEY = "hdmi_transfer_settings";
@@ -1755,23 +1745,6 @@ function fmtDuration(seconds) {
       window.clearTimeout(timeout);
       receiverStatusRequests.delete(controller);
     }
-  }
-
-  function updateCalibrationHint() {
-    if (isSegmentedLoaded() && !runtimeOptions.receiverApi) {
-      calibrationHint.textContent = "To resume, enter the first missing segment shown on the receiver.";
-      return;
-    }
-    if (runtimeOptions.senderPc) {
-      calibrationHint.textContent =
-        "Calibration runs by itself before each file. Calibrate checks the signal now and saves the encoding to this sender PC.";
-      return;
-    }
-    calibrationHint.textContent = isReceiverApiEnabled()
-      ? "Calibration is confirmed automatically by the receiver before sending."
-      : calibrationMemory.confirmed(config)
-        ? "Calibrated: a short signal check runs before sending. Calibrate again if the hardware or display changes."
-        : "Not calibrated. Calibrate here and on the receiver, then press Enter.";
   }
 
   async function waitForFullscreenSettle(runId) {
@@ -2197,7 +2170,6 @@ function fmtDuration(seconds) {
     startBtn.textContent = show && Number(startSegmentInput.value) > 1
       ? "Resume transmission" : "Start transmission";
     startAtRow.hidden = !show;
-    updateCalibrationHint();
     if (!show) return;
     startSegmentInput.max = String(state.transfer.segmentCount);
     segmentTotal.textContent = "of " + state.transfer.segmentCount;
@@ -2818,7 +2790,6 @@ function fmtDuration(seconds) {
     receiverStatusRequests.clear();
     state.offlineConfirmationReady = false;
     recalibrateBtn.disabled = false;
-    updateCalibrationHint();
     if (state.raf) cancelAnimationFrame(state.raf);
     state.raf = null;
     // Tuning runs several trials in a row: stay fullscreen between them.
@@ -3171,7 +3142,6 @@ function fmtDuration(seconds) {
   stopBtn.addEventListener("click", () => stopSending());
   recalibrateBtn.addEventListener("click", () => {
     calibrationMemory.forget();
-    updateCalibrationHint();
     startSending({ calibrateOnly: true });
   });
 
@@ -3255,12 +3225,12 @@ function fmtDuration(seconds) {
     manualRow.style.display = config.fpsMode === "manual" ? "" : "none";
     if (config.fpsMode === "auto") config.targetFps = config.detectedHz || 60;
     else if (config.fpsMode === "profile") { const p = PROFILES[config.profileName]; config.targetFps = p ? p.targetFps : 60; }
-    updateDerivedStats(); updateChips(); saveSettings(); updateCalibrationHint();
+    updateDerivedStats(); updateChips(); saveSettings();
   });
   manualFpsInput.addEventListener("change", () => {
     const val = Math.max(1, Math.min(360, Number(manualFpsInput.value)));
     config.manualFps = val; config.targetFps = val; manualFpsInput.value = val;
-    updateDerivedStats(); updateChips(); saveSettings(); updateCalibrationHint();
+    updateDerivedStats(); updateChips(); saveSettings();
   });
   sequentialRedundancyInput.addEventListener("change", () => {
     const val = Math.max(1, Math.min(16, Math.floor(Number(sequentialRedundancyInput.value))));
@@ -3339,7 +3309,6 @@ function fmtDuration(seconds) {
     testFileBtn.hidden = !pc;
     refreshTuneButton();
     updateModeCallout();
-    updateCalibrationHint();
     updateStartSegmentUi();
   }
 
@@ -3410,7 +3379,7 @@ function fmtDuration(seconds) {
     if (!Array.isArray(body.profiles)) return;
     senderPcs = body.profiles;
     fillSenderPcOptions();
-    senderPcBlock.hidden = false;
+    senderPcOptions.hidden = false;
     const requestedPc = requested.senderPcId ? senderPcById(requested.senderPcId) : null;
     if (requestedPc) {
       selectSenderPc(requestedPc);
@@ -3693,7 +3662,6 @@ function fmtDuration(seconds) {
   loadSettings();
   const urlOptions = applyUrlParams();
   updateModeCallout();
-  updateCalibrationHint();
   recalcDerived();
   bpcSelect.value = String(config.bpc);
   protocolSelect.value = config.protocol;
