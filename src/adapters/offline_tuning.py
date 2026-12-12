@@ -12,6 +12,7 @@ from hdmi_transfer.core.config import PROFILES, ResolutionProfile
 from hdmi_transfer.domain.protocol_manifest import SEG_INLINE_FIXED
 from hdmi_transfer.domain.transfer_defaults import SUPPORTED_BITS_PER_CHANNEL
 from hdmi_transfer.core.protocols.encoding import pixels_to_buffer, pixels_to_bytes
+from hdmi_transfer.core.protocols.fountain import FountainDecoder
 from hdmi_transfer.core.protocols.segmented import (
     DATA_HEADER_SIZE, DEFAULT_SEGMENT_SIZE, HEADER_INTERVAL_FRAMES, parse_frame_bytes, segment_k,
 )
@@ -34,7 +35,7 @@ class OfflineTuning:
         self.bpc = 0
         self.results = []
         self._verified = {}
-        self._confirm = set()
+        self._confirm: dict[int, set[tuple[int, int]]] = {}
         self._session = None
 
     def feed(self, sampled_bgr, sample_data=None) -> dict | None:
@@ -57,8 +58,13 @@ class OfflineTuning:
         frame = parse_frame_bytes(raw, len(raw) - DATA_HEADER_SIZE, magic=TRIAL_MAGIC)
         if not frame or not frame.data or frame.data.k != self._k:
             return None
-        if trial_seed(frame.data.k, frame.data.seed) > self._target or not self._store.observe(frame):
+        position = trial_seed(frame.data.k, frame.data.seed)
+        if not 1 <= position <= self._target or not self._store.observe(frame):
             return None
+        # Count unique positions including the redundant tail. The last
+        # segment stops being observed as soon as the file verifies.
+        if self.index in self._confirm and frame.data.segment_index < self._store.header.segment_count - 1:
+            self._confirm[self.index].add((frame.data.segment_index, position))
         for event in self._session.feed(frame):
             if event.kind == "complete":
                 if event.data["sha256"] == self._hash:
@@ -117,7 +123,10 @@ class OfflineTuning:
         if payload <= 0 or segment_k(h.segment_size, payload) > 4096:
             return None
         if confirm:
-            self._confirm.add(index)
+            # Only full-rate dense inline passes use the extra-loss replay.
+            if profile.block_size != 1 or bpc not in (4, 5) or not inline:
+                return None
+            self._confirm[index] = set()
         self.run, self.index, self.count = run, index, count
         self.data_profile = profile
         self.bpc, self._hash = bpc, digest
@@ -138,6 +147,44 @@ class OfflineTuning:
         data = math.ceil(k * ((100 + extra) / 100))
         return data if inline else data + math.ceil(data / (HEADER_INTERVAL_FRAMES - 1))
 
+    @staticmethod
+    def _survives_one_more(k: int, positions: set[int]) -> bool:
+        """Replay a small dense segment with each received position missing in turn."""
+        if len(positions) <= k:
+            return False
+        seeds = [trial_seed(k, pos) for pos in sorted(positions)]
+        for missing in seeds:
+            decoder = FountainDecoder(k, 1)
+            for seed in seeds:
+                if seed != missing:
+                    decoder.add_droplet(seed, b"\x00")
+                if decoder.is_complete():
+                    break
+            else:
+                return False
+        return True
+
+    def _confirmed_margin(self, pair: list[dict]) -> int | None:
+        extra = max(item["redundancy_pct"] for item in pair)
+        for item in pair:
+            index = item["index"]
+            samples = self._verified[index].samples
+            for segment, sample in enumerate(samples[:-1]):
+                k = sample["chunks"]
+                observed = {pos for i, pos in self._confirm[index] if i == segment}
+                # An added five points may still schedule the same whole
+                # number of frames. Only replay distinct prefixes.
+                previous = 0
+                while extra <= 65:
+                    target = self._frames(k, True, extra)
+                    if target != previous and self._survives_one_more(k, {p for p in observed if p <= target}):
+                        break
+                    previous = target
+                    extra += 5
+                else:
+                    return None
+        return extra
+
     def _confirmed_results(self) -> list[dict]:
         """A missing or failed confirmation disqualifies the entire setting."""
         groups = {}
@@ -152,22 +199,36 @@ class OfflineTuning:
             results.append(row)
             if row["index"] not in self._confirm:
                 continue
-            if len(pair) != 2 or not all(item["ok"] for item in pair):
-                row.update(ok=False, reason="unconfirmed")
+            passed = len(pair) == 2 and all(item["ok"] for item in pair)
+            extra = self._confirmed_margin(pair) if passed else None
+            if extra is None:
+                row.update(ok=False, reason="low margin" if passed else "unconfirmed")
                 for metric in ("kbps", "estimated_kbps", "segments", "redundancy_pct"):
                     row.pop(metric, None)
                 continue
             # Reprice both passes at the larger margin before comparing
             # throughputs. Rounding to whole frames matters at K=9 or 11.
-            extra = max(item["redundancy_pct"] for item in pair)
             estimates = []
+            received = expected = 0
             for item in pair:
-                k = self._verified[item["index"]].samples[0]["chunks"]
+                samples = self._verified[item["index"]].samples
+                k = samples[0]["chunks"]
+                received += len(self._confirm[item["index"]])
+                expected += (len(samples) - 1) * math.ceil(k * 1.65)
                 estimates.append(item["kbps"] * self._frames(k, item["inline"], 65)
                                  / self._frames(k, item["inline"], extra))
-            row.update(redundancy_pct=extra, segments=sum(item["segments"] for item in pair),
+            row.update(observed_frames=received, expected_frames=expected,
+                       redundancy_pct=extra, segments=sum(item["segments"] for item in pair),
                        kbps=min(item["kbps"] for item in pair), estimated_kbps=round(min(estimates), 1))
         return results
+
+    @staticmethod
+    def _rank(row: dict) -> float:
+        # Use the observed delivery fraction as a stability weight for
+        # confirmed modes. Keep both reported rates in their original units.
+        if row.get("expected_frames"):
+            return row["estimated_kbps"] * row["observed_frames"] / row["expected_frames"]
+        return row["estimated_kbps"]
 
     def _finish(self, times: list) -> dict:
         for row in self.results:
@@ -198,7 +259,7 @@ class OfflineTuning:
             row.update(ok=True, reason="", redundancy_pct=extra, segments=len(store.samples),
                        kbps=round(rate, 1), estimated_kbps=round(rate * frames / recommended, 1))
         results = self._confirmed_results()
-        best = max((r for r in results if r["ok"]), key=lambda r: r["estimated_kbps"], default=None)
+        best = max((r for r in results if r["ok"]), key=self._rank, default=None)
         if best:
             best["selected"] = True
         return dict(state="tuned", best=best, tuning_json=results,

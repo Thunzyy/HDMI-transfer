@@ -707,7 +707,7 @@ def test_offline_confirmation_requires_two_intact_passes_and_uses_worst_rate():
             project_full_segment=lambda: {"chunks": 9, "last_seed": 9},
         )
 
-    def sweep(first, second, times):
+    def sweep(first, second, times, *, lost=()):
         tune = OfflineTuning()
         for index, bpc, fps, confirm, sample in (
             (0, 5, 60, True, first), (1, 5, 30, False, trial(9)), (10, 5, 60, True, second),
@@ -724,6 +724,10 @@ def test_offline_confirmation_requires_two_intact_passes_and_uses_worst_rate():
             assert tune._control(marker, 0)["state"] == "tuning"
             if sample:
                 tune._verified[index] = sample
+                if confirm:
+                    tune._confirm[index] = {(i, j) for i in range(2) for j in range(1, 16)}
+                    if index == 10:
+                        tune._confirm[index].difference_update((1, j) for j in lost)
         return tune._finish([times[0], 2000] + [0] * 8 + [times[1]])
 
     for a, b in [(None, trial(9)), (trial(9), None), ("missing", trial(9)), (trial(9), "missing")]:
@@ -735,10 +739,20 @@ def test_offline_confirmation_requires_two_intact_passes_and_uses_worst_rate():
     assert len(result["tuning_json"]) == 2
     assert best["segments"] == 6 and best["fps"] == 60
     assert best["redundancy_pct"] == 55
+    assert best["observed_frames"] == best["expected_frames"] == 60
     assert best["kbps"] == 81920
     assert best["estimated_kbps"] == round(81920 * 15 / 14, 1)
     assert sweep(trial(9), trial(9), [800, 3000])["best"]["fps"] == 30
     assert sweep(trial(9), trial(9), [800, 0])["best"]["fps"] == 30
+
+    # Missing positions 1, 2 and 4 can decode at 14 frames, but losing one
+    # more specific row would fail. At 60% the 15th frame adds enough rank.
+    raised = sweep(trial(9), trial(13), [900, 900], lost=(1, 2, 4))
+    assert raised["best"]["redundancy_pct"] == 60
+    assert raised["best"]["estimated_kbps"] == raised["best"]["kbps"]
+    rejected = sweep(trial(9), trial(13), [900, 900], lost=(1, 2, 4, 15))
+    assert rejected["best"]["fps"] == 30
+    assert rejected["tuning_json"][0]["reason"] == "low margin"
 
 
 def test_dense_capture_keeps_detection_frame_outside_prefetch_ring(tmp_path, monkeypatch):
@@ -770,3 +784,46 @@ def test_dense_capture_keeps_detection_frame_outside_prefetch_ring(tmp_path, mon
     assert len(set(reads)) == 1
     assert reads[0] is not threading.current_thread()
     assert not reads[0].is_alive()
+
+
+def test_offline_rank_accounts_for_lost_frames_without_changing_reported_rates():
+    from hdmi_transfer.adapters.offline_tuning import OfflineTuning
+
+    # Both profiles verified twice, but the faster pair needed much more of
+    # its parity. A clean faster pair should still win on a different link.
+    fast = {"estimated_kbps": 110986, "observed_frames": 53, "expected_frames": 60}
+    slower = {"estimated_kbps": 105643.4, "observed_frames": 75, "expected_frames": 76}
+    assert OfflineTuning._rank(slower) > OfflineTuning._rank(fast)
+    assert fast["estimated_kbps"] == 110986
+    fast["observed_frames"] = 60
+    assert OfflineTuning._rank(fast) > OfflineTuning._rank(slower)
+    assert OfflineTuning._rank({"estimated_kbps": 95000}) == 95000
+
+
+def test_offline_confirmation_counts_distinct_tail_positions_but_excludes_final_segment(monkeypatch):
+    from types import SimpleNamespace
+
+    import hdmi_transfer.adapters.offline_tuning as tuning
+    from hdmi_transfer.adapters.trial_segments import TrialSegments, trial_seed
+    from hdmi_transfer.core.protocols.segmented import (
+        DataFrameHeader,
+        SegmentedFrame,
+        TransferHeader,
+    )
+
+    sweep = tuning.OfflineTuning()
+    sweep._store = TrialSegments(42).open(TransferHeader(42, 300, 10, 100, 3, "tuning.bin"))
+    sweep._store.samples.append({"chunks": 9, "last_seed": 9, "unique": 9})
+    sweep._session = SimpleNamespace(feed=lambda frame: [])
+    sweep._k, sweep._target, sweep.bpc = 9, 15, 5
+    sweep.index = 0
+    sweep._confirm[0] = set()
+    grid = np.zeros((2, 8, 3), dtype=np.uint8)
+    frames = iter(
+        SegmentedFrame("data", DataFrameHeader(42, idx, 3, 100, trial_seed(9, pos), 9), None, b"a")
+        for idx, pos in [(0, 14), (0, 14), (0, 16), (1, 14), (2, 3)]
+    )
+    monkeypatch.setattr(tuning, "parse_frame_bytes", lambda *args, **kwargs: next(frames))
+    for _ in range(5):
+        sweep.feed(grid)
+    assert sweep._confirm[0] == {(0, 14), (1, 14)}
