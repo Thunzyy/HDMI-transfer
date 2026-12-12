@@ -120,6 +120,15 @@ function fmtDuration(seconds) {
   return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
+// Recheck the highest-rate 1 px modes after the other grids. Each pass
+// has a fresh file and the same memory bound. No return link is needed.
+function offlineTrials(candidates) {
+  const top = Math.max(...candidates.map(c => c.fps));
+  const first = candidates.map(c =>
+    c.block_size === 1 && c.fps === top ? { ...c, confirm: true } : c);
+  return first.concat(first.filter(c => c.confirm).reverse());
+}
+
 // Keep the requested FPS and redundancy intact. Reduce only the amount of
 // test data when three seconds of frames take longer than three seconds.
 function validationBudget(seconds, probeSeconds) {

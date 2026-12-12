@@ -691,3 +691,82 @@ def test_offline_tune_capture_falls_back_after_unreadable_pass(
         assert saved["tuning_json"] == status["tuning_json"]
     assert worker._segment_store is None and not history.rows
     assert not list((tmp_path / "out").rglob("*"))
+
+
+def test_offline_confirmation_requires_two_intact_passes_and_uses_worst_rate():
+    import json
+    from types import SimpleNamespace
+
+    from hdmi_transfer.adapters.offline_tuning import OfflineTuning
+    from hdmi_transfer.core.protocols.segmented import SegmentedFrame, TransferHeader
+
+    def trial(last_seed):
+        return SimpleNamespace(
+            header=SimpleNamespace(total_size=(96 << 20) + 32, manifest_size=32),
+            samples=[{"chunks": 9, "last_seed": last_seed}] * 3,
+            project_full_segment=lambda: {"chunks": 9, "last_seed": 9},
+        )
+
+    def sweep(first, second, times):
+        tune = OfflineTuning()
+        for index, bpc, fps, confirm, sample in (
+            (0, 5, 60, True, first), (1, 5, 30, False, trial(9)), (10, 5, 60, True, second),
+        ):
+            if sample == "missing":
+                continue
+            name = json.dumps({
+                "run": "0000000000000001", "count": 11, "index": index,
+                "bpc": bpc, "fps": fps, "profile": "hd1", "inline": True,
+                "hash": "a" * 64, "confirm": confirm,
+            })
+            header = TransferHeader(index + 1, 96 << 20, 32, 32 << 20, 3, name)
+            marker = SegmentedFrame("header", None, header, b"")
+            assert tune._control(marker, 0)["state"] == "tuning"
+            if sample:
+                tune._verified[index] = sample
+        return tune._finish([times[0], 2000] + [0] * 8 + [times[1]])
+
+    for a, b in [(None, trial(9)), (trial(9), None), ("missing", trial(9)), (trial(9), "missing")]:
+        result = sweep(a, b, [800, 900])
+        assert result["best"]["fps"] == 30
+        assert not next(r for r in result["tuning_json"] if r["fps"] == 60)["ok"]
+    result = sweep(trial(9), trial(13), [1200, 900])
+    best = result["best"]
+    assert len(result["tuning_json"]) == 2
+    assert best["segments"] == 6 and best["fps"] == 60
+    assert best["redundancy_pct"] == 55
+    assert best["kbps"] == 81920
+    assert best["estimated_kbps"] == round(81920 * 15 / 14, 1)
+    assert sweep(trial(9), trial(9), [800, 3000])["best"]["fps"] == 30
+    assert sweep(trial(9), trial(9), [800, 0])["best"]["fps"] == 30
+
+
+def test_dense_capture_keeps_detection_frame_outside_prefetch_ring(tmp_path, monkeypatch):
+    import threading
+    from dataclasses import replace
+
+    worker = _worker(tmp_path)
+    worker._profile = replace(PROFILES["hd1"], bits_per_channel=5)
+    ready = threading.Event()
+    reads = []
+
+    class Camera:
+        can_prefetch = True
+
+        def read(self):
+            if len(reads) == 8:
+                ready.set()
+                return False, None
+            reads.append(threading.current_thread())
+            return True, len(reads)
+
+    def consume(source, session, pipeline):
+        assert ready.wait(2)
+        assert [source.read() for _ in range(5)] == [(True, i) for i in [0, 5, 6, 7, 8]]
+        return 5
+
+    monkeypatch.setattr(worker, "_capture_fountain", consume)
+    worker._run_fountain(Camera(), first_frame=0)
+    assert len(set(reads)) == 1
+    assert reads[0] is not threading.current_thread()
+    assert not reads[0].is_alive()

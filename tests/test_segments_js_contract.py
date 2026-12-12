@@ -455,3 +455,14 @@ def test_dense_render_matches_the_reference_packer():
       }
       console.log(true);
     """)
+
+
+def test_offline_dense_sweep_rechecks_full_rate_after_fallbacks_only():
+    helpers = (SENDER / "segmented_sender.js").read_text(encoding="utf-8")
+    assert _run_node_snippet(helpers + """
+      const cases = [[5,60,1],[4,60,1],[5,30,1],[4,30,1],[4,60,2],[2,60,8]]
+        .map(([bpc,fps,block_size]) => ({bpc,fps,block_size}));
+      const plan = offlineTrials(cases);
+      if (cases.length !== 6 || cases.some(c => c.confirm)) throw Error("changed connected trials");
+      console.log(JSON.stringify(plan.map(c => c.confirm ? c.bpc : 0)));
+    """) == [5, 4, 0, 0, 0, 0, 4, 5]

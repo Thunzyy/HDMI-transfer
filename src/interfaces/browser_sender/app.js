@@ -2896,7 +2896,7 @@
 
   async function sendOfflineSweep(deadline) {
     config.detectedHz = await detectRefreshRate(24);
-    const candidates = tuningCandidates();
+    const candidates = offlineTrials(tuningCandidates());
     const count = candidates.length;
     const originalBlock = config.blockSize;
     const controlBlock = ["hd1", "hd2", "hd4", "hd6"].includes(config.profileName) ? 8 : originalBlock;
@@ -2944,7 +2944,7 @@
         state.preflightFrames++;
       }
       let header, pace = 1;
-      for (const [index, { bpc, fps, profile, block_size: block }] of candidates.entries()) {
+      for (const [index, { bpc, fps, profile, block_size: block, confirm }] of candidates.entries()) {
         setSweepGrid(block);
         // Preserve time for every control marker and the final result.
         // On slower displays trim the next synthetic file, never its FPS
@@ -2971,7 +2971,7 @@
           pending.push(read);
         }
         queuePart(0);
-        await marker(header, index, { bpc, fps, profile, hash, inline });
+        await marker(header, index, { bpc, fps, profile, hash, inline, confirm });
         setSweepGrid(block);
         const start = performance.now();
         for (let part = 0; part < plan.count; part++) {

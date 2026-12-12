@@ -11,7 +11,7 @@ from hdmi_transfer.application.segmented_receive import SegmentedReceive
 from hdmi_transfer.core.config import PROFILES, ResolutionProfile
 from hdmi_transfer.domain.protocol_manifest import SEG_INLINE_FIXED
 from hdmi_transfer.domain.transfer_defaults import SUPPORTED_BITS_PER_CHANNEL
-from hdmi_transfer.core.protocols.encoding import pixels_to_bytes
+from hdmi_transfer.core.protocols.encoding import pixels_to_buffer, pixels_to_bytes
 from hdmi_transfer.core.protocols.segmented import (
     DATA_HEADER_SIZE, DEFAULT_SEGMENT_SIZE, HEADER_INTERVAL_FRAMES, parse_frame_bytes, segment_k,
 )
@@ -34,6 +34,7 @@ class OfflineTuning:
         self.bpc = 0
         self.results = []
         self._verified = {}
+        self._confirm = set()
         self._session = None
 
     def feed(self, sampled_bgr, sample_data=None) -> dict | None:
@@ -52,7 +53,7 @@ class OfflineTuning:
             if sample_data is None:
                 return None
             rgb = sample_data(self.data_profile)[..., ::-1]
-        raw = pixels_to_bytes(rgb, self.bpc)
+        raw = pixels_to_buffer(rgb, self.bpc)
         frame = parse_frame_bytes(raw, len(raw) - DATA_HEADER_SIZE, magic=TRIAL_MAGIC)
         if not frame or not frame.data or frame.data.k != self._k:
             return None
@@ -78,7 +79,7 @@ class OfflineTuning:
         run, index, count = (meta.get(k) for k in ("run", "index", "count"))
         if not isinstance(run, str) or not re.fullmatch("[0-9a-f]{16}", run):
             return None
-        if type(count) is not int or type(index) is not int or not 1 <= count <= 9:
+        if type(count) is not int or type(index) is not int or not 1 <= count <= 11:
             return None
         if self.run is not None and (run != self.run or count != self.count):
             return None
@@ -108,12 +109,15 @@ class OfflineTuning:
         else:
             return None
         inline = meta.get("inline", False)
-        if not isinstance(inline, bool):
+        confirm = meta.get("confirm", False)
+        if not isinstance(inline, bool) or not isinstance(confirm, bool):
             return None
         prefix = SEG_INLINE_FIXED + len(_TRIAL_NAME.encode("utf-8")) if inline else DATA_HEADER_SIZE
         payload = symbols * bpc // 8 - prefix
         if payload <= 0 or segment_k(h.segment_size, payload) > 4096:
             return None
+        if confirm:
+            self._confirm.add(index)
         self.run, self.index, self.count = run, index, count
         self.data_profile = profile
         self.bpc, self._hash = bpc, digest
@@ -128,6 +132,42 @@ class OfflineTuning:
         self.results.append(dict(index=index, bpc=bpc, fps=fps, profile=profile.name,
                                  block_size=profile.block_size, inline=inline, ok=False, reason="incomplete"))
         return dict(state="tuning", message=f"Measuring {index + 1}/{count} · {profile.block_size} px · {bpc} bpc · {fps} fps")
+
+    @staticmethod
+    def _frames(k: int, inline: bool, extra: int) -> int:
+        data = math.ceil(k * ((100 + extra) / 100))
+        return data if inline else data + math.ceil(data / (HEADER_INTERVAL_FRAMES - 1))
+
+    def _confirmed_results(self) -> list[dict]:
+        """A missing or failed confirmation disqualifies the entire setting."""
+        groups = {}
+        for row in self.results:
+            key = row["index"]
+            if key in self._confirm:
+                key = (row["profile"], row["bpc"], row["fps"], row["inline"])
+            groups.setdefault(key, []).append(row)
+        results = []
+        for pair in groups.values():
+            row = pair[0].copy()
+            results.append(row)
+            if row["index"] not in self._confirm:
+                continue
+            if len(pair) != 2 or not all(item["ok"] for item in pair):
+                row.update(ok=False, reason="unconfirmed")
+                for metric in ("kbps", "estimated_kbps", "segments", "redundancy_pct"):
+                    row.pop(metric, None)
+                continue
+            # Reprice both passes at the larger margin before comparing
+            # throughputs. Rounding to whole frames matters at K=9 or 11.
+            extra = max(item["redundancy_pct"] for item in pair)
+            estimates = []
+            for item in pair:
+                k = self._verified[item["index"]].samples[0]["chunks"]
+                estimates.append(item["kbps"] * self._frames(k, item["inline"], 65)
+                                 / self._frames(k, item["inline"], extra))
+            row.update(redundancy_pct=extra, segments=sum(item["segments"] for item in pair),
+                       kbps=min(item["kbps"] for item in pair), estimated_kbps=round(min(estimates), 1))
+        return results
 
     def _finish(self, times: list) -> dict:
         for row in self.results:
@@ -150,19 +190,16 @@ class OfflineTuning:
                 continue
             k = store.samples[0]["chunks"]
 
-            def frame_count(percent: int) -> int:
-                data = math.ceil(k * ((100 + percent) / 100))
-                headers = 0 if row["inline"] else math.ceil(data / (HEADER_INTERVAL_FRAMES - 1))
-                return len(store.samples) * (data + headers)
-
-            frames = frame_count(65)
+            frames = len(store.samples) * self._frames(k, row["inline"], 65)
+            recommended = len(store.samples) * self._frames(k, row["inline"], extra)
             seconds = max(elapsed / 1000, frames / row["fps"])
             size = store.header.total_size - store.header.manifest_size
             rate = size / 1024 / seconds
             row.update(ok=True, reason="", redundancy_pct=extra, segments=len(store.samples),
-                       kbps=round(rate, 1), estimated_kbps=round(rate * frames / frame_count(extra), 1))
-        best = max((r for r in self.results if r["ok"]), key=lambda r: r["estimated_kbps"], default=None)
+                       kbps=round(rate, 1), estimated_kbps=round(rate * frames / recommended, 1))
+        results = self._confirmed_results()
+        best = max((r for r in results if r["ok"]), key=lambda r: r["estimated_kbps"], default=None)
         if best:
             best["selected"] = True
-        return dict(state="tuned", best=best, tuning_json=self.results,
+        return dict(state="tuned", best=best, tuning_json=results,
                     message="Measurement complete" if best else "No intact pass with enough margin.")

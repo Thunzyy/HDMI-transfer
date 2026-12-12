@@ -1245,6 +1245,15 @@ function fmtDuration(seconds) {
   return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
+// Recheck the highest-rate 1 px modes after the other grids. Each pass
+// has a fresh file and the same memory bound. No return link is needed.
+function offlineTrials(candidates) {
+  const top = Math.max(...candidates.map(c => c.fps));
+  const first = candidates.map(c =>
+    c.block_size === 1 && c.fps === top ? { ...c, confirm: true } : c);
+  return first.concat(first.filter(c => c.confirm).reverse());
+}
+
 // Keep the requested FPS and redundancy intact. Reduce only the amount of
 // test data when three seconds of frames take longer than three seconds.
 function validationBudget(seconds, probeSeconds) {
@@ -4198,7 +4207,7 @@ function tuningMeasurement(status, trial) {
 
   async function sendOfflineSweep(deadline) {
     config.detectedHz = await detectRefreshRate(24);
-    const candidates = tuningCandidates();
+    const candidates = offlineTrials(tuningCandidates());
     const count = candidates.length;
     const originalBlock = config.blockSize;
     const controlBlock = ["hd1", "hd2", "hd4", "hd6"].includes(config.profileName) ? 8 : originalBlock;
@@ -4246,7 +4255,7 @@ function tuningMeasurement(status, trial) {
         state.preflightFrames++;
       }
       let header, pace = 1;
-      for (const [index, { bpc, fps, profile, block_size: block }] of candidates.entries()) {
+      for (const [index, { bpc, fps, profile, block_size: block, confirm }] of candidates.entries()) {
         setSweepGrid(block);
         // Preserve time for every control marker and the final result.
         // On slower displays trim the next synthetic file, never its FPS
@@ -4273,7 +4282,7 @@ function tuningMeasurement(status, trial) {
           pending.push(read);
         }
         queuePart(0);
-        await marker(header, index, { bpc, fps, profile, hash, inline });
+        await marker(header, index, { bpc, fps, profile, hash, inline, confirm });
         setSweepGrid(block);
         const start = performance.now();
         for (let part = 0; part < plan.count; part++) {

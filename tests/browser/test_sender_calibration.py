@@ -531,7 +531,7 @@ TUNING_GRID = """
   Object.defineProperty(window.screen, 'height', {value:1080});
   // Skipping every other native frame only gives 30 Hz on a 60 Hz host.
   // Schedule each callback at the next virtual refresh, in real time.
-  const frameMs = 1000 / 30;
+  const frameMs = 1000 / (window.testRefreshHz || 30);
   window.requestAnimationFrame = cb => {
     const now = performance.now();
     const next = (Math.floor(now / frameMs) + 1) * frameMs;
@@ -543,6 +543,15 @@ TUNING_GRID = """
     draw.call(this, image, ...args);
     if (!window.grids || window.completedTrial || image.width !== 1920) return;
     const pixels = image.data;
+    if (window.markersOnly) {
+      // Control markers stay on the 8 px grid for at least 850 ms.
+      const now = performance.now();
+      if (now - window.lastMarker < 300) return;
+      for (let x = 1; x < 128; x++) {
+        if (x % 8 && pixels[4*x] !== pixels[4*x-4]) return;
+      }
+      window.lastMarker = now;
+    }
     // Derive cell width from the canvas itself. Binary control markers
     // always use 8 px, while trial data can use the denser grids.
     const colors = new Uint32Array(pixels.buffer);
@@ -708,14 +717,12 @@ def test_cancel_segment_tuning_restores_profile_and_selection(browser, tmp_path)
         browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)
 
 
-def test_offline_tune_1080p30_canvas_to_receiver_without_network(browser):
-    from hdmi_transfer.adapters.offline_tuning import OfflineTuning
-    from hdmi_transfer.core.protocols.xor_ops import warmup
-
+def open_offline_sweep(browser, *, markers_only=False):
     browser.set_window_size(1920, 1080)
     browser.get((ROOT / "sender.html").as_uri())
     browser.execute_script("localStorage.clear()")
-    injected = browser.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": TUNING_GRID + """
+    options = "window.testRefreshHz = 60; window.markersOnly = true;" if markers_only else ""
+    return browser.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": options + TUNING_GRID + """
       window.grids = [];
       window.calls = [];
       window.fetch = url => { window.calls.push(String(url)); throw Error("offline"); };
@@ -723,6 +730,13 @@ def test_offline_tune_1080p30_canvas_to_receiver_without_network(browser):
         document.documentElement.requestFullscreen = () => Promise.resolve();
       });
     """})
+
+
+def test_offline_tune_1080p30_canvas_to_receiver_without_network(browser):
+    from hdmi_transfer.adapters.offline_tuning import OfflineTuning
+    from hdmi_transfer.core.protocols.xor_ops import warmup
+
+    injected = open_offline_sweep(browser)
     try:
         browser.refresh()
         warmup()
@@ -805,5 +819,46 @@ def test_offline_tune_1080p30_canvas_to_receiver_without_network(browser):
         assert browser.find_element(By.ID, "blockSizeSelect").get_attribute("value") == "1"
         assert browser.find_element(By.ID, "fountainRedundancyInput").get_attribute("value") == "45"
         assert browser.execute_script("return window.calls") == []
+    finally:
+        browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)
+
+
+def test_offline_dense_sweep_repeats_full_rate_grids_with_new_files(browser):
+    """Read only control markers from a real sweep without stalling the dense sender."""
+    import json
+
+    from hdmi_transfer.adapters.offline_tuning import CONTROL_MAGIC, OfflineTuning
+    from hdmi_transfer.core.protocols.encoding import pixels_to_bytes
+    from hdmi_transfer.core.protocols.segmented import parse_frame_bytes
+
+    injected = open_offline_sweep(browser, markers_only=True)
+    try:
+        browser.refresh()
+        browser.execute_script("""
+          const bpc = document.getElementById("bpcSelect");
+          bpc.value = "5";
+          bpc.dispatchEvent(new Event("change"));
+        """)
+        click_ready(browser, "tuneBtn")
+        WebDriverWait(browser, 65).until(lambda d: d.find_element(By.ID, "tuningCode").is_displayed())
+        assert browser.execute_script("return window.calls") == []
+        sweep = OfflineTuning()
+        markers = {}
+        for block, encoded in browser.execute_script("return window.grids"):
+            if block != 8:
+                continue
+            bgr = np.frombuffer(base64.b64decode(encoded), np.uint8).reshape(135, 240, 3)
+            raw = pixels_to_bytes(bgr[..., ::-1], 1)
+            frame = parse_frame_bytes(raw, 0, magic=CONTROL_MAGIC)
+            if frame and frame.header and sweep.feed(bgr):
+                marker = json.loads(frame.header.name)
+                markers[marker["index"]] = marker
+        assert list(markers) == list(range(12))
+        assert len(markers[11]["elapsed"]) == 11
+        confirmed = [m for m in markers.values() if m.get("confirm")]
+        assert [(m["bpc"], m["fps"], m["profile"]) for m in confirmed] == [
+            (5, 60, "hd1"), (4, 60, "hd1"), (4, 60, "hd1"), (5, 60, "hd1"),
+        ]
+        assert len({m["hash"] for m in confirmed}) == 4
     finally:
         browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)
