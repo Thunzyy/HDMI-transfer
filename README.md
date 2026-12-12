@@ -27,7 +27,7 @@
 
 **Fastest verified transfer during development on SentitoPC → Elgato 4K X → PCFIXE**
 
-[106.00 MiB/s (111.15 MB/s) for a 1 GiB file](#measured-file-transfers) at native 1080p60. Reception took 9.66 seconds, or 13.62 seconds from Start including calibration. On 10 GiB files the same setup reached **82.22 MiB/s at 60 Hz** and **56.72 MiB/s at 30 Hz**.
+[130.06 MiB/s (136.38 MB/s) for a 10 GiB file](#measured-file-transfers) at native 1080p60, with **69.39 MiB/s at 30 Hz** on the same link. Both files arrived in one pass with 5 bpc, 1 px blocks and Reed-Solomon across 16 zones. The receiver verified all 321 segments and the final file hash in each run.
 
 The screenshots follow a 95 MiB example file. The receiver has saved the first of three segments and shows **Resume at segment 2** under **Partial transfers**.
 
@@ -203,7 +203,7 @@ The browser caps sending at the detected display refresh rate. Speed and Balance
 
 ### Measured file transfers
 
-**SentitoPC → Elgato 4K X → PCFIXE** used standalone Chrome and segmented Fountain without receiver feedback. The sending PC generated the test files. The receiver reconstructed each file over HDMI and its SHA-256 was independently checked on disk. Useful rate divides the source file size by receiver time, including any repeats. Time from Start also includes preparation and calibration.
+**SentitoPC → Elgato 4K X → PCFIXE** used standalone Chrome and segmented transfers without receiver feedback. The sending PC generated the test files. The receiver reconstructed each file over HDMI and its SHA-256 was independently checked on disk. Useful rate divides the source file size by receiver time, including any repeats. Time from Start also includes preparation and calibration.
 
 #### Manual 4 and 5 bpc at native 1920 × 1080
 
@@ -211,7 +211,32 @@ In **Send** or the standalone **sender.html**, set **Encoding**, **Redundancy (%
 
 All rows below use 1 px blocks. The 10 GiB source reads the same random 1 GiB file ten times. The 10 GiB destination is a single file verified on disk.
 
-**12 December 2026 · DirectShow capture.** On this link, start with `4-60-40-1` for native 1080p60 or `4-30-45-1` for native 1080p30. These settings gave the best 10 GiB results at each refresh rate. The HDMI signal was checked separately from the laptop display, which stayed at 60 Hz. Each row represents one complete transfer. All ten destination hashes matched. The first-pass counts use the captured frame sequence.
+#### Reed-Solomon over HDMI · 12 December 2026
+
+On the sender, select **Fountain** mode, **5 bpc**, and **1080p · 1 px**. Under **Advanced → Error correction**, choose **Reed-Solomon · 16 zones**. Set redundancy to **35%** and the frame rate to your HDMI refresh rate. Leave **GPU rendering** and **Align segments** off for this comparison. Match the grid and encoding on Receive. Use an updated receiver for either Reed-Solomon option. Older senders and existing Fountain transfers remain supported.
+
+| File | Sender code | Rendering | Receiver time | From Start | Useful rate |
+| --- | --- | --- | ---: | ---: | ---: |
+| 10 GiB | `5-60-35-1-z` | CPU | 78.73 s | 80.60 s | **130.06 MiB/s** |
+| 10 GiB | `5-30-35-1-z` | CPU | 147.58 s | 151.61 s | **69.39 MiB/s** |
+| 10 GiB | `4-60-30-1-r` | CPU | 92.82 s | 94.69 s | 110.32 MiB/s |
+| 1 GiB | `5-60-35-1-z` | CPU | 8.13 s | 11.99 s | 125.95 MiB/s |
+| 1 GiB | `5-60-35-1-r` | CPU | 13.59 s | 17.73 s | 75.35 MiB/s |
+| 1 GiB | `4-60-30-1-ra` | CPU | 8.55 s | 10.30 s | 119.77 MiB/s |
+| 1 GiB | `4-60-30-1-r` | CPU | 9.05 s | 13.32 s | 113.15 MiB/s |
+| 1 GiB | `4-60-30-1-z` | CPU | 9.08 s | 13.17 s | 112.78 MiB/s |
+| 1 GiB | `4-60-30-1-z` | WebGL2 | 9.01 s | 12.90 s | 113.65 MiB/s |
+| 1 GiB | `5-60-35-1-z` | WebGL2 | 15.83 s | 17.64 s | 64.69 MiB/s |
+
+Each row is one verified run with DirectShow and native receiver acceleration. The two 5 bpc runs on 10 GiB took one pass each. At 4 bpc, one segment needed a repair frame. The 5 bpc GPU run needed two more passes. Rates can change with frame loss, so test a large file on your own link before relying on a short calibration.
+
+The code ends in `r` for Reed-Solomon or `z` for its 16-zone variant. The latter keeps the intact parts of a partially corrupted image. An extra `a` enables **Align segments**, which reduces padding by fitting a whole number of frames into each segment. **For resume, keep the same alignment, grid and error correction** so the segment boundaries stay the same. The sender still needs only the first missing segment displayed by the receiver.
+
+At 4 bpc the encoder uses all 12 bits per pixel. At 1920 × 1080 that gives 3,110,400 bytes per frame before headers, checksums and redundancy. On three random images per channel layout, this link also reproduced all tested 13- and 14-bit RGB layouts. The 16- and 18-bit tests lost symbols. These were image tests only. The selectable file modes remain 1 through 5 bpc.
+
+#### Fountain baseline · 12 December 2026
+
+The HDMI signal was checked separately from the laptop display, which stayed at 60 Hz. Each row represents one complete transfer. All ten destination hashes matched. The first-pass counts use the captured frame sequence.
 
 | File | Encoding | HDMI output | Sender target | Redundancy | First pass | Receiver time | From Start | Useful rate |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -320,7 +345,7 @@ At 1080p and 30 Hz the standard Balanced sweep compares 4, 6 and 8 px blocks at 
 
 Choose **4 bpc** on the Balanced sender to test 1, 2 and 4 px alongside fallbacks. Choose **5 bpc** to compare 5 and 4 bpc at 1 px. Update both PCs before running a dense sweep. The sender now repeats the fastest 1 px trials at the end with fresh data, for up to 11 trials at 60 Hz. Both passes must verify. The receiver [replays one additional lost frame](docs/calibration.md#find-best-settings-tuning) at each observed position and increases redundancy if needed. It ranks the slower estimate of each pair using the fraction of frames received.
 
-Two 11-trial sweeps on SentitoPC at 60 Hz selected `4-60-40-1` in 40.54 and 40.78 seconds. An earlier sweep without the extra loss check picked `5-60-50-1` in 40.05 seconds. The [file transfers](#measured-file-transfers) favoured 4 bpc on both file sizes at 60 Hz. Check a multi-gigabyte file on your link before relying on the estimate. You can still set colour depth, frame rate, block size and redundancy manually in the app or **sender.html**.
+For a dense Reed-Solomon sweep, select 5 bpc, choose 1 px under **Advanced**, and set **Error correction** before clicking **Find best settings**. The receiver reads the selected code from the HDMI signal. A 39.75-second sweep at 60 Hz on SentitoPC recommended `4-60-30-1-z`. The [10 GiB file tests](#measured-file-transfers) reached a higher rate at `5-60-35-1-z`. You can still set colour depth, frame rate, block size, error correction and redundancy manually in the app or **sender.html**.
 
 In **Send** or **sender.html**, select **Fountain** and set **Redundancy (%)** below **Mode**. The default of **50%** schedules about 150 data frames per 100 source chunks in each full offline pass. The sender remembers the setting in that browser. **Estimated rate** accounts for the extra frames and the header format. Only the receiver can confirm successful reconstruction.
 
@@ -342,6 +367,10 @@ To compare settings on your own hardware, divide the verified file size by the r
 
 HDMI Transfer demonstrates a video-based file channel when a shared network is unavailable. For routine large-file transfers, a working Wi-Fi/Ethernet connection or suitable USB storage is generally a more practical choice.
 
+### Optional receiver acceleration
+
+The browser includes the Rust WebAssembly encoder in **sender.html** and can fall back to JavaScript. The receiver uses Numba when the optional native library is absent. To build both accelerators from source with Rust and Cargo available, run `rustup target add wasm32-unknown-unknown` followed by `python tools/build_codec.py` from the repository root. Restart the receiver after building. Run `python tools/benchmark_dense_codec.py` for byte-checked local timings.
+
 ## FAQ
 
 ### Can I transfer files with just an HDMI cable between two computers?
@@ -358,7 +387,7 @@ Video encoding and fountain codes are not encryption. Encrypt the file before se
 
 ### What throughput should I expect?
 
-The [measured transfers](#measured-file-transfers) range from 1.77 MiB/s on the 8 px grid at 3 bpc to 106.00 MiB/s on the 1 px grid at 4 bpc for a 1 GiB file. Your capture card, resolution, refresh rate and error rate determine which settings work.
+The [measured transfers](#measured-file-transfers) range from 1.77 MiB/s on the 8 px grid at 3 bpc to 130.06 MiB/s on the 1 px grid at 5 bpc for a 10 GiB file. Your capture card, resolution, refresh rate and error rate determine which settings work.
 
 ### Why is the preview black, or why does decoding fail?
 

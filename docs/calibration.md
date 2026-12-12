@@ -147,6 +147,21 @@ display both 60 and 30 fps are tested. A result such as `5-30-50-1`
 uses 5 bpc at 30 fps, 50% redundancy and 1 px blocks. Check a full file
 on your own HDMI path before relying on a higher colour depth.
 
+For 4 or 5 bpc at 1 or 2 px, **Advanced → Error correction** can select
+Reed-Solomon. Each full segment uses up to 64 source rows. Any K distinct,
+intact rows recover K source rows. The zoned variant adds a protected
+64-byte table of 16 CRC32 values and recovers each strip independently.
+Confirmation conservatively counts only fully intact images when checking
+one extra erasure. The segment SHA-256 must still match. A short repair
+pass sends one fresh row per segment before the next full pass.
+
+Codes such as `5-30-35-1-z` carry the selected codec over the offline
+workflow. Use `r` for ordinary Reed-Solomon and `z` for 16 zones.
+Append `a` to that letter to align full segments to the frame payload.
+This changes segment boundaries. Keep the same settings for resume.
+The code leaves the sender's GPU preference unchanged. A code without
+a suffix uses the original Fountain format.
+
 The offline sender repeats each full-rate 1 px setting at the end of
 the sweep, in reverse order. At 60 Hz this gives 10 trials with 4 bpc
 or 11 with 5 bpc enabled. Use a matching receiver for these longer
@@ -183,7 +198,9 @@ uses one byte per chunk for this projection.
 
 The receiver takes the larger requirement from the replay and the measured
 segments, adds ten percentage points, rounds up to a multiple of five and
-sets a minimum of 15%. For nine chunks, 50% schedules nine source
+sets a minimum based on the code. Reed-Solomon uses 35% for nine chunks,
+30% for eleven and 25% otherwise. Fountain starts at 15% for most sizes.
+For nine Fountain chunks, 50% schedules nine source
 frames and five parity frames, enough to recover any three losses.
 When a full segment has eleven chunks, the minimum
 is 40%. This schedules eleven source frames and five parity frames,
@@ -205,6 +222,37 @@ try **85%** in **Redundancy (%)** if short passes leave gaps. That sends
 frames in that group. At 80%, 20 frames recover any four losses.
 Both are manual settings outside the 65% sweep. Check a multi-gigabyte
 file on the actual HDMI path before choosing between speed and margin.
+
+### Dense capture and decoding measurements
+
+On 12 December 2026 the Elgato 4K X received a synthetic RGB444 image
+at 1920 × 1080 and 60 Hz. Comparing the final sample against all
+6,220,800 channel symbols gave the following results on PCFIXE.
+
+| Capture path | Incorrect channel symbols |
+| --- | ---: |
+| OpenCV DirectShow, device default | 0 |
+| GStreamer 1.26.9, mfvideosrc BGR | 0 |
+| OpenCV Media Foundation, device default | 2,764,690 |
+| FFmpeg DirectShow, default | 2,785,842 |
+
+The direct BGR24 request with FFmpeg and the BGRx request with
+GStreamer failed to negotiate. YUY2 and NV12 passed images with symbol
+errors in both tools. The GStreamer test checked a static pattern only.
+The [full-file measurements](../README.md#measured-file-transfers)
+used DirectShow. Other drivers can expose different capture formats.
+
+On a warm local run of `tools/benchmark_dense_codec.py`, multiply-XOR
+on a 3,110,341-byte row took 0.27 ms with AVX2, 1.38 ms with Numba and
+2.41 ms with scalar Rust. The 1080p pixel packer took 4.29 ms at 4 bpc
+and 6.62 ms at 5 bpc with Numba. Scalar Rust took 7.40 and 8.04 ms.
+These are medians of 15 iterations per kernel. The receiver uses the
+native library for Reed-Solomon only.
+
+Replaying a previous 10 GiB Fountain capture at the first 15 transmitted
+positions per 11-chunk segment recovered 318 of 320 full segments with
+Fountain and 320 with Reed-Solomon. This comparison fixes the arrival
+pattern. A live run can receive a different set of frames.
 
 ### Connected diagnostics
 
