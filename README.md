@@ -27,7 +27,7 @@
 
 **Fastest verified transfer during development on SentitoPC → Elgato 4K X → PCFIXE**
 
-[130.06 MiB/s (136.38 MB/s) for a 10 GiB file](#measured-file-transfers) at native 1080p60, with **80.83 MiB/s at 30 Hz** on the same link. Both files arrived in one pass with 5 bpc, 1 px blocks and Reed-Solomon across 16 zones. The receiver verified all 321 segments and the final file hash in each run.
+[157.78 MiB/s (165.45 MB/s) for a 10 GiB file](#measured-file-transfers) at native 1080p60, with **89.00 MiB/s at 30 Hz** on the same link. Both used 5 bpc, 1 px blocks and 16-zone Reed-Solomon with aligned segments interleaved in pairs. Both verified all 346 segments and the file SHA-256 in one pass. A second 60 Hz run needed a repair and averaged 116.85 MiB/s.
 
 The screenshots follow a 95 MiB example file. The receiver has saved the first of three segments and shows **Resume at segment 2** under **Partial transfers**.
 
@@ -222,11 +222,38 @@ For a single file of at least 64 MiB with a one-segment manifest, the receiver r
 
 The receiver sizes its queue of decoded frames from available memory when capture starts. To set the payload budget manually, set `HDMI_TRANSFER_QUEUE_MIB` to a whole number from 32 to 1024 before launching the receiver. This controls the frame queue only.
 
-The hardware measurements below predate interleaving and incremental file verification. A separate local 10 GiB storage test on PCFIXE measured 5.7 ms to finalize after incremental verification and 8.20 s for an independent SHA-256 readback. The incremental reads took place during writes. These timings do not measure end-to-end HDMI throughput.
+A separate local 10 GiB storage test on PCFIXE measured 5.7 ms to finalize after incremental verification and 8.20 s for an independent SHA-256 readback. The incremental reads took place during writes. These timings do not measure end-to-end HDMI throughput.
 
 #### Reed-Solomon over HDMI · 12 December 2026
 
-On the sender, select **Fountain** mode, **5 bpc**, and **1080p · 1 px**. Under **Advanced → Error correction**, choose **Reed-Solomon · 16 zones**. For this hardware, start with **35% at 60 Hz** or **20% at 30 Hz**. Match the frame rate to the HDMI refresh rate. Leave **GPU rendering** and **Align segments** off for this comparison. Match the grid and encoding on Receive. Use an updated receiver for either Reed-Solomon option. Older senders and existing Fountain transfers remain supported.
+On **Send** or in **sender.html**, select **Fountain**, **5 bpc** and **1080p · 1 px**. Under **Advanced**, choose **Reed-Solomon · 16 zones**. Match the grid and encoding on **Receive**. These measurements used the standalone sender with CPU rendering, DirectShow capture and native decoding. The laptop display stayed at 60 Hz while the HDMI output ran at the indicated rate.
+
+To try the fastest 10 GiB runs on this setup, open **Receiver code** and apply `5-60-35-1-zai2` for 60 Hz or `5-30-20-1-zai2` for 30 Hz. Both codes enable **Align segments** and set **Interleaving** to **2 segments**. Match the frame rate to the HDMI signal. Use an updated receiver for either Reed-Solomon option. Older senders and existing Fountain transfers remain supported.
+
+| File | Sender code | Recovery | Receiver time | From Start | Useful rate |
+| --- | --- | --- | ---: | ---: | ---: |
+| 10 GiB | `5-60-35-1-zai2` | One pass | 64.90 s | 66.69 s | **157.78 MiB/s** |
+| 10 GiB | `5-60-35-1-zai2` (repeat) | Short repair | 87.63 s | 89.52 s | 116.85 MiB/s |
+| 10 GiB | `5-60-40-1-zai2` | Full pass restarted | 132.97 s | 134.85 s | 77.01 MiB/s |
+| 10 GiB | `5-60-35-1-z` | Full pass restarted | 116.72 s | 118.50 s | 87.73 MiB/s |
+| 10 GiB | `5-30-20-1-zai2` | One pass | 115.06 s | 116.99 s | **89.00 MiB/s** |
+| 10 GiB | `5-30-20-1-z` | One pass | 117.88 s | 119.59 s | 86.87 MiB/s |
+| 1 GiB | `5-60-35-1-zai2` | One pass | 6.40 s | 8.14 s | 160.00 MiB/s |
+| 1 GiB | `5-60-35-1-za` | One pass | 6.49 s | 8.28 s | 157.78 MiB/s |
+| 1 GiB | `5-60-35-1-z` | One pass | 7.14 s | 11.22 s | 143.42 MiB/s |
+| 1 GiB | `5-60-25-1-z` | One pass | 6.61 s | 8.39 s | 154.92 MiB/s |
+| 1 GiB | `5-60-25-1-zi4` | One pass | 6.72 s | 8.73 s | 152.38 MiB/s |
+| 1 GiB | `5-60-25-1-zi8` | One pass | 6.79 s | 9.42 s | 150.81 MiB/s |
+| 1 GiB | `5-30-20-1-zai2` | One pass | 11.52 s | 13.43 s | 88.89 MiB/s |
+| 1 GiB | `5-30-20-1-z` | One pass | 11.74 s | 15.63 s | 87.22 MiB/s |
+
+Each row represents one transfer with incremental verification. In the fastest 10 GiB run, the receiver read back the file during capture and took 4.92 ms to finalize it after writing the last segment. On the repeat, one zone of segment 151 was short of a frame. A short repair recovered it.
+
+With interleaving and alignment off at 35%, segments 52 and 93 were incomplete. Segment 93 needed two more frames and the short repair supplied only one, so another full pass started. The 40% run needed repairs for 19 segments between 40 and 83. Losses varied between trials, so the results do not isolate the effect of redundancy.
+
+In a separate 1 GiB recovery test we deliberately skipped segment 5 of 33. We entered the receiver's repair code in the offline sender. The receiver saw only segment 5 after restart and the file passed an independent SHA-256 check.
+
+#### Earlier runs before incremental verification · 12 December 2026
 
 | File | Sender code | Rendering | Receiver time | From Start | Useful rate |
 | --- | --- | --- | ---: | ---: | ---: |
@@ -372,7 +399,9 @@ At 1080p and 30 Hz the standard Balanced sweep compares 4, 6 and 8 px blocks at 
 
 Choose **4 bpc** on the Balanced sender to test 1, 2 and 4 px alongside fallbacks. Choose **5 bpc** to compare 5 and 4 bpc at 1 px. Update both PCs before running a dense sweep. The sender now repeats the fastest 1 px trials at the end with fresh data, for up to 11 trials at 60 Hz with Fountain or 15 with Reed-Solomon. The extra pairs test 14-bit RGB and aligned segments interleaved in groups of two. Both passes must verify. The receiver [replays one additional lost frame](docs/calibration.md#find-best-settings-tuning) at each observed position and increases redundancy if needed. It ranks the slower estimate of each pair using the fraction of frames received.
 
-For a dense Reed-Solomon sweep, select 5 bpc, choose 1 px under **Advanced**, and set **Error correction** before clicking **Find best settings**. The receiver reads the selected code from the HDMI signal. On SentitoPC an initial 41.32-second sweep selected `5-60-25-1-zm`. After two [10 GiB file tests](#measured-file-transfers) needed another full pass, we raised the 60 Hz RGB545 minimum to 35% for ten source frames. A new 41.30-second sweep selected `5-60-35-1-zm`, which delivered 121.44 MiB/s on 10 GiB. At 30 Hz, a confirmed 16-zone setup can use 20% if both passes have two spare intact frames per replayed segment. You can still set colour depth, frame rate, block size, error correction and redundancy manually in the app or **sender.html**.
+For a dense Reed-Solomon sweep, select 5 bpc, choose 1 px under **Advanced**, and set **Error correction** before clicking **Find best settings**. The receiver reads the selected code from the HDMI signal. On SentitoPC, the 15-trial sweep took 42.83 seconds and selected `5-60-35-1-z`. The aligned, two-segment profile did not pass both calibration trials. In one trial the receiver saw only seven of the eight distinct frames needed for a segment. Check the result on a large file before relying on its estimated rate.
+
+In earlier tests, an initial 41.32-second sweep selected `5-60-25-1-zm`. After two [10 GiB file tests](#measured-file-transfers) needed another full pass, we raised the 60 Hz RGB545 minimum to 35% for ten source frames. A new 41.30-second sweep selected `5-60-35-1-zm`, which delivered 121.44 MiB/s on 10 GiB. At 30 Hz, a confirmed 16-zone setup can use 20% if both passes have two spare intact frames per replayed segment. You can still set colour depth, frame rate, block size, error correction and redundancy manually in the app or **sender.html**.
 
 In **Send** or **sender.html**, select **Fountain** and set **Redundancy (%)** below **Mode**. The default of **50%** schedules about 150 data frames per 100 source chunks in each full offline pass. The sender remembers the setting in that browser. **Estimated rate** accounts for the extra frames and the header format. Only the receiver can confirm successful reconstruction.
 
@@ -414,7 +443,7 @@ Video encoding and fountain codes are not encryption. Encrypt the file before se
 
 ### What throughput should I expect?
 
-The [measured transfers](#measured-file-transfers) range from 1.77 MiB/s on the 8 px grid at 3 bpc to 130.06 MiB/s on the 1 px grid at 5 bpc for a 10 GiB file. Your capture card, resolution, refresh rate and error rate determine which settings work.
+The [measured transfers](#measured-file-transfers) range from 1.77 MiB/s on the 8 px grid at 3 bpc to 157.78 MiB/s on the 1 px grid at 5 bpc for a 10 GiB file. Your capture card, resolution, refresh rate and error rate determine which settings work.
 
 ### Why is the preview black, or why does decoding fail?
 
