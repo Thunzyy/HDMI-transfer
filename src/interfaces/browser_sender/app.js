@@ -98,19 +98,18 @@
   }
 
   // ── Refresh rate detection ─────────────
-  function detectRefreshRate() {
+  function detectRefreshRate(sampleCount = 90) {
     return new Promise((resolve) => {
       const samples = []; let lastTime = 0, frameCount = 0;
       function measure(ts) {
         if (lastTime > 0) samples.push(ts - lastTime);
         lastTime = ts; frameCount++;
-        if (frameCount < 90) requestAnimationFrame(measure);
+        if (frameCount < sampleCount) requestAnimationFrame(measure);
         else {
           const valid = samples.slice(5).sort((a, b) => a - b);
           const median = valid[Math.floor(valid.length / 2)];
           const hz = Math.round(1000 / median);
-          const common = [30,60,75,90,100,120,144,165,180,240,360];
-          resolve(common.reduce((b, r) => Math.abs(r - hz) < Math.abs(b - hz) ? r : b));
+          resolve(Math.min(360, Math.max(1, hz)));
         }
       }
       requestAnimationFrame(measure);
@@ -124,8 +123,8 @@
     for (let j = 0; j < 8; j++) c = (c & 1) ? ((c >>> 1) ^ 0xEDB88320) : (c >>> 1);
     CRC32_TABLE[i] = c >>> 0;
   }
-  function crc32(bytes) {
-    let crc = 0xFFFFFFFF;
+  function crc32(bytes, previous = 0) {
+    let crc = previous ^ 0xFFFFFFFF;
     for (let i = 0; i < bytes.length; i++) crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
     return (crc ^ 0xFFFFFFFF) >>> 0;
   }
@@ -367,6 +366,7 @@
   const APP_SETTINGS_KEY = "hdmi_transfer_settings";
   const STORAGE_KEY = "hdmi_transfer_sender_settings";
   function saveSettings() {
+    if (state.tuning) return;
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify({
       settingsVersion: 2,
       protocol: config.protocol, bpc: config.bpc,
@@ -1161,7 +1161,9 @@
     const payloadSize = segPayloadSize();
     const { K, chunks } = segmentChunks(wrapped, payloadSize);
     const target = segmentTarget(K);
+    const frame = new Uint8Array(config.bytesPerFrame);
     return {
+      frame, payload: frame.subarray(SEG_DATA_HEADER_LEN),
       index, K, chunks, payloadSize, wrappedLength: wrapped.length,
       sent: 0, target, pos: 0, pass, seed: segmentFirstSeed(pass, target),
     };
@@ -1257,6 +1259,16 @@
   }
 
   function onSegmentTargetReached(seg) {
+    if (state.trial) {
+      // Exactly one pass. No HTTP retries, extra seeds or resume hints.
+      if (state.segPos + 1 < state.segQueue.length) advanceSegment();
+      else {
+        state.seg = null;
+        state.phase = "wait_complete";
+        void finishSegmentTrial(state.runId, state.transfer.hex);
+      }
+      return;
+    }
     try { localStorage.setItem(LAST_SEGMENT_KEY + state.transfer.hex, String(seg.index + 1)); } catch {}
     if (state.segLinked) void confirmSegment(state.runId, state.segPos, seg);
     else advanceSegment();
@@ -1362,7 +1374,7 @@
       frameBytes = buildSegmentedDataFrame(config.bytesPerFrame, {
         transferId: t.id, segmentIndex: seg.index, segmentCount: t.segmentCount,
         segmentSize: t.segmentSize, seed: seg.seed, K: seg.K,
-      }, buildSegmentedDroplet(seg.chunks, seg.seed));
+      }, buildSegmentedDroplet(seg.chunks, seg.seed, seg.payload), seg.frame);
       seg.seed = ((seg.seed + 1) >>> 0) || 1;
       seg.sent += 1;
     }
@@ -1518,9 +1530,9 @@
     state.running = true; state.seed = 1; state.frame = 0;
     state.calibrateOnly = calibrateOnly;
     state.trial = options.trial === true;
-    state.segmented = !calibrateOnly && !state.trial && isSegmentedLoaded();
+    state.segmented = !calibrateOnly && isSegmentedLoaded();
     // A saved PC profile alone must never enable network feedback for file resume.
-    state.segLinked = state.segmented ? runtimeOptions.receiverApi : isReceiverApiEnabled();
+    state.segLinked = state.trial || (state.segmented ? runtimeOptions.receiverApi : isReceiverApiEnabled());
     state.segQueue = []; state.segPos = 0; state.seg = null; state.nextSegPromise = null;
     state.segPasses = new Map();
     state.segHeaderOnly = false;
@@ -1632,7 +1644,8 @@
       if (state.segmented) {
         // Linked: ask the receiver what it already has, after calibration so the
         // negotiated encoding is the one in use.
-        const queue = await planSegmentQueue(receiverConnected);
+        const queue = state.trial ? offlineSegmentQueue(state.transfer.segmentCount, 1)
+          : await planSegmentQueue(receiverConnected);
         if (!state.running || state.runId !== runId) return;
         // An empty linked queue: the receiver knows the transfer and has every
         // segment, but has not finished it yet. Send header frames until it does.
@@ -1660,7 +1673,7 @@
         void awaitReceiverFinalize(runId);
       } else if (state.segmented) activateSegment(runId);
       if (!state.raf) renderLoop(0);
-      if (receiverConnected) watchReceiverCalibration(runId);
+      if (receiverConnected && !state.trial) watchReceiverCalibration(runId);
     };
     const enterFullscreen = !hasFullscreenViewport()
       && typeof document.documentElement.requestFullscreen === "function";
@@ -1730,6 +1743,7 @@
         profile: PROFILES[config.profileName] ? config.profileName : runtimeOptions.senderPc.profile,
         mode: config.protocol, bpc: config.bpc, preflight: true,
         trial, calibrate_only: calibrateOnly,
+        trial_transfer_id: trial && state.segmented ? state.transfer.hex : undefined,
       }),
     });
     if (!response.ok) {
@@ -1804,7 +1818,7 @@
     const runDone = state.runDone;
     state.runDone = null;
     state.trial = false;
-    if (runDone) runDone({ started: true, statusText, warningText });
+    if (runDone) runDone({ started: true, statusText, warningText, measurement: options.measurement });
     if (shouldSaveHistory && !state.tuning) {
       saveHistory({
         type: "sent", filename: state.fileName, size: state.fileSize,
@@ -2126,6 +2140,9 @@
         && !state.segLinked && state.offlineConfirmationReady) {
       e.preventDefault();
       state.offlineCalibrationConfirmed = true;
+    } else if (state.tuning && (e.key === "Escape" || e.key === " ")) {
+      e.preventDefault();
+      cancelTuning();
     } else if (e.key === "Escape") { e.preventDefault(); if (state.running) stopSending(); }
     else if (e.key === " " && e.target === document.body) {
       e.preventDefault();
@@ -2135,6 +2152,10 @@
   });
 
   document.addEventListener("fullscreenchange", () => {
+    if (state.tuning && !document.fullscreenElement) {
+      cancelTuning();
+      return;
+    }
     if (!state.running) return;
     if (document.fullscreenElement) return;
     // Keep streaming if fullscreen is lost (focus changes can trigger this).
@@ -2251,19 +2272,21 @@
     if (!pc) return "";
     const fps = pc.fps ? `${pc.fps} fps` : "profile rate";
     if (!pc.tuned_at) return `${pc.bpc} bpc · ${fps} · not measured yet`;
-    return `${pc.bpc} bpc · ${fps} · ${fmtRate(pc.tuned_kbps)}`;
+    const extra = Number.isInteger(pc.redundancy_pct) ? ` · ${pc.redundancy_pct}%` : "";
+    return `${pc.bpc} bpc · ${fps}${extra} · ${fmtRate(pc.tuned_kbps)}`;
   }
 
   function renderTuneResults(results, bestKey) {
     tuneResults.innerHTML = "";
     (results || []).forEach((r) => {
       const li = document.createElement("li");
-      const key = `${r.bpc}/${r.fps}`;
-      li.className = r.ok ? (key === bestKey ? "best" : "") : "fail";
+      const key = tuneKey(r);
+      li.className = r.ok ? (!r.probe && key === bestKey ? "best" : "") : "fail";
       const name = document.createElement("span");
-      name.textContent = `${r.bpc} bpc · ${r.fps} fps`;
+      const extra = Number.isInteger(r.redundancy_pct) ? ` · ${r.redundancy_pct}%` : "";
+      name.textContent = `${r.bpc} bpc · ${r.fps} fps${extra}`;
       const value = document.createElement("span");
-      value.textContent = r.ok ? fmtRate(r.kbps) : (r.skipped ? "skipped" : (r.reason || "failed"));
+      value.textContent = r.ok ? (r.probe ? "Probe · " : "") + fmtRate(r.kbps) : (r.skipped ? "skipped" : (r.reason || "failed"));
       li.append(name, value);
       tuneResults.appendChild(li);
     });
@@ -2273,8 +2296,8 @@
     const pc = runtimeOptions.senderPc;
     senderPcInfo.textContent = describeSenderPc(pc);
     if (!state.tuning) {
-      const best = pc && pc.tuned_at ? `${pc.bpc}/${pc.fps}` : "";
       const results = pc && Array.isArray(pc.tuning_json) ? pc.tuning_json : [];
+      const best = pc && pc.tuned_at ? tuneKey(results.find(r => r.selected) || pc) : "";
       renderTuneResults(results, best);
       tuneDetails.hidden = results.length === 0;
     }
@@ -2305,6 +2328,9 @@
       if (PROFILES[settings.profile]) setControl(profileSelect, settings.profile);
       setControl(protocolSelect, settings.mode === "sequential" ? "sequential" : "fountain");
       setControl(bpcSelect, settings.bpc);
+      if (Number.isInteger(settings.redundancy_pct)) {
+        setControl(fountainRedundancyInput, settings.redundancy_pct);
+      }
       if (settings.fps) {
         setControl(fpsModeSelect, "manual");
         setControl(manualFpsInput, settings.fps);
@@ -2399,7 +2425,7 @@
         body: JSON.stringify({
           name, device_name: card ? card.name : null, device_index: card ? card.index : null,
           profile: PROFILES[config.profileName] ? config.profileName : "balanced",
-          mode: config.protocol, bpc: config.bpc,
+          mode: config.protocol, bpc: config.bpc, redundancy_pct: redundancyPercent(),
         }),
       });
       senderPcs.push(created);
@@ -2417,12 +2443,12 @@
     const pc = runtimeOptions.senderPc;
     if (!pc || applyingSenderPc || state.tuning || state.running) return;
     window.clearTimeout(senderPcSaveTimer);
+    const changes = {
+      mode: config.protocol, bpc: config.bpc, redundancy_pct: redundancyPercent(),
+      fps: config.fpsMode === "manual" ? config.manualFps : null,
+    };
+    if (PROFILES[config.profileName]) changes.profile = config.profileName;
     senderPcSaveTimer = window.setTimeout(async () => {
-      const changes = {
-        mode: config.protocol, bpc: config.bpc,
-        fps: config.fpsMode === "manual" ? config.manualFps : null,
-      };
-      if (PROFILES[config.profileName]) changes.profile = config.profileName;
       try {
         const updated = await senderPcRequest(`/api/sender-profiles/${pc.id}`, {
           method: "PUT", body: JSON.stringify(changes),
@@ -2439,12 +2465,13 @@
   // The highest rate worth trying: the display's refresh rate, capped by the profile.
   function topTuningFps() {
     const profile = PROFILES[config.profileName] || PROFILES.balanced;
-    return Math.max(10, Math.min(config.detectedHz || 60, profile.targetFps));
+    return Math.min(config.detectedHz || 60, profile.targetFps);
   }
 
   function tuningCandidates() {
     const top = topTuningFps();
-    const rates = [...new Set([top, Math.round(top / 2)])].filter((fps) => fps >= 10);
+    const rates = [top];
+    if (top >= 20) rates.push(Math.floor(top / 2));
     const candidates = [];
     [3, 2, 1].forEach((bpc) => rates.forEach((fps) => candidates.push({
       bpc, fps, ceilingKbps: (bytesPerFrameForBpc(bpc) * fps) / 1024,
@@ -2472,8 +2499,7 @@
 
   async function runTrial(candidate) {
     applySenderPcSettings(runtimeOptions.senderPc, { mode: "fountain", bpc: candidate.bpc, fps: candidate.fps });
-    // About three seconds of frames at the ideal rate: long enough to measure,
-    // short enough to keep the whole sweep near a minute.
+    // The separate "Send a test file" action remains a short compatibility check.
     const size = Math.max(256 * 1024, Math.min(4 * 1024 * 1024,
       Math.round(bytesPerFrameForBpc(candidate.bpc) * candidate.fps * 3)));
     await applyLoadedBytes(randomPayload(size), `tuning-${candidate.bpc}bpc-${candidate.fps}fps.bin`);
@@ -2497,6 +2523,8 @@
   async function trialSession(work) {
     state.tuning = true;
     const previousSelection = state.selection;
+    const previousSegment = startSegmentInput.value;
+    const loaded = isSegmentedLoaded() ? { stream: state.stream, transfer: state.transfer } : null;
     const previous = !previousSelection && state.rawBytes ? { raw: state.rawBytes, name: state.fileName } : null;
     state.selection = null;
     state.loadToken += 1;
@@ -2512,7 +2540,7 @@
         // Let the browser's fullscreen notice clear before the first pattern.
         if (document.fullscreenElement) await sleep(PREFLIGHT_FULLSCREEN_SETTLE_MS);
       }
-      await work();
+      if (state.tuning) await work();
     } catch (caught) {
       console.error("Sender PC trial failed", caught);
       error = caught;
@@ -2520,34 +2548,181 @@
     const cancelled = !state.tuning;
     state.tuning = false;
     config.fountainAutoStop = previousAutoStop;
+    resetPayloadState();
+    applySenderPcSettings(runtimeOptions.senderPc);
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-    if (previousSelection) await loadSelection(previousSelection);
+    if (loaded && previousSelection) {
+      state.selection = previousSelection;
+      applySegmentedStream(loaded.stream, loaded.transfer, !previousSelection.single);
+      startSegmentInput.value = previousSegment;
+      updateStartSegmentUi();
+    } else if (previousSelection) await loadSelection(previousSelection);
     else if (previous) await applyLoadedBytes(previous.raw, previous.name);
     else clearLoadedFile();
     return { cancelled, error };
   }
 
+  function redundancyPercent() {
+    return Math.max(0, Math.round(config.fountainRedundancy * 100) - 100);
+  }
+
+  function tuneKey(r) {
+    return `${r.bpc}/${r.fps}/${r.redundancy_pct ?? ""}`;
+  }
+
+  function cancelTuning() {
+    state.tuning = false;
+    if (state.running) stopSending({ saveHistory: false, statusText: "Tuning stopped" });
+  }
+
+  // Hold the final image for at least one display interval. Only the exact
+  // trial may confirm it. Never send more droplets to make a budget pass.
+  async function finishSegmentTrial(runId, hex) {
+    const elapsedMs = performance.now() - state.startTime + 1000 / getEffectiveFps();
+    const until = performance.now() + 1800;
+    await sleep(Math.ceil(1000 / getEffectiveFps()));
+    while (state.running && state.runId === runId) {
+      let status;
+      try { status = await getReceiverStatus(); } catch {}
+      if (!state.running || state.runId !== runId) return;
+      if (status?.state === "complete" && status.transfer_id === hex) {
+        stopSending({ saveHistory: false, statusText: "Measured", measurement: { status, elapsedMs } });
+        return;
+      }
+      if (performance.now() >= until || status?.active === false) {
+        stopSending({ saveHistory: false, statusText: "Incomplete pass" });
+        return;
+      }
+      await sleep(120);
+    }
+  }
+
+  async function measurePass(candidate, seconds, probe, deadline) {
+    const { bpc, fps, redundancy_pct: extra } = candidate;
+    const result = { bpc, fps, redundancy_pct: extra, probe, ok: false };
+    resetPayloadState();
+    applySenderPcSettings(runtimeOptions.senderPc, { mode: "fountain", bpc, fps, redundancy_pct: extra });
+    const payload = segPayloadSize();
+    const plan = tuningPlan(payload, fps, seconds, extra, probe);
+    const path = "tuning.bin";
+    const manifestSize = buildStreamManifest([{ path, file: new Blob() }]).manifestSize;
+    const size = plan.count * plan.segmentSize - manifestSize;
+    const bytes = randomPayload(size);
+    const hash = Array.from(await computeSHA256(bytes), (v) => v.toString(16).padStart(2, "0")).join("");
+    const stream = buildStreamManifest([{ path, file: new File([bytes], path) }]);
+    const transfer = await planSegmentedTransfer(stream, payload, plan.segmentSize);
+    const hex = transfer.hex;
+    if (!state.tuning || performance.now() >= deadline) return { ...result, reason: "stopped" };
+    applySegmentedStream(stream, transfer, false);
+    const timer = setTimeout(() => {
+      if (state.trial && state.transfer === transfer) {
+        stopSending({ saveHistory: false, statusText: "Timed out" });
+      }
+    }, Math.max(0, deadline - performance.now()));
+    try {
+      const outcome = await startSending({ trial: true });
+      const { status, elapsedMs } = outcome.measurement || {};
+      const sample = status && tuningMeasurement(status, { hex, hash, size, plan, bpc, fps, elapsedMs, payload });
+      if (!sample) return { ...result, reason: outcome.measurement ? "unverified" : outcome.statusText || "failed" };
+      return { ...result, ...sample, ok: true };
+    } finally {
+      clearTimeout(timer);
+      // A late request may release only this exact trial, never a normal run.
+      await senderPcRequest("/api/receive/trial/end", {
+        method: "POST", body: JSON.stringify({ trial_transfer_id: hex }),
+        signal: AbortSignal.timeout(1200),
+      }).catch(() => {});
+    }
+  }
+
   async function findBestSettings() {
     const pc = runtimeOptions.senderPc;
     if (!pc || state.running || state.tuning) return;
+    if (!Number.isInteger(pc.redundancy_pct)) {
+      senderPcInfo.textContent = "Restart the updated receiver and reload Send to measure redundancy.";
+      return;
+    }
     const results = [];
     let best = null;
+    const start = performance.now();
+    const deadline = start + 58000;
     const { cancelled, error } = await trialSession(async () => {
-      for (const candidate of tuningCandidates()) {
-        if (!state.tuning) break;
-        if (best && candidate.ceilingKbps <= best.kbps) {
-          results.push({ bpc: candidate.bpc, fps: candidate.fps, ok: false, skipped: true });
-          continue;
-        }
-        senderPcInfo.textContent = `Testing ${candidate.bpc} bpc at ${candidate.fps} fps...`;
+      const remaining = () => (deadline - performance.now()) / 1000;
+      // Measure on the fullscreen display, which may have changed since load.
+      config.detectedHz = await detectRefreshRate(24);
+      const shortlist = [];
+      const measure = async (item, seconds, probe, until) => {
+        senderPcInfo.textContent = `${probe ? "Measuring" : "Verifying"} ${item.bpc} bpc · ${item.fps} fps · ${item.redundancy_pct}%`;
         tuneDetails.hidden = false;
         tuneDetails.open = true;
-        renderTuneResults([...results, { bpc: candidate.bpc, fps: candidate.fps, ok: false, reason: "testing" }], "");
-        const { ceilingKbps, ...result } = await runTrial(candidate);
+        const result = await measurePass(item, seconds, probe, until);
         results.push(result);
-        if (result.ok && (!best || result.kbps > best.kbps)) best = result;
-        renderTuneResults(results, best ? `${best.bpc}/${best.fps}` : "");
+        renderTuneResults(results, best ? tuneKey(best) : "");
+        return result;
+      };
+
+      // Short probes measure the cost of losses. Reserve the bulk of the
+      // minute for consecutive segments on the most promising paths.
+      for (const { bpc, fps, ceilingKbps } of tuningCandidates()) {
+        if (!state.tuning) return;
+        if (remaining() < 36 || (shortlist.length && ceilingKbps <= shortlist[0].estimate)) {
+          results.push({ bpc, fps, ok: false, skipped: true });
+          continue;
+        }
+        const probe = await measure({ bpc, fps, redundancy_pct: 75 }, 3, true,
+          Math.min(start + 25500, performance.now() + 10500));
+        if (!probe.ok) continue;
+        // One missed image on a short probe can move the estimated loss
+        // by several points. Reserve two more frame slots until a longer
+        // pass confirms the lower budget.
+        const uncertainty = 200 / probe.sample_frames;
+        const extra = Math.max(probe.recommended,
+          5 * Math.ceil((10 + probe.loss_pct + uncertainty) / 5));
+        const estimate = probe.kbps * 175 / (100 + extra);
+        shortlist.push({ bpc, fps, redundancy_pct: extra, estimate });
+        shortlist.sort((a, b) => b.estimate - a.estimate);
       }
+
+      if (!shortlist.length || !state.tuning) return;
+      // Use two sustained passes when two paths are competitive. Otherwise
+      // give the leader a longer run and reserve time to refine its margin.
+      const leader = shortlist[0];
+      const rival = shortlist[1];
+      const close = rival && rival.estimate >= leader.estimate * 0.9;
+      const validate = async (setup, seconds) => {
+        const sample = await measure(setup, seconds, false, deadline);
+        if (sample.ok && sample.recommended > sample.redundancy_pct) {
+          Object.assign(sample, { ok: false, reason: "low margin" });
+        }
+        if (sample.ok && (!best || sample.kbps > best.kbps)) best = sample;
+        return sample;
+      };
+      const firstSeconds = close ? (remaining() - 7) / 2 : Math.min(32, remaining() - 17);
+      const first = await validate(leader, Math.max(10, firstSeconds));
+      if (!state.tuning) return;
+      if (remaining() >= 12) {
+        let next;
+        if (!first.ok) {
+          // A shorter retry uses smaller matrices with more variable
+          // overhead. Do not retry right at the previous measured limit.
+          const extra = Math.max((first.recommended || 45) + 5, leader.redundancy_pct + 15);
+          const safer = { ...leader, redundancy_pct: extra };
+          const estimate = leader.estimate * (100 + leader.redundancy_pct) / (100 + extra);
+          next = rival && rival.estimate > estimate ? rival : safer;
+        } else if (rival && (close || rival.estimate > first.kbps)) {
+          next = rival;
+        } else if (first.recommended < leader.redundancy_pct) {
+          next = { ...leader, redundancy_pct: first.recommended };
+        } else if (performance.now() - start < 30000) {
+          next = leader;
+        }
+        if (next) {
+          const second = await validate(next, remaining() - 4);
+          if (next === leader && !second.ok) best = null;
+        }
+      }
+      if (performance.now() - start < 30000) best = null;
+      if (best) best.selected = true;
     });
     await finishTuning(pc, results, best, cancelled, error);
   }
@@ -2572,7 +2747,7 @@
   }
 
   async function finishTuning(pc, results, best, cancelled, error = null) {
-    if (cancelled || !best) {
+    if (cancelled || error || !best) {
       applySenderPcSettings(runtimeOptions.senderPc || pc);
       refreshSenderPcUi();
       renderTuneResults(results, "");
@@ -2580,7 +2755,7 @@
         ? `Tuning failed: ${error.message || error}. The saved settings did not change.`
         : cancelled
         ? "Tuning stopped. The saved settings did not change."
-        : "No setting delivered an intact test file. Check the HDMI link and the receiver, then try again.";
+        : "No reliable setting confirmed. Check the HDMI signal and try again.";
       setSettingsEnabled(true);
       return;
     }
@@ -2588,7 +2763,7 @@
       const updated = await senderPcRequest(`/api/sender-profiles/${pc.id}`, {
         method: "PUT",
         body: JSON.stringify({
-          mode: "fountain", bpc: best.bpc, fps: best.fps,
+          mode: "fountain", bpc: best.bpc, fps: best.fps, redundancy_pct: best.redundancy_pct,
           tuned_at: Date.now() / 1000, tuned_kbps: best.kbps, tuning_json: results,
         }),
       });
@@ -2622,13 +2797,12 @@
   tuneBtn.addEventListener("click", () => {
     tuneBtn.classList.remove("primary");
     if (state.tuning) {
-      state.tuning = false;
-      if (state.running) stopSending({ saveHistory: false, statusText: "Tuning stopped" });
+      cancelTuning();
       return;
     }
     findBestSettings();
   });
-  [bpcSelect, protocolSelect, profileSelect, fpsModeSelect, manualFpsInput]
+  [bpcSelect, protocolSelect, profileSelect, fpsModeSelect, manualFpsInput, fountainRedundancyInput]
     .forEach((el) => el.addEventListener("change", scheduleSenderPcSave));
 
   // ── Init ───────────────────────────────
@@ -2676,6 +2850,7 @@
   loadSenderPcs(urlOptions);
 
   detectRefreshRate().then((hz) => {
+    if (state.tuning) return;
     config.detectedHz = hz;
     hudFps.textContent = getEffectiveFps();
     headerFps.textContent = getEffectiveFps();

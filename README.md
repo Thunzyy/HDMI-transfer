@@ -185,6 +185,8 @@ Actual useful-file throughput is lower because of Fountain redundancy, frame los
 
 ### Tuning a 30 Hz display
 
+With a temporary connection to the receiver, open **Send**, choose **Sender PC** and click **Find best settings**. The [30–60 second measurement](docs/calibration.md#find-best-settings-tuning) checks encoding, fps and redundancy on the fullscreen display. It verifies consecutive segments and the file SHA-256 before saving a result. For HDMI-only operation, enter the same values in **sender.html**. The percentage is a sender setting.
+
 In **Send** or **sender.html**, select **Fountain** and set **Redundancy (%)** below **Mode**. The default of **50%** schedules about 150 data frames per 100 source chunks in each offline pass. The sender remembers the setting in that browser. **Estimated rate** accounts for the extra frames and periodic segment headers. Only the receiver can confirm successful reconstruction.
 
 At 1080p, 30 fps and 2 bpc, full 32 MiB segments take about 70 seconds at 50%, 66 seconds at 40% and 63 seconds at 35%. These are first-pass estimates. Start at 50% and reduce in steps of five percentage points. Check several large transfers with different files for missing segments and verify the output hashes. Leave a margin above the lowest reliable setting. A second pass can cost more time than a lower percentage saves.

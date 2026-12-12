@@ -57,3 +57,50 @@ function fmtDuration(seconds) {
   const mm = String(m).padStart(2, "0"), ss = String(s).padStart(2, "0");
   return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }
+
+// Size synthetic files by frame time, not bytes. Two or more equal segments
+// exercise the transition while keeping the sender's working set bounded.
+function tuningPlan(payload, fps, seconds, redundancy, probe) {
+  const ratio = 1 + redundancy / 100;
+  const maxK = Math.ceil((SEG_DEFAULT_SEGMENT_SIZE + SEG_WRAP_PREFIX_LEN) / payload);
+  const frames = fps * seconds * (1 - 1 / SEG_HEADER_INTERVAL_FRAMES);
+  const count = probe ? 1 : Math.min(8, Math.max(2, Math.ceil(frames / (ratio * maxK))));
+  const chunks = Math.max(1, Math.min(maxK, Math.floor(frames / (ratio * count))));
+  const segmentSize = Math.min(SEG_DEFAULT_SEGMENT_SIZE, chunks * payload - SEG_WRAP_PREFIX_LEN);
+  return { count, segmentSize, chunks, target: Math.ceil(chunks * ratio) };
+}
+
+// Charge every frame in the offline pass, including the redundant tail.
+// An early receiver acknowledgement must never inflate the measured rate.
+function tuningMeasurement(status, trial) {
+  const { hex, hash, size, plan, bpc, fps, elapsedMs, payload } = trial;
+  const samples = status.trial_segments;
+  if (status.trial !== true || status.state !== "complete" || status.transfer_id !== hex
+      || status.sha256_ok !== true || status.sha256 !== hash || status.size !== size
+      || status.transfer_bpc !== bpc || !Array.isArray(samples) || samples.length !== plan.count
+      || !Number.isFinite(elapsedMs) || elapsedMs <= 0) return null;
+  let peak = 0, loss = 0;
+  for (const { chunks, unique, last_seed: last } of samples) {
+    if (chunks !== plan.chunks || !Number.isInteger(unique) || !Number.isInteger(last)
+        || unique < chunks || last < unique || last > plan.target) return null;
+    peak = Math.max(peak, last / chunks);
+    loss = Math.max(loss, 1 - unique / last);
+  }
+  // Require headroom on both real samples and the full-size decoder replay.
+  // Round up to five points, leaving ten points above the worst requirement.
+  const large = status.trial_projection;
+  const largeK = Math.ceil((SEG_DEFAULT_SEGMENT_SIZE + SEG_WRAP_PREFIX_LEN) / payload);
+  if (large?.chunks !== largeK || !Number.isInteger(large.last_seed)
+      || large.last_seed < largeK || large.last_seed > 2 * largeK) return null;
+  peak = Math.max(peak, large.last_seed / largeK);
+  const required = (peak - 1) * 100;
+  const recommended = Math.max(15, Math.ceil((required + 10 - 1e-8) / 5) * 5);
+  const headers = Math.ceil(plan.target / (SEG_HEADER_INTERVAL_FRAMES - 1));
+  const seconds = Math.max(elapsedMs / 1000, plan.count * (plan.target + headers) / fps,
+    Number(status.duration_s) || 0);
+  const kbps = Math.round(size / 1024 / seconds * 10) / 10;
+  if (!(kbps > 0)) return null;
+  return { kbps, recommended, sample_frames: plan.chunks, projected_frames: large.last_seed,
+    loss_pct: Math.round(loss * 1000) / 10,
+    seconds: Math.round(seconds * 10) / 10, segments: plan.count, bytes: size };
+}

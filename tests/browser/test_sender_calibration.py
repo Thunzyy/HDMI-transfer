@@ -349,69 +349,35 @@ def test_calibrate_without_file_adopts_the_receiver_encoding(browser, tmp_path):
 
 
 def test_find_best_settings_measures_candidates_and_saves_the_fastest(browser):
-    """Tuning against a fake receiver: 2 bpc is fastest, slower ceilings are skipped."""
-    browser.set_window_size(1920, 1080)
-    browser.get((ROOT / "sender.html").as_uri()
-                + "?debugTitle=1&receiverApi=1&apiBaseUrl=http://127.0.0.1:59999")
-    browser.execute_script("localStorage.clear(); localStorage.setItem('hdmi_transfer_sender_pc_id', '7')")
-    # The fake receiver must exist before the page loads its sender PCs.
-    injected = browser.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": """
-      window.tuning = {starts: [], puts: []};
-      const pc = {id: 7, name: 'Lab PC', profile: 'balanced', mode: 'fountain', bpc: 1,
-                  fps: null, tuned_at: null, tuned_kbps: null, tuning_json: null};
-      const rate = {3: 900, 2: 1000, 1: 500};
-      let rx = {active: false, preflight_required: false, preflight_state: 'inactive'};
-      const reply = (body, ok = true) => ({ok, status: ok ? 200 : 400, json: async () => body});
-      window.fetch = async (url, options = {}) => {
-        const path = new URL(url).pathname;
-        if (path === '/api/sender-profiles') return reply({profiles: [pc], active_profile_id: null});
-        if (path === '/api/sender-profiles/7') {
-          const body = JSON.parse(options.body);
-          window.tuning.puts.push(body);
-          Object.assign(pc, body);
-          return reply(pc);
-        }
-        if (path === '/api/receive/start') {
-          const body = JSON.parse(options.body);
-          window.tuning.starts.push(body);
-          rx = {active: true, preflight_required: true, preflight_state: 'waiting',
-                state: 'preflight_wait', sender_profile_id: 7};
-          setTimeout(() => Object.assign(rx, {preflight_state: 'ok', transfer_bpc: body.bpc}), 400);
-          setTimeout(() => { rx = {active: false, state: 'complete', sha256_ok: true, trial: true,
-            preflight_required: true, preflight_state: 'ok', transfer_bpc: body.bpc,
-            speed_kbps: rate[body.bpc]}; }, 1500);
-          return reply({status: 'started'});
-        }
-        if (path === '/api/receive/status') return reply(rx);
-        return reply({}, false);
-      };
-      document.addEventListener('DOMContentLoaded', () => {
-        document.documentElement.requestFullscreen = () => Promise.resolve();
-      });
-    """})
-    browser.refresh()
-    wait = WebDriverWait(browser, 90)
-    wait.until(lambda d: d.execute_script(
-        "return !document.getElementById('senderPcOptions').hidden"
-        " && document.getElementById('senderPcSelect').value === '7'"))
-    click_ready(browser, "tuneBtn")
-    wait.until(lambda d: d.execute_script("return window.tuning.puts.length") == 1)
-
-    starts = browser.execute_script("return window.tuning.starts")
-    put = browser.execute_script("return window.tuning.puts[0]")
-    assert all(s["trial"] is True and s["profile_id"] == 7 for s in starts)
-    assert starts[0]["bpc"] == 3  # highest ceiling first
-    assert (put["bpc"], put["tuned_kbps"], put["mode"]) == (2, 1000, "fountain")
-    assert put["fps"] == starts[0]["fps"] if "fps" in starts[0] else put["fps"] > 0
-    measured = [r for r in put["tuning_json"] if r["ok"]]
-    skipped = [r for r in put["tuning_json"] if r.get("skipped")]
-    assert {r["bpc"] for r in measured} <= {2, 3} and skipped
-    wait.until(lambda d: d.execute_script("return document.getElementById('tuneBtn').textContent")
-               == "Find best settings")
-    assert browser.execute_script("return document.getElementById('bpcSelect').value") == "2"
-    summary = browser.execute_script("return document.getElementById('senderPcInfo').textContent")
-    assert summary.startswith("2 bpc") and summary.endswith("1000 KB/s")
-    browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)
+    """3 bpc loses too many frames. Only save the verified 2 bpc pass."""
+    injected = open_sender_with(browser, "pc=7")
+    try:
+        wait = WebDriverWait(browser, 12)
+        wait.until(lambda d: d.execute_script("return document.getElementById('senderPcSelect').value") == "7")
+        click_ready(browser, "tuneBtn")
+        put = decode_tuning_frames(browser, fail_three=True)
+        starts = browser.execute_script("return window.tuning.starts")
+        assert all(s["trial"] is True and s["profile_id"] == 7 for s in starts)
+        assert starts[0]["bpc"] == 3
+        assert put["bpc"] == 2 and put["mode"] == "fountain"
+        assert put["fps"] <= 30
+        assert 0 < put["tuned_kbps"] < 720
+        measured = [r for r in put["tuning_json"] if r["ok"]]
+        skipped = [r for r in put["tuning_json"] if r.get("skipped")]
+        assert {r["bpc"] for r in measured} <= {2, 3} and skipped
+        assert any(not r["ok"] and r["bpc"] == 3 for r in put["tuning_json"])
+        winner, = [r for r in measured if r.get("selected")]
+        assert not winner["probe"] and winner["segments"] >= 2
+        assert winner["recommended"] <= put["redundancy_pct"] == winner["redundancy_pct"]
+        assert winner["kbps"] == put["tuned_kbps"]
+        wait.until(lambda d: d.execute_script("return document.getElementById('tuneBtn').textContent")
+                   == "Find best settings")
+        assert browser.execute_script("return document.getElementById('bpcSelect').value") == "2"
+        assert int(browser.find_element(By.ID, "fountainRedundancyInput").get_attribute("value")) == put["redundancy_pct"]
+        summary = browser.execute_script("return document.getElementById('senderPcInfo').textContent")
+        assert summary.startswith("2 bpc") and summary.endswith(f"{int(put['tuned_kbps'] + 0.5)} KB/s")
+    finally:
+        browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)
 
 
 def test_saved_calibration_sends_data_at_once_without_the_pattern(browser, tmp_path):
@@ -465,9 +431,9 @@ def test_saved_calibration_sends_data_at_once_without_the_pattern(browser, tmp_p
 URL_RECEIVER = """
   window.tuning = {starts: [], puts: []};
   const pcs = {
-    7: {id: 7, name: 'Lab PC', profile: 'balanced', mode: 'fountain', bpc: 1, fps: 30,
+    7: {id: 7, name: 'Lab PC', profile: 'balanced', mode: 'fountain', bpc: 1, fps: 30, redundancy_pct: 50,
         tuned_at: null, tuned_kbps: null, tuning_json: null},
-    9: {id: 9, name: 'Desk PC', profile: 'balanced', mode: 'fountain', bpc: 2, fps: null,
+    9: {id: 9, name: 'Desk PC', profile: 'balanced', mode: 'fountain', bpc: 2, fps: null, redundancy_pct: 50,
         tuned_at: null, tuned_kbps: null, tuning_json: null},
   };
   const rate = {3: 900, 2: 1000, 1: 500};
@@ -486,15 +452,18 @@ URL_RECEIVER = """
     if (path === '/api/receive/start') {
       const body = JSON.parse(options.body);
       window.tuning.starts.push(body);
+      window.completedTrial = null;
+      window.grids = [];
       rx = {active: true, preflight_required: true, preflight_state: 'waiting',
             state: 'preflight_wait', sender_profile_id: body.profile_id};
       setTimeout(() => Object.assign(rx, {preflight_state: 'ok', transfer_bpc: body.bpc}), 400);
-      setTimeout(() => { rx = {active: false, state: 'complete', sha256_ok: true, trial: true,
+      if (!body.trial_transfer_id) setTimeout(() => { rx = {active: false, state: 'complete', sha256_ok: true, trial: true,
         preflight_required: true, preflight_state: 'ok', transfer_bpc: body.bpc,
         speed_kbps: rate[body.bpc]}; }, 1500);
       return reply({status: 'started'});
     }
-    if (path === '/api/receive/status') return reply(rx);
+    if (path === '/api/receive/status') return reply(window.completedTrial || rx);
+    if (path === '/api/receive/trial/end') return reply({status: 'released'});
     return reply({}, false);
   };
   document.addEventListener('DOMContentLoaded', () => {
@@ -503,11 +472,85 @@ URL_RECEIVER = """
 """
 
 
+# Sample the centres of the actual rendered cells. A virtual 30 Hz display
+# keeps the test independent of the desktop refresh rate.
+TUNING_GRID = """
+  const tick = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = cb => tick(() => tick(cb));
+  const draw = CanvasRenderingContext2D.prototype.putImageData;
+  CanvasRenderingContext2D.prototype.putImageData = function(image, ...args) {
+    draw.call(this, image, ...args);
+    if (!window.grids || window.completedTrial || image.width !== 1920) return;
+    const pixels = image.data;
+    const rows = [];
+    for (let y = 4; y < 1080; y += 8) {
+      const row = [];
+      for (let x = 4; x < 1920; x += 8) {
+        const pos = (y * 1920 + x) * 4;
+        row.push(pixels[pos+2], pixels[pos+1], pixels[pos]);
+      }
+      rows.push(String.fromCharCode(...row));
+    }
+    window.grids.push(btoa(rows.join('')));
+  };
+"""
+
+
+def decode_tuning_frames(browser, *, fail_three=False):
+    """Synthetic video link. Only transport and preflight are stubbed."""
+    import time
+    from hdmi_transfer.adapters.receive_worker import ReceiverWorker
+    from hdmi_transfer.core.protocols.xor_ops import warmup
+
+    started = time.monotonic()
+    warmup()
+    current_id = None
+    while time.monotonic() - started < 65:
+        trial, grids, put, tuning = browser.execute_script("""
+          return [window.tuning.starts.at(-1), window.grids?.splice(0, 10) || [],
+            window.tuning.puts[0], document.getElementById('tuneBtn').textContent];
+        """)
+        if put:
+            assert 29 <= time.monotonic() - started < 63
+            return put
+        if tuning == "Find best settings":
+            break
+        if not trial or not grids:
+            time.sleep(0.06)
+            continue
+        tid = trial["trial_transfer_id"]
+        if tid != current_id:
+            current_id = tid
+            profile = replace(PROFILES["balanced"], bits_per_channel=trial["bpc"])
+            worker = ReceiverWorker(device=0, profile=profile, trial=True, trial_transfer_id=tid)
+            session = worker._new_fountain_session()
+            proto = get_protocol("segmented", profile=profile)
+        for encoded in grids:
+            grid = np.frombuffer(base64.b64decode(encoded), np.uint8).reshape(135, 240, 3)
+            result = proto.decode_frame(grid)
+            if not result.is_valid:
+                continue
+            frame = result.segmented
+            if fail_three and trial["bpc"] == 3 and frame.data and frame.data.seed % 2:
+                continue
+            if not worker._trial_segments.observe(frame):
+                continue
+            for event in session.feed_frame_result("segmented", result):
+                if event.kind == "complete":
+                    data = worker._finish_file(dict(event.data), None)
+                    data.update(transfer_bpc=trial["bpc"], state="complete", active=True)
+                    browser.execute_script("window.completedTrial = arguments[0]", data)
+    pytest.fail(str(browser.execute_script("""
+      return [window.tuning.starts, document.getElementById('senderPcInfo').textContent,
+        document.getElementById('tuneResults').textContent];
+    """)))
+
+
 def open_sender_with(browser, query):
     browser.set_window_size(1920, 1080)
     browser.get((ROOT / "sender.html").as_uri() + "?debugTitle=1")
     browser.execute_script("localStorage.clear()")
-    injected = browser.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": URL_RECEIVER})
+    injected = browser.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": URL_RECEIVER + (TUNING_GRID if "trial=1" not in query else "")})
     browser.get((ROOT / "sender.html").as_uri()
                 + "?debugTitle=1&receiverApi=1&apiBaseUrl=http://127.0.0.1:59999&" + query)
     return injected
@@ -527,7 +570,8 @@ def test_url_pc_and_tune_prepare_tuning_that_starts_on_click(browser):
         assert browser.execute_script("""const b = document.getElementById('tuneBtn');
           return b.classList.contains('primary') && document.activeElement === b""") is True
         click_ready(browser, "tuneBtn")
-        wait.until(lambda d: d.execute_script("return window.tuning.puts.length") == 1)
+        put = decode_tuning_frames(browser)
+        assert put["bpc"] == 3 and put["fps"] <= 30
         starts = browser.execute_script("return window.tuning.starts")
         assert starts and all(s["profile_id"] == 9 and s["trial"] is True for s in starts)
         assert "primary" not in browser.find_element(By.ID, "tuneBtn").get_attribute("class")
@@ -568,5 +612,26 @@ def test_url_unknown_pc_starts_nothing(browser):
             "return document.getElementById('senderPcSelect').value") == "7")
         time.sleep(2)
         assert browser.execute_script("return window.tuning.starts") == []
+    finally:
+        browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)
+
+
+def test_cancel_segment_tuning_restores_profile_and_selection(browser, tmp_path):
+    injected = open_sender_with(browser, "pc=7")
+    try:
+        wait = WebDriverWait(browser, 12)
+        wait.until(lambda d: d.execute_script("return document.getElementById('senderPcSelect').value") == "7")
+        payload = tmp_path / "restore.bin"
+        payload.write_bytes(b"restore me")
+        browser.find_element(By.ID, "fileInput").send_keys(str(payload))
+        wait.until(lambda d: d.execute_script("return window.__senderDebug().transfer"))
+        transfer = browser.execute_script("return window.__senderDebug().transfer.hex")
+        click_ready(browser, "tuneBtn")
+        wait.until(lambda d: d.execute_script("return window.tuning.starts.length") > 0)
+        stop(browser)
+        wait.until(lambda d: d.execute_script("return window.__senderDebug().transfer?.hex") == transfer)
+        assert not browser.execute_script("return window.tuning.puts")
+        assert browser.find_element(By.ID, "bpcSelect").get_attribute("value") == "1"
+        assert browser.find_element(By.ID, "fountainRedundancyInput").get_attribute("value") == "50"
     finally:
         browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)

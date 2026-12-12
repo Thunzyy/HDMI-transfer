@@ -223,3 +223,52 @@ def test_read_stream_range_beyond_4_gib_slices_exact_bounds() -> None:
     ]
     assert got["length"] == seg and got["split"] == a_end - start and got["lastA"] == 1
     assert got["tail"] == [2] * 7
+
+
+def test_tuning_requires_intact_full_pass_and_headroom() -> None:
+    result = _run_node_snippet((SENDER / "segmented_sender.js").read_text(encoding="utf-8") + """
+      const plan = tuningPlan(24267, 30, 20, 35, false);
+      const n = plan.chunks;
+      const trial = {hex: '1234', hash: 'sha', size: plan.segmentSize * plan.count - 34,
+        bpc: 2, fps: 30, payload: 24267, elapsedMs: 20000, plan};
+      const status = {trial: true, transfer_id: trial.hex, sha256_ok: true, sha256: trial.hash,
+        size: trial.size, state: 'complete', transfer_bpc: 2, duration_s: 9,
+        trial_segments: [{chunks:n, unique:n, last_seed:n}, {chunks:n, unique:n, last_seed:n+4}],
+        trial_projection: {chunks:1383, last_seed:1659}};
+      const checks = [{trial:false}, {transfer_id:'other'}, {sha256:'other'}, {sha256_ok:false},
+        {size:42}, {transfer_bpc:3}, {trial_projection:null}, {trial_segments:[]},
+        {trial_segments:status.trial_segments.map(s => ({...s, last_seed:plan.target+1}))}];
+      process.stdout.write(JSON.stringify({
+        result: tuningMeasurement(status, trial),
+        invalid: checks.map(change => tuningMeasurement({...status, ...change}, trial)),
+      }));
+    """)
+    assert all(value is None for value in result["invalid"])
+    assert result["result"]["recommended"] == 30
+    assert result["result"]["segments"] == 2
+    assert result["result"]["seconds"] >= 20
+    assert 500 < result["result"]["kbps"] < 530
+
+
+def test_reused_unaligned_droplets_match_bytewise_xor() -> None:
+    assert _run_node_snippet("""
+      for (const size of [1, 2, 3, 5, 512, 12117, 24267, 36417]) {
+        const input = Uint8Array.from({length: 37 * size}, (_, i) => (i * 43 + (i >> 8)) % 256);
+        const {chunks} = segmentChunks(input, size);
+        const frame = new Uint8Array(SEG_DATA_HEADER_LEN + size);
+        const scratch = frame.subarray(SEG_DATA_HEADER_LEN);
+        for (let seed = 1; seed <= 30; seed++) {
+          const ref = new Uint8Array(size);
+          for (const idx of segmentsChooseIndices(seed, chunks.length)) {
+            for (let i=0; i<size; i++) ref[i] ^= chunks[idx][i];
+          }
+          const meta = {transferId:1, segmentIndex:0, segmentCount:1,
+                        segmentSize:input.length, seed, K:chunks.length};
+          const actual = buildSegmentedDataFrame(frame.length, meta,
+            buildSegmentedDroplet(chunks, seed, scratch), frame);
+          const expected = buildSegmentedDataFrame(frame.length, meta, ref);
+          if (actual !== frame || actual.some((b,i) => b !== expected[i])) throw Error(size);
+        }
+      }
+      process.stdout.write("true");
+    """)

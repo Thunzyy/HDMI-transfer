@@ -204,8 +204,9 @@ final location: on Windows, deep folders need `LongPathsEnabled`.
   of that history entry, so frames with its `transfer_id` are accepted again.
   Returns `{"ok": true}`, or 404 for an unknown entry.
 
-The receiver still decodes Sequential and Fountain v1/v2. "Find best settings"
-trials and preflight keep using v2/Sequential.
+The receiver still decodes Sequential and Fountain v1/v2. Preflight uses
+Sequential. The quick test file uses v2. **Find best settings** runs v3
+trials with an in-memory sink scoped to the requested transfer ID.
 
 ## Sender PCs and auto receive
 
@@ -228,7 +229,11 @@ working without profiles.
 - **Find best settings** (browser sender, `tuneBtn` in `app.js`): sends several
   `trial` payloads that the receiver decodes and checks but neither saves nor
   records in history, then writes the best setup into the profile (`bpc`,
-  `fps`, `tuned_at`, `tuned_kbps`, `tuning_json`).
+  `fps`, `redundancy_pct`, `tuned_at`, `tuned_kbps`, `tuning_json`). The sender
+  posts `trial_transfer_id` with `trial: true` to `/api/receive/start`. Each
+  verified segment records the last seed and unique droplet count. The
+  receiver also projects recovery on a 32 MiB segment. A scoped
+  `POST /api/receive/trial/end` releases only the matching trial worker.
 - **Auto receive** (`application/auto_receive.AutoReceiveSupervisor`): a daemon
   thread started by `create_app` (not when `runtime=False`). Every 0.5 s, if the
   switch is on, a profile is active and no worker runs, it arms a worker with
@@ -313,6 +318,7 @@ erDiagram
         INTEGER bpc "1-3"
         INTEGER preview_quality
         INTEGER fps
+        INTEGER redundancy_pct
         REAL tuned_at
         REAL tuned_kbps
         TEXT tuning_json

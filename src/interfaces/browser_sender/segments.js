@@ -169,25 +169,34 @@ function segmentsChooseIndices(seed, K) {
   return indices;
 }
 
-function buildSegmentedDroplet(chunks, seed) {
-  const payload = new Uint8Array(chunks[0].length);
+function buildSegmentedDroplet(chunks, seed, payload = new Uint8Array(chunks[0].length)) {
+  // Payload offsets are not word-aligned. DataView still lets us combine
+  // four bytes per XOR without changing the chunk layout on the wire.
+  const out = new DataView(payload.buffer, payload.byteOffset, payload.length);
+  let first = true;
   for (const idx of segmentsChooseIndices(seed, chunks.length)) {
     const chunk = chunks[idx];
-    for (let i = 0; i < payload.length; i++) payload[i] ^= chunk[i];
+    if (first) {
+      payload.set(chunk);
+      first = false;
+      continue;
+    }
+    const input = new DataView(chunk.buffer, chunk.byteOffset, chunk.length);
+    let i = 0;
+    for (; i + 4 <= payload.length; i += 4) {
+      out.setUint32(i, out.getUint32(i, true) ^ input.getUint32(i, true), true);
+    }
+    for (; i < payload.length; i++) payload[i] ^= chunk[i];
   }
   return payload;
 }
 
 function segmentsFrameCrc(pre, tail) {
-  const joined = new Uint8Array(pre.length + tail.length);
-  joined.set(pre, 0);
-  joined.set(tail, pre.length);
-  return crc32(joined);
+  return crc32(tail, crc32(pre));
 }
 
-function buildSegmentedDataFrame(frameSize, meta, payload) {
+function buildSegmentedDataFrame(frameSize, meta, payload, frame = new Uint8Array(frameSize)) {
   if (SEG_DATA_HEADER_LEN + payload.length > frameSize) throw new Error("frame too small for payload");
-  const frame = new Uint8Array(frameSize);
   const view = new DataView(frame.buffer);
   view.setUint16(0, SEGMENTED_MAGIC, false);
   view.setUint8(2, SEG_KIND_DATA);
@@ -198,7 +207,7 @@ function buildSegmentedDataFrame(frameSize, meta, payload) {
   view.setUint32(23, meta.seed, false);
   view.setUint16(27, meta.K, false);
   view.setUint32(SEG_DATA_HEADER_PRE_CRC, segmentsFrameCrc(frame.subarray(0, SEG_DATA_HEADER_PRE_CRC), payload), false);
-  frame.set(payload, SEG_DATA_HEADER_LEN);
+  if (frame.buffer !== payload.buffer) frame.set(payload, SEG_DATA_HEADER_LEN);
   return frame;
 }
 

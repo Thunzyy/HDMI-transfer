@@ -97,29 +97,42 @@ phase explicitly. Video-file reception keeps its existing playback path.
 
 ## Find best settings (tuning)
 
-Each sender PC can measure its own best settings once, so later files go out
-directly with them:
+1. In **Settings → Sender PCs**, add the PC and choose its capture card.
+2. On that PC, open the receiver's **Send** page and select the PC. Move the
+   browser onto the HDMI display you will use.
+3. Click **Find best settings**. Allow **30–60 seconds** in fullscreen. Escape
+   cancels the run. A failed or cancelled run keeps the previous profile.
+4. Read the encoding, frame rate, redundancy and useful speed in **Sender PC**.
+   **Last measurement** separates the short probes from the verified passes.
 
-1. In Settings, add the PC under **Sender PCs** with its capture card.
-2. On that PC, open **Send** from the receiver's address
-   (`http://<receiver>:5000/sender`, shown in the receiver's startup banner) and
-   pick the PC under **This PC**. The page is now connected to the receiver.
-3. Click **Find best settings**. The page goes fullscreen and sends a short
-   random test file once per candidate: 3, 2 and 1 bpc, at the display rate and
-   half of it, fastest ceiling first. The receiver decodes each one, checks its
-   SHA-256 and reports the measured speed. The test files are neither saved nor
-   added to the history.
-4. The fastest candidate that arrived intact becomes the PC's settings (encoding,
-   frame rate, Fountain), with the date, the speed and every result. Candidates
-   whose ceiling cannot beat the best measured speed are skipped, so a sweep
-   takes about a minute.
+The sender checks the fullscreen refresh rate and caps it at the selected
+profile's limit. Short probes at up to 3 bpc and at full or half cadence
+rank the viable combinations. Each probe uses 75% extra frames so the
+receiver can measure how many were needed. A probe alone cannot win.
 
-After that, **Start** on that PC is enough: the page arms the receiver for this
-PC (no Start, Calibrate or Enter on the receiver), the receiver reuses the
-saved geometry, and the file goes out with the tuned settings. Tuning needs the
-HTTP link: a `sender.html` file opened offline cannot tune, because HDMI alone
-carries nothing back.
+The receiver replays the worst observed loss pattern with the Fountain
+chunk count of a full 32 MiB segment, using one byte per chunk to test
+recoverability. The replay estimates redundancy only. The sender takes the
+larger requirement from that replay and the actual segments, adds ten
+percentage points and rounds up to a multiple of five, with a 15% minimum.
+The manual setting still defaults to 50% on a new PC.
 
+A sustained pass sends at least two consecutive segments at the proposed
+setting. Every segment has a fixed frame budget, just as on an offline
+transfer. The receiver checks the segments and the sender compares the
+reconstructed file SHA-256 with its own. The useful rate counts the whole
+pass, including headers and the redundant tail. If time permits, the sender
+checks a competing path or refines the redundancy. Only a verified pass
+with enough margin can replace the profile. Test files stay out of the
+output directory and history.
+
+The automatic measurement needs a temporary HTTP return path. For HDMI-only
+transfers, copy the selected profile, encoding, fps and percentage to the
+standalone sender. Keep the receiver on the matching profile and encoding.
+Use several large files to confirm that the link stays reliable over time.
+The sweep cannot predict long signal interruptions or NAS read stalls.
+
+Earlier short-file results, before segmented tuning, are included for context.
 Measured on SENTITOPC → Elgato 4K X → PCFIXE (Balanced, 1080p60): 3 bpc reached
 1.14 MB/s and 2 bpc 1.25 MB/s, so 2 bpc at 60 fps was kept. A 6 MiB file then
 arrived intact in 4.7 s at 1.30 MB/s with no manual step. These are single
@@ -134,7 +147,7 @@ browser translation, whose prompt would cover part of the pattern.
 
 When several PCs send to the same receiver (for example a work PC and a
 personal PC), create one **sender PC** per machine in Settings. A sender PC
-keeps its capture device, profile, mode, encoding, frame rate and tuning
+keeps its capture device, profile, mode, encoding, frame rate, redundancy and tuning
 result, and its own calibration. The settings under **Without a sender PC**
 only apply when no sender PC is selected. Pick it in the Receive sidebar; changing a setting there saves
 it to that PC.
