@@ -164,6 +164,8 @@ def test_full_transfer_emits_complete_with_store_result():
     assert c["save_path"] == "/out/data.bin"
     assert c["is_folder"] is False and c["file_count"] == 1
     assert c["transfer_id"] == f"{enc.header.transfer_id:016x}"
+    assert c["percent"] == 100 and c["segments_done"] == c["segment_count"] == 4
+    assert c["decoded_indices"] == [0, 1, 2, 3] and c["next_missing_segment"] is None
     assert "duration_s" in c and "speed_mbps" in c
     assert "file_content" not in c
 

@@ -202,10 +202,6 @@ class SegmentedReceive:
 
         events = [ReceiveEvent(kind="status", data={
             "state": "receiving",
-            "message": (
-                f"Receiving {header.name}: segment "
-                f"{len(partial.done)} / {header.segment_count} done"
-            ),
             **self._summary(partial),
         })]
         for key in [k for k in self._held if k[0] == tid]:
@@ -325,13 +321,15 @@ class SegmentedReceive:
     # -- events ---------------------------------------------------------
     def _summary(self, partial: PartialTransferPort) -> dict[str, object]:
         h = partial.header
+        done = len(partial.done)
         return {
+            "message": f"Receiving {h.name}: segment {done} / {h.segment_count} done",
             "protocol": "segmented",
             "transfer_id": _hex(h.transfer_id),
             "name": h.name,
             "total_size": h.total_size,
             "segment_count": h.segment_count,
-            "segments_done": len(partial.done),
+            "segments_done": done,
             "next_missing_segment": partial.next_missing(),
         }
 
@@ -367,6 +365,10 @@ class SegmentedReceive:
         except Exception as exc:  # noqa: BLE001
             return [self._fail(tid, partial.header.name, exc)]
         self._ignore(tid)
+        # Completion can precede the next progress tick, or occur on restart
+        # without any progress event. Publish a full snapshot after finalize.
+        header = partial.header
+        count = header.segment_count
         duration = (
             max(0.0, time.monotonic() - self._started_at)
             if self._started_at is not None else 0.0
@@ -376,6 +378,17 @@ class SegmentedReceive:
         return [ReceiveEvent(kind="complete", data={
             "segmented": True,
             "protocol": "segmented",
+            "name": header.name,
+            "total_size": header.total_size,
+            "segment_count": count,
+            "segments_done": count,
+            "next_missing_segment": None,
+            "decoded_indices": list(range(count)),
+            "total_chunks": count,
+            "current_segment": None,
+            "current_segment_percent": 100.0,
+            "percent": 100.0,
+            "skipped_frames": self.skipped_frames,
             "filename": result.name,
             "size": result.size,
             "sha256": result.sha256,

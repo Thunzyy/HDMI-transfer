@@ -168,6 +168,35 @@ def test_worker_receives_segmented_file_and_records_history(tmp_path, mode):
     assert worker.completed_identity == (done["filename"], done["size"], done["sha256"])
     state = worker.get_runtime_state()
     assert state["state"] == "complete" and state["transfer_id"] == f"{enc.header.transfer_id:016x}"
+    assert state["segments_done"] == enc.segment_count and state["percent"] == 100
+    assert state["next_missing_segment"] is None
+
+
+def test_final_status_replaces_progress_after_missing_first_segment(app_client, tmp_path):
+    app, client = app_client
+    content, stream, manifest_size = _file_stream(size=2 * SEGMENT_SIZE - 256)
+    enc, images = _segmented_images(stream, "late.bin", manifest_size, segments=[1, 0])
+    assert enc.segment_count == 2
+    worker = _worker(tmp_path)
+    app._receiver_worker = worker
+    q = worker.subscribe()
+    worker._run_fountain(_ListCap(images, worker))
+
+    events = _drain(q)
+    progress = [e["data"] for e in events if e["type"] == "progress"]
+    assert any(p["segments_done"] == 1 and p["next_missing_segment"] == 0
+               and "1 / 2 done" in p["message"] for p in progress)
+    completed, = [e["data"] for e in events if e["type"] == "complete"]
+    assert Path(completed["save_path"]).read_bytes() == content
+    status = client.get("/api/receive/status").get_json()
+    assert status["state"] == "complete"
+    for snapshot in (status, completed):
+        assert snapshot["segments_done"] == snapshot["segment_count"] == 2
+        assert snapshot["next_missing_segment"] is None
+        assert snapshot["percent"] == snapshot["current_segment_percent"] == 100
+        assert snapshot["current_segment"] is None
+        assert snapshot["decoded_indices"] == [0, 1]
+        assert snapshot["total_chunks"] == 2
 
 
 def test_worker_publishes_already_received(tmp_path):
@@ -454,6 +483,8 @@ def test_worker_start_finalizes_a_complete_partial(tmp_path, monkeypatch):
     state = worker.get_runtime_state()
     assert state["state"] == "complete"
     assert state["transfer_id"] == f"{enc.header.transfer_id:016x}"
+    assert state["percent"] == 100 and state["segments_done"] == enc.segment_count
+    assert state["segment_count"] == enc.segment_count and state["next_missing_segment"] is None
     assert SegmentStore(tmp_path / "out").list() == []
 
 
