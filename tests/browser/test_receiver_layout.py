@@ -2,6 +2,8 @@
 that are never clipped, no visible side scrollbars, and the completed-transfer line."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
@@ -247,3 +249,39 @@ def test_sidebar_follows_header_across_tabs(browser, server):
     finally:
         browser.set_window_size(original["width"], original["height"])
         browser.execute_script("localStorage.removeItem('hdmi_transfer_sidebar_collapsed')")
+
+
+@pytest.mark.parametrize("embedded", [True, False])
+def test_sender_settings_collapse_and_reopen(browser, server, embedded):
+    url = server + "/sender" if embedded else (Path(__file__).resolve().parents[2] / "sender.html").as_uri()
+    browser.get(url)
+    original = browser.get_window_size()
+
+    def toggle():
+        return browser.find_element(By.ID, "toggleSenderPanel")
+
+    def width():
+        return browser.execute_script("""
+            const doc = document.querySelector('#sender-frame')?.contentDocument || document;
+            return doc.querySelector('#side').offsetWidth;
+        """)
+
+    try:
+        assert width() == 296
+        if embedded:
+            assert toggle().rect["y"] == browser.find_element(By.ID, "toggleLeftPanel").rect["y"]
+        toggle().click()
+        assert width() == 52
+        browser.refresh()
+        assert toggle().get_attribute("aria-expanded") == "false"
+        assert width() == 52
+        browser.set_window_size(600, 800)
+        WebDriverWait(browser, 5).until(lambda _: not toggle().is_displayed() and width() > 296)
+        browser.set_window_size(original["width"], original["height"])
+        WebDriverWait(browser, 5).until(lambda _: toggle().is_displayed() and width() == 52)
+        toggle().click()
+        assert width() == 296
+        assert toggle().get_attribute("aria-expanded") == "true"
+    finally:
+        browser.set_window_size(original["width"], original["height"])
+        browser.execute_script("localStorage.removeItem('hdmi_transfer_sender_panel_collapsed')")

@@ -50,6 +50,23 @@ button:disabled,select:disabled{cursor:not-allowed}
   display:flex;flex-direction:column;gap:16px;overflow-y:auto;
 }
 
+/* Sender settings can fold to a rail while the workspace stays visible. */
+#side{scrollbar-width:none}
+#side::-webkit-scrollbar{display:none}
+#senderPanelHead{
+  position:sticky;top:-18px;z-index:3;flex:0 0 68px;display:flex;align-items:center;
+  margin:-18px -18px -16px;padding:8px 10px 0;background:var(--surface-75);
+}
+#toggleSenderPanel{
+  display:grid;place-items:center;width:30px;height:30px;padding:0;
+  background:transparent;color:var(--fg-light);border:1px solid transparent;border-radius:var(--radius);
+}
+#toggleSenderPanel:hover{color:var(--fg);background:var(--surface-200);border-color:var(--border-strong)}
+#toggleSenderPanel svg{width:16px;height:16px}
+#side.collapsed{width:52px;padding:0;overflow:hidden}
+#side.collapsed > :not(#senderPanelHead){display:none}
+#side.collapsed #senderPanelHead{margin:0;justify-content:center;top:0}
+
 /* Drop zone (Supabase dashed dropzone) */
 #dropZone{
   flex:1;min-height:180px;position:relative;padding:24px 0;
@@ -276,6 +293,7 @@ button:disabled,select:disabled{cursor:not-allowed}
   html,body{overflow:auto;height:auto}
   body{flex-direction:column}
   #main{padding:16px;overflow:visible}
+  #senderPanelHead{display:none}
   #side{width:100%;border-left:none;border-top:1px solid var(--border);overflow:visible}
   .file-card{flex-wrap:wrap}
   .change-group{margin-left:0;width:100%}
@@ -413,6 +431,9 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
 
 <!-- Right: settings sidebar -->
 <div id="side">
+  <header id="senderPanelHead">
+    <button class="icon-btn" id="toggleSenderPanel" type="button" aria-controls="side" aria-expanded="true" aria-label="Hide sender settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button>
+  </header>
   <div class="sender-pc" id="senderPcBlock">
     <div class="side-head">
       <label class="side-label" for="senderPcSelect">Sender PC</label>
@@ -1077,6 +1098,49 @@ function fmtDuration(seconds) {
 
 // Inside the receiver web UI the page already carries the brand and shell.
   if (window.self !== window.top) document.documentElement.classList.add("embedded");
+
+  function initSenderPanel() {
+    const panel = document.getElementById("side");
+    const button = document.getElementById("toggleSenderPanel");
+    const desktop = matchMedia("(min-width: 761px)");
+    const key = "hdmi_transfer_sender_panel_collapsed";
+    let collapsed = false;
+    try { collapsed = localStorage.getItem(key) === "true"; } catch {}
+
+    // In the same-origin shell, put the control alongside the centered brand.
+    const frame = window.frameElement;
+    const slot = frame?.id === "sender-frame" && frame.ownerDocument.getElementById("senderPanelSlot");
+    if (slot) {
+      document.getElementById("senderPanelHead").remove();
+      button.setAttribute("aria-controls", frame.id);
+      slot.replaceChildren(button);
+    }
+
+    function render() {
+      const compact = desktop.matches && collapsed;
+      panel.classList.toggle("collapsed", compact);
+      const label = compact ? "Show sender settings" : "Hide sender settings";
+      button.setAttribute("aria-expanded", String(!compact));
+      button.setAttribute("aria-label", label);
+      if (slot) {
+        slot.hidden = !desktop.matches;
+        slot.style.width = panel.offsetWidth + "px";
+        button.dataset.floatTip = label;
+      } else {
+        button.title = label;
+      }
+    }
+
+    button.addEventListener("click", () => {
+      collapsed = !collapsed;
+      try { localStorage.setItem(key, String(collapsed)); } catch {}
+      render();
+    });
+    desktop.addEventListener("change", render);
+    render();
+  }
+
+  initSenderPanel();
 
   const BPC_LEVELS = {
     1: [0, 255],

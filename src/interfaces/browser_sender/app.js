@@ -1,6 +1,49 @@
   // Inside the receiver web UI the page already carries the brand and shell.
   if (window.self !== window.top) document.documentElement.classList.add("embedded");
 
+  function initSenderPanel() {
+    const panel = document.getElementById("side");
+    const button = document.getElementById("toggleSenderPanel");
+    const desktop = matchMedia("(min-width: 761px)");
+    const key = "hdmi_transfer_sender_panel_collapsed";
+    let collapsed = false;
+    try { collapsed = localStorage.getItem(key) === "true"; } catch {}
+
+    // In the same-origin shell, put the control alongside the centered brand.
+    const frame = window.frameElement;
+    const slot = frame?.id === "sender-frame" && frame.ownerDocument.getElementById("senderPanelSlot");
+    if (slot) {
+      document.getElementById("senderPanelHead").remove();
+      button.setAttribute("aria-controls", frame.id);
+      slot.replaceChildren(button);
+    }
+
+    function render() {
+      const compact = desktop.matches && collapsed;
+      panel.classList.toggle("collapsed", compact);
+      const label = compact ? "Show sender settings" : "Hide sender settings";
+      button.setAttribute("aria-expanded", String(!compact));
+      button.setAttribute("aria-label", label);
+      if (slot) {
+        slot.hidden = !desktop.matches;
+        slot.style.width = panel.offsetWidth + "px";
+        button.dataset.floatTip = label;
+      } else {
+        button.title = label;
+      }
+    }
+
+    button.addEventListener("click", () => {
+      collapsed = !collapsed;
+      try { localStorage.setItem(key, String(collapsed)); } catch {}
+      render();
+    });
+    desktop.addEventListener("change", render);
+    render();
+  }
+
+  initSenderPanel();
+
   const BPC_LEVELS = {
     1: [0, 255],
     2: [0, 85, 170, 255],
