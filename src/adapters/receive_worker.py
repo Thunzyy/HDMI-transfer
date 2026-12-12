@@ -48,7 +48,8 @@ from hdmi_transfer.core.config import (
 )
 from hdmi_transfer.core.file_handling.writer import write_output
 from hdmi_transfer.core.protocols import get_protocol
-from hdmi_transfer.core.protocols.encoding import warmup_rgb444
+from hdmi_transfer.core.protocols.encoding import warmup_dense_rgb
+from hdmi_transfer.domain.transfer_defaults import SUPPORTED_BITS_PER_CHANNEL
 from hdmi_transfer.core.protocols.xor_ops import warmup as warmup_xor
 from hdmi_transfer.receiver.capture.source import CaptureSource
 
@@ -417,9 +418,13 @@ class ReceiverWorker(threading.Thread):
                     "state": "opening",
                     "message": "Opening capture device...",
                 })
-                if self._offline_tune or self._profile.bits_per_channel == 4:
+                if self._offline_tune or self._profile.bits_per_channel in (4, 5):
                     warmup_xor()
-                    warmup_rgb444()
+                    if self._offline_tune:
+                        for bits in (4, 5):
+                            warmup_dense_rgb(bits)
+                    else:
+                        warmup_dense_rgb(self._profile.bits_per_channel)
                 keep_alive = self._on_cap_return is not None and len(pending_targets) == 1
                 cap = CaptureSource(
                     device,
@@ -616,7 +621,7 @@ class ReceiverWorker(threading.Thread):
         """
         selected_bpc = int(self._profile.bits_per_channel)
         probe_candidates = []
-        for bpc in [selected_bpc] + [b for b in (1, 2, 3, 4) if b != selected_bpc]:
+        for bpc in [selected_bpc] + [b for b in SUPPORTED_BITS_PER_CHANNEL if b != selected_bpc]:
             profile = replace(self._profile, bits_per_channel=bpc)
             probe_candidates.append((bpc, profile, get_protocol("sequential", profile=profile)))
         geometry_candidates = self._build_geometry_candidates(self._profile)
@@ -1002,7 +1007,7 @@ class ReceiverWorker(threading.Thread):
 
     def _run_auto(self, cap: CaptureSource) -> None:
         selected_bpc = int(self._profile.bits_per_channel)
-        candidate_bpcs = [selected_bpc] + [b for b in (1, 2, 3, 4) if b != selected_bpc]
+        candidate_bpcs = [selected_bpc] + [b for b in SUPPORTED_BITS_PER_CHANNEL if b != selected_bpc]
         probe_candidates: list[tuple[int, ResolutionProfile, object, object, object]] = []
         for bpc in candidate_bpcs:
             profile = (

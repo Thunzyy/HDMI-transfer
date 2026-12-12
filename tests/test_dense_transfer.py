@@ -36,7 +36,7 @@ def test_byte_lookup_preserves_percentiles_and_thresholds(bpc):
 
 
 @pytest.mark.parametrize("name,block", [("hd1", 1), ("hd2", 2), ("hd4", 4), ("hd6", 6), ("balanced", 8)])
-@pytest.mark.parametrize("bpc", [1, 2, 3, 4])
+@pytest.mark.parametrize("bpc", [1, 2, 3, 4, 5])
 def test_density_calibration_and_v3_roundtrip(name, block, bpc):
     profile = replace(PROFILES[name], bits_per_channel=bpc)
     assert profile.block_size == block
@@ -66,15 +66,34 @@ def test_rgb444_full_and_limited_range_and_odd_width():
         assert pixels_to_bytes(even, 4) == expected_even
 
 
-def test_eleven_chunk_repair_rows_raise_distance_without_repeating_seeds():
+def test_rgb555_strided_input_and_capture_bias():
+    # Cover all RGB555 triplets plus a partial byte, with and without
+    # limited range, using the same strided view as a BGR capture device.
+    rgb = np.arange(32769)[:, None] >> [10, 5, 0] & 31
+    symbols = rgb.reshape(3, -1, 3).astype(np.uint8)
+    expected = np.packbits(np.unpackbits(symbols.reshape(-1, 1), axis=1)[:, -5:]).tobytes()
+    for lo, hi, bias in [(0, 255, 0), (0, 255, -4), (16, 235, 0)]:
+        image = np.rint(symbols.astype(float) * (hi - lo) / 31 + lo + bias).clip(0, 255)
+        bgr = np.ascontiguousarray(image[..., ::-1], dtype=np.uint8)
+        assert pixels_to_bytes(bgr[..., ::-1], 5) == expected
+        assert pixels_to_bytes(bgr[..., ::-1].reshape(-1), 5) == expected
+
+
+@pytest.mark.parametrize("k,checks", [
+    (9, ((13, 3), (14, 4), (18, 5), (19, 6))),
+    (11, ((16, 4), (20, 5), (21, 6))),
+])
+def test_dense_repair_rows_raise_distance_without_repeating_seeds(k, checks):
     # Exhaust every nonzero source word. For a binary linear code the
     # smallest encoded weight is the minimum distance, hence d-1 erasures.
-    seeds = [trial_seed(11, n) for n in range(1, 22)]
-    assert [trial_seed(11, seed) for seed in seeds] == list(range(1, 22))
-    rows = [sum(1 << i for i in choose_indices(seed, 11)) for seed in seeds]
-    for count, distance in ((16, 4), (20, 5), (21, 6)):
+    positions = range(1, checks[-1][0] + 1)
+    seeds = [trial_seed(k, n) for n in positions]
+    assert [trial_seed(k, seed) for seed in seeds] == list(positions)
+    rows = [sum(1 << i for i in choose_indices(seed, k)) for seed in seeds]
+    assert rows[:k] == [1 << i for i in range(k)]
+    for count, distance in checks:
         weights = (sum((word & row).bit_count() % 2 for row in rows[:count])
-                   for word in range(1, 1 << 11))
+                   for word in range(1, 1 << k))
         assert min(weights) == distance
 
 

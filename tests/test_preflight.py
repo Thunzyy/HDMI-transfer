@@ -65,7 +65,7 @@ def test_preflight_filler_preserves_prefix_and_densifies_tail() -> None:
     assert sum(1 for byte in frame[len(prefix):] if byte != 0) > 128
 
 
-@pytest.mark.parametrize("bpc", [1, 2, 3, 4])
+@pytest.mark.parametrize("bpc", [1, 2, 3, 4, 5])
 def test_complete_calibration_pattern_roundtrips_at_4k(bpc):
     from hdmi_transfer.application.preflight import build_calibration_frame, is_calibration_frame_valid
     from hdmi_transfer.core.config import PROFILES
@@ -80,7 +80,7 @@ def test_complete_calibration_pattern_roundtrips_at_4k(bpc):
     assert is_calibration_frame_valid(sampled, profile, result)
 
 
-@pytest.mark.parametrize("bpc", [2, 3, 4])
+@pytest.mark.parametrize("bpc", [2, 3, 4, 5])
 def test_corrupted_lower_4k_pattern_is_rejected_even_when_payload_crc_is_valid(bpc):
     from hdmi_transfer.application.preflight import build_calibration_frame, is_calibration_frame_valid
     from hdmi_transfer.core.config import PROFILES
@@ -112,7 +112,7 @@ def test_metadata_only_legacy_preflight_cannot_qualify_full_pattern_calibration(
     assert not is_calibration_frame_valid(sampled, profile, result)
 
 
-@pytest.mark.parametrize("bpc", [2, 3, 4])
+@pytest.mark.parametrize("bpc", [2, 3, 4, 5])
 def test_python_and_actual_browser_calibration_builders_match_at_4k(bpc):
     from hdmi_transfer.application.preflight import build_calibration_frame, build_preflight_start_payload
     from hdmi_transfer.core.config import PROFILES

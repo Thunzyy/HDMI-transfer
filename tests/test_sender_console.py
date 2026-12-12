@@ -44,6 +44,19 @@ def test_cli_entry_points_import_from_interfaces_layer():
     assert callable(receiver_console_main)
 
 
+def test_cli_encoding_is_opt_in_for_send_receive_and_benchmark():
+    from hdmi_transfer.core.cli import benchmark
+    from hdmi_transfer.interfaces.cli import receive, send
+
+    for command, args in [(send, ["clip.bin"]), (receive, ["raw:0"]), (benchmark, [])]:
+        parser = command._build_parser()
+        assert parser.parse_args(args).bpc == 2
+        assert parser.parse_args([*args, "--bpc", "5"]).bpc == 5
+        with pytest.raises(SystemExit) as exc:
+            parser.parse_args([*args, "--bpc", "6"])
+        assert exc.value.code == 2
+
+
 # ------------------------------------------------------------------
 # Test 2: Dispatch table covers all menu actions
 # ------------------------------------------------------------------
@@ -215,16 +228,27 @@ def test_main_dispatches_action(mock_menu):
         mock_detect.assert_called_once()
 
 
-def test_encoding_setting_is_saved_without_overwriting_other_preferences(monkeypatch):
-    from hdmi_transfer.core import settings
-    from hdmi_transfer.interfaces.cli import sender_console
+@pytest.mark.parametrize("value, expected", [(5, 5), ("5", 5), (6, 2), (True, 2), (5.5, 2), (None, 2)])
+def test_console_settings_use_supported_encodings_only(value, expected):
+    from hdmi_transfer.interfaces.cli import saved_bpc
 
+    assert saved_bpc({"bpc": value}) == expected
+
+
+@pytest.mark.parametrize("section", ["sender", "receiver"])
+def test_encoding_setting_is_saved_without_overwriting_other_preferences(monkeypatch, section):
+    from hdmi_transfer.core import settings
+    from hdmi_transfer.interfaces.cli import receiver_console, sender_console
+
+    console = sender_console if section == "sender" else receiver_console
     settings.set_value("receiver", "device_name", "HDMI capture")
     prompt = MagicMock()
-    prompt.execute.side_effect = ["Change encoding", 3]
-    monkeypatch.setattr(sender_console.inquirer, "select", lambda **kwargs: prompt)
-    sender_console._action_settings()
-    assert settings.get("sender", "bpc") == 3
+    prompt.execute.side_effect = ["Change encoding", 5]
+    select = MagicMock(return_value=prompt)
+    monkeypatch.setattr(console.inquirer, "select", select)
+    console._action_settings()
+    assert 5 in select.call_args.kwargs["choices"]
+    assert settings.get(section, "bpc") == 5
     assert settings.get("receiver", "device_name") == "HDMI capture"
 
 

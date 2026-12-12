@@ -194,6 +194,7 @@
     2: [0, 85, 170, 255],
     3: [0, 36, 73, 109, 146, 182, 219, 255],
     4: Array.from({ length: 16 }, (_, i) => i * 17),
+    5: Array.from({ length: 32 }, (_, i) => Math.round(i * 255 / 31)),
   };
 
   const config = {
@@ -456,7 +457,7 @@
       if (d.defaultMode === "fountain" || d.defaultMode === "sequential") {
         config.protocol = d.defaultMode;
       }
-      if (d.defaultBpc && [1, 2, 3, 4].includes(Number(d.defaultBpc))) {
+      if (d.defaultBpc && [1, 2, 3, 4, 5].includes(Number(d.defaultBpc))) {
         config.bpc = Number(d.defaultBpc);
       }
       if (d.defaultProfile && PROFILES[d.defaultProfile]) {
@@ -479,7 +480,7 @@
       const d = JSON.parse(raw);
       const isLegacySettings = Number(d.settingsVersion || 0) < 2;
       if (d.protocol) config.protocol = d.protocol;
-      if (d.bpc && [1,2,3,4].includes(d.bpc)) config.bpc = d.bpc;
+      if (d.bpc && [1,2,3,4,5].includes(d.bpc)) config.bpc = d.bpc;
       if (d.profileName && PROFILES[d.profileName]) {
         const p = PROFILES[d.profileName];
         Object.assign(config, { profileName: d.profileName, width: p.width, height: p.height, blockSize: p.blockSize, targetFps: p.targetFps });
@@ -519,7 +520,7 @@
     }
 
     const bpc = Number(params.get("bpc"));
-    if ([1, 2, 3, 4].includes(bpc)) config.bpc = bpc;
+    if ([1, 2, 3, 4, 5].includes(bpc)) config.bpc = bpc;
 
     const profileName = params.get("profile");
     if (profileName && PROFILES[profileName]) {
@@ -843,7 +844,7 @@
         // Checked before "active": a calibrate-only receiver stops right after success.
         if (status.preflight_state === "ok" && state.preflightFrames >= 3) {
           const negotiated = Number(status.transfer_bpc);
-          if ([1, 2, 3, 4].includes(negotiated)) return { ok: true, transferBpc: negotiated };
+          if ([1, 2, 3, 4, 5].includes(negotiated)) return { ok: true, transferBpc: negotiated };
         }
         // A receiver that finished this very transfer when it started (every
         // segment was already on disk) has ended: that is a success.
@@ -879,7 +880,7 @@
   }
 
   function applyNegotiatedTransferBpc(transferBpc) {
-    if (![1, 2, 3, 4].includes(transferBpc) || transferBpc === config.bpc) {
+    if (![1, 2, 3, 4, 5].includes(transferBpc) || transferBpc === config.bpc) {
       return;
     }
     config.bpc = transferBpc;
@@ -1031,13 +1032,58 @@
   const rgb444 = Uint32Array.from({ length: 4096 }, (_, rgb) =>
     0xff000000 | ((rgb & 15) * 17 << 16) | (((rgb >> 4) & 15) * 17 << 8) | ((rgb >> 8) * 17));
 
+  // Eight 15-bit pixels span exactly fifteen bytes. The overlapping
+  // reads stay inside each group, even on an unaligned typed-array view.
+  const rgb555 = Uint32Array.from({ length: 32768 }, (_, rgb) =>
+    0xff000000 | (BPC_LEVELS[5][rgb & 31] << 16) |
+    (BPC_LEVELS[5][(rgb >> 5) & 31] << 8) | BPC_LEVELS[5][rgb >> 10]);
+
   function drawBytes(bytes, bpc) {
+    if (bpc === 5 && config.blockSize === 1 && bytes.length % 15 === 0) {
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      for (let i = 0, dst = 0; i < bytes.length; i += 15, dst += 8) {
+        const a = view.getUint32(i), b = view.getUint32(i + 4);
+        const c = view.getUint32(i + 8), d = view.getUint32(i + 11);
+        buf[dst]     = rgb555[a >>> 17];
+        buf[dst + 1] = rgb555[(a >>> 2) & 32767];
+        buf[dst + 2] = rgb555[((a & 3) << 13) | (b >>> 19)];
+        buf[dst + 3] = rgb555[(b >>> 4) & 32767];
+        buf[dst + 4] = rgb555[((b & 15) << 11) | (c >>> 21)];
+        buf[dst + 5] = rgb555[(c >>> 6) & 32767];
+        buf[dst + 6] = rgb555[(d >>> 15) & 32767];
+        buf[dst + 7] = rgb555[d & 32767];
+      }
+      ctx.putImageData(imageData, 0, 0);
+      return;
+    }
     if (bpc !== 4 || config.cols % 2 !== 0) {
       bytesToValues(bytes, bpc);
       drawValues(state.vals, bpc);
       return;
     }
     const block = config.blockSize, width = config.width;
+    if (block === 1) {
+      // Three big-endian words contain eight consecutive RGB444 pixels.
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      let i = 0, dst = 0;
+      for (; i + 12 <= bytes.length; i += 12, dst += 8) {
+        const a = view.getUint32(i), b = view.getUint32(i + 4), c = view.getUint32(i + 8);
+        buf[dst]     = rgb444[a >>> 20];
+        buf[dst + 1] = rgb444[(a >>> 8) & 4095];
+        buf[dst + 2] = rgb444[((a & 255) << 4) | (b >>> 28)];
+        buf[dst + 3] = rgb444[(b >>> 16) & 4095];
+        buf[dst + 4] = rgb444[(b >>> 4) & 4095];
+        buf[dst + 5] = rgb444[((b & 15) << 8) | (c >>> 24)];
+        buf[dst + 6] = rgb444[(c >>> 12) & 4095];
+        buf[dst + 7] = rgb444[c & 4095];
+      }
+      for (; i + 3 <= bytes.length; i += 3, dst += 2) {
+        buf[dst] = rgb444[view.getUint16(i) >>> 4];
+        buf[dst + 1] = rgb444[view.getUint16(i + 1) & 4095];
+      }
+      ctx.putImageData(imageData, 0, 0);
+      return;
+    }
     let pos = 0;
     for (let row = 0; row < config.rows; row++) {
       const start = row * block * width;
@@ -1045,10 +1091,7 @@
         const a = bytes[pos++], b = bytes[pos++], c = bytes[pos++];
         const left = rgb444[(a << 4) | (b >> 4)];
         const right = rgb444[((b & 15) << 8) | c];
-        if (block === 1) {
-          buf[dst] = left;
-          buf[dst + 1] = right;
-        } else if (block === 2) {
+        if (block === 2) {
           buf[dst] = buf[dst + 1] = left;
           buf[dst + 2] = buf[dst + 3] = right;
         } else {
@@ -1166,7 +1209,7 @@
     if (!state.preflightPayload) return;
     const preflightBpc = Math.max(
       PREFLIGHT_BITS_PER_CHANNEL,
-      Math.min(4, state.preflightRenderBpc | 0),
+      Math.min(5, state.preflightRenderBpc | 0),
     );
     const preflightBytesPerFrame = bytesPerFrameForBpc(preflightBpc);
     if (!state.preflightPayloads[preflightBpc]) {
@@ -1194,7 +1237,7 @@
   // ── Segmented (v3) sending ─────────────
   // Keep the original framing for standard grids and older receivers.
   function inlineEnabled(bpc = config.bpc, block = config.blockSize) {
-    return bpc === 4 || block <= 2;
+    return bpc >= 4 || block <= 2;
   }
 
   function segPayloadSize(name = state.transfer?.header.name || "") {
@@ -2359,7 +2402,8 @@
   function matchGridProfile() {
     // Keep the receiver's preset and the advanced block control in sync.
     const name = config.width === 1920 && config.height === 1080
-      ? ({ 1: "hd1", 2: "hd2", 4: "hd4", 6: "hd6", 8: "balanced" })[config.blockSize] : null;
+      ? ({ 1: "hd1", 2: "hd2", 4: "hd4", 6: "hd6", 8: "balanced" })[config.blockSize]
+      : config.width === 3840 && config.height === 2160 && config.blockSize === 8 ? "quality" : null;
     profileSelect.value = config.profileName = name || "custom";
     if (name) config.targetFps = PROFILES[name].targetFps;
     applyConfig();
@@ -2586,6 +2630,7 @@
         body: JSON.stringify({
           name, device_name: card ? card.name : null, device_index: card ? card.index : null,
           profile: PROFILES[config.profileName] ? config.profileName : "balanced",
+          fps: config.fpsMode === "manual" ? config.manualFps : null,
           mode: config.protocol, bpc: config.bpc, redundancy_pct: redundancyPercent(),
         }),
       });
@@ -2642,12 +2687,13 @@
       candidates.push({ bpc, fps, profile: name, block_size: blockSize, ceilingKbps: bytes * fps / 1024 });
     }
     const density = hd && profile === "balanced";
-    if (density && (config.bpc === 4 || ["hd1", "hd2"].includes(config.profileName))) {
+    if (density && (config.bpc >= 4 || ["hd1", "hd2"].includes(config.profileName))) {
       // Opt in to pixel-accurate trials while retaining a robust fallback.
       for (const fps of top >= 50 ? [top, Math.floor(top / 2)] : [top]) {
         add(4, fps, "hd1");
         add(4, fps, "hd2");
-        add(3, fps, "hd4");
+        if (config.bpc === 5) add(5, fps, "hd1");
+        else add(3, fps, "hd4");
         add(2, fps);
       }
       add(4, top, "hd4");
@@ -3001,7 +3047,7 @@
   codeForm.addEventListener("submit", (event) => {
     event.preventDefault();
     if (state.tuning || state.running || runtimeOptions.senderPc) return;
-    const match = /^([1234])-(\d{1,3})-(\d{1,2})(?:-([12468]))?$/.exec(codeInput.value.trim());
+    const match = /^([12345])-(\d{1,3})-(\d{1,2})(?:-([12468]))?$/.exec(codeInput.value.trim());
     const block = Number(match?.[4] || 8);
     const useBalanced = match?.[4] || ["hd1", "hd2", "hd4", "hd6"].includes(config.profileName);
     const profile = block !== 8 ? `hd${block}` : (useBalanced ? "balanced" : config.profileName);
@@ -3183,7 +3229,8 @@
     if (runtimeOptions.senderPc) findBestSettings();
     else findOfflineSettings();
   });
-  [bpcSelect, protocolSelect, profileSelect, fpsModeSelect, manualFpsInput, fountainRedundancyInput]
+  [bpcSelect, protocolSelect, profileSelect, resolutionSelect, blockSizeSelect,
+    fpsModeSelect, manualFpsInput, fountainRedundancyInput]
     .forEach((el) => el.addEventListener("change", scheduleSenderPcSave));
 
   // ── Init ───────────────────────────────

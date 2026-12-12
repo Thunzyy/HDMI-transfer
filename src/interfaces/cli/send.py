@@ -40,6 +40,7 @@ from hdmi_transfer.domain.transfer_defaults import (
     DEFAULT_BITS_PER_CHANNEL,
     DEFAULT_MODE,
     DEFAULT_PROFILE_NAME,
+    SUPPORTED_BITS_PER_CHANNEL,
 )
 
 
@@ -68,7 +69,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Resolution profile: speed (1080p@240fps), balanced, hd6, hd4, hd2, hd1 (1080p@60fps), quality (4K@30fps)",
     )
     parser.add_argument(
-        "--bpc", type=int, choices=[1, 2, 3, 4], default=DEFAULT_BITS_PER_CHANNEL,
+        "--bpc", type=int, choices=SUPPORTED_BITS_PER_CHANNEL, default=DEFAULT_BITS_PER_CHANNEL,
         help="Bits per color channel (default: 2; must match the receiver)",
     )
     calibration = parser.add_mutually_exclusive_group()

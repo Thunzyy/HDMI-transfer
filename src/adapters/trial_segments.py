@@ -5,7 +5,7 @@ import hashlib
 from dataclasses import dataclass
 
 from hdmi_transfer.core.protocols.fountain import FountainDecoder
-from hdmi_transfer.domain.protocol_manifest import SEG_SEEDS_11, SEG_SEEDS_44
+from hdmi_transfer.domain.protocol_manifest import SEG_SEEDS_9, SEG_SEEDS_11, SEG_SEEDS_44
 from hdmi_transfer.core.protocols.segmented import (
     DEFAULT_SEGMENT_SIZE, SegmentedFrame, TransferHeader, segment_k,
 )
@@ -16,7 +16,7 @@ def _seed_swap(seeds: tuple[int, ...]) -> dict[int, int]:
     return {v: w for i, seed in enumerate(seeds, 1) for v, w in ((i, seed), (seed, i))}
 
 
-_SEED_SWAP = {11: _seed_swap(SEG_SEEDS_11), 44: _seed_swap(SEG_SEEDS_44)}
+_SEED_SWAP = {9: _seed_swap(SEG_SEEDS_9), 11: _seed_swap(SEG_SEEDS_11), 44: _seed_swap(SEG_SEEDS_44)}
 
 
 def trial_seed(k: int, value: int) -> int:

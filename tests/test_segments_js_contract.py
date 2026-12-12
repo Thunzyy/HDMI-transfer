@@ -178,7 +178,7 @@ def _run_node_snippet(body: str):
 def test_worker_frames_match_synchronous_encoder_on_full_and_repair_passes():
     assert _run_node_snippet((SENDER / "segmented_sender.js").read_text(encoding="utf-8") + """
       const name = "vidéo.bin", payload = 511, frameSize = payload + inlinePrefixSize(name);
-      for (const k of [1, 11, 44]) {
+      for (const k of [1, 9, 11, 44]) {
         const bytes = Uint8Array.from({length: k * payload - 87}, (_, i) => i * 19);
         const blob = new Blob([bytes]);
         const header = {name, transferId: 99n, segmentSize: bytes.length, totalSize: bytes.length*4,
@@ -260,10 +260,10 @@ def test_repair_sweeps_are_short_and_send_new_equations_only():
 def test_wire_seed_matches_trial_positions() -> None:
     from hdmi_transfer.adapters.trial_segments import trial_seed
     got = _run_node_snippet("""
-      console.log(JSON.stringify([10,11,12,44].map(k =>
+      console.log(JSON.stringify([9,10,11,12,44].map(k =>
         Array.from({length: 400}, (_, i) => segmentWireSeed(k, i+1)))));
     """)
-    assert got == [[trial_seed(k, i) for i in range(1, 401)] for k in (10, 11, 12, 44)]
+    assert got == [[trial_seed(k, i) for i in range(1, 401)] for k in (9, 10, 11, 12, 44)]
 
 
 def test_segment_first_seed_per_pass() -> None:
@@ -381,7 +381,8 @@ def test_tuning_filters_by_physical_display_refresh_and_profile():
       console.log(JSON.stringify([
         candidates(1920,1080,30), candidates(1280,720,30,1.5),
         candidates(3840,2160,120), candidates(1280,720,30), candidates(1920,1080,24),
-        (config.bpc = 4, candidates(1920,1080,30)), candidates(1920,1080,60)
+        (config.bpc = 4, candidates(1920,1080,30)), candidates(1920,1080,60),
+        (config.bpc = 5, candidates(1920,1080,30)), candidates(1920,1080,60)
       ]));
     """)
     assert result[0] == result[1] == [[bpc, 30, block] for block in (4, 6, 8) for bpc in (3, 2)]
@@ -392,7 +393,9 @@ def test_tuning_filters_by_physical_display_refresh_and_profile():
     assert result[3] == [[3, 30, 8], [2, 30, 8], [1, 30, 8]]
     assert result[4] == [[3, 24, 8], [2, 24, 8], [1, 24, 8]]
     assert result[5][:3] == [[4, 30, block] for block in (1, 2, 4)]
-    assert len(result[6]) == 9
+    assert len(result[6]) == len(result[8]) == 9
+    assert [5, 30, 1] in result[7]
+    assert [5, 60, 1] in result[8] and [5, 30, 1] in result[8]
     for fps in (60, 30):
         assert [4, fps, 1] in result[6] and [4, fps, 2] in result[6]
         assert [2, fps, 8] in result[6]
@@ -410,13 +413,15 @@ def test_crc32_matches_zlib_for_dense_unaligned_views():
     assert got == [zlib.crc32(data[:29 + n]) for n in (0, 1, 63, 64, 65, 127, 3110371)]
 
 
-def test_rgb444_render_matches_the_reference_packer():
+def test_dense_render_matches_the_reference_packer():
     source = (SENDER / "app.js").read_text(encoding="utf-8")
-    helpers = source[source.index("  const rgb444 ="):source.index("  function bytesToValues")]
+    helpers = source[source.index("  const BPC_LEVELS ="):source.index("  const config =")]
+    helpers += source[source.index("  const rgb444 ="):source.index("  function bytesToValues")]
     assert _run_node_snippet(helpers + """
       const ctx = { putImageData() {} }, imageData = {};
-      const config = { rows: 2, cols: 256 };
-      const bytes = Uint8Array.from({length: 768}, (_, i) => i * 29 + 7);
+      const config = { rows: 2, cols: 258 };
+      // The unaligned view leaves two pixel pairs after the last group of eight.
+      const bytes = Uint8Array.from({length: 775}, (_, i) => i * 29 + 7).subarray(1);
       const nibbles = Array.from(bytes).flatMap(b => [b >> 4, b & 15]);
       let buf;
       for (const block of [1, 2, 4, 6, 8]) {
@@ -430,6 +435,16 @@ def test_rgb444_render_matches_the_reference_packer():
           const expected = 0xff000000 + 17 * (nibbles[j] + 256 * nibbles[j + 1] + 65536 * nibbles[j + 2]);
           if (buf[i] !== expected) throw Error(block + "/" + i);
         }
+      }
+      config.blockSize = 1;
+      config.width = config.cols = 192;
+      buf = new Uint32Array(384);
+      const raw = bytes.subarray(0, 720);
+      const bits = Array.from(raw, b => b.toString(2).padStart(8, "0")).join("");
+      const expected = bits.match(/.{5}/g).map(s => Math.round(parseInt(s, 2) * 255 / 31));
+      drawBytes(raw, 5);
+      for (let i = 0; i < expected.length; i++) {
+        if (((buf[Math.floor(i/3)] >>> ((i%3)*8)) & 255) !== expected[i]) throw Error("RGB555 " + i);
       }
       console.log(true);
     """)

@@ -1,0 +1,120 @@
+"""Manual overrides on the standalone sender and the receiver's Send page."""
+from pathlib import Path
+
+import pytest
+from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
+from selenium.webdriver.support.ui import Select, WebDriverWait
+
+from tests.browser import test_sender_pc_page as pc_page
+
+pytestmark = pytest.mark.browser
+STANDALONE = (Path(__file__).resolve().parents[2] / "sender.html").as_uri()
+browser = pc_page.browser
+server = pc_page.server
+
+
+def control(driver, name):
+    return driver.find_element(By.ID, name)
+
+
+def open_sender(driver, url, pc_id=None):
+    driver.get(url)
+    wait = WebDriverWait(driver, 10)
+    if url.startswith("http"):
+        driver.switch_to.frame("sender-frame")
+        wait.until(lambda d: control(d, "senderPcSelect").is_displayed())
+        if pc_id is not None:
+            wait.until(lambda d: control(d, "senderPcSelect").get_property("value") == str(pc_id))
+    return wait
+
+
+def apply_code(driver):
+    driver.find_element(By.CSS_SELECTOR, "#tuningCodeDetails summary").click()
+    control(driver, "tuningCode").send_keys("3-30-20-4", Keys.ENTER)
+    assert control(driver, "profileSelect").get_property("value") == "hd4"
+
+
+def set_number(driver, name, value):
+    field = control(driver, name)
+    assert field.is_displayed() and field.is_enabled()
+    field.send_keys(Keys.CONTROL, "a", Keys.NULL, str(value), Keys.TAB)
+
+
+@pytest.mark.parametrize("hosted", [False, True], ids=["standalone", "sender-pc"])
+def test_manual_overrides_survive_reload_and_drive_transmission(browser, server, tmp_path, hosted):
+    pc_id = None
+    url = STANDALONE + "?debugTitle=1"
+    if hosted:
+        pc = pc_page.new_pc(server, profile="hd4", bpc=3, fps=30, redundancy_pct=20)
+        pc_id = pc["id"]
+        url = f"{server}/sender?pc={pc_id}&debugTitle=1"
+    wait = open_sender(browser, url, pc_id)
+    if not hosted:
+        apply_code(browser)
+    Select(control(browser, "bpcSelect")).select_by_value("5")
+    set_number(browser, "fountainRedundancyInput", 85)
+    control(browser, "advToggle").click()
+    set_number(browser, "manualFpsInput", 24)
+    if hosted:
+        # A later grid-only change must be saved independently of this edit.
+        wait.until(lambda _: pc_page.api(server, "GET", f"/api/sender-profiles/{pc_id}")[1]["fps"] == 24)
+    Select(control(browser, "blockSizeSelect")).select_by_value("2")
+    assert control(browser, "profileSelect").get_property("value") == "hd2"
+    if hosted:
+        wait.until(lambda _: pc_page.api(server, "GET", f"/api/sender-profiles/{pc_id}")[1]["profile"] == "hd2")
+        browser.execute_script("localStorage.clear()")
+    wait = open_sender(browser, url, pc_id)
+    expected = {"profileSelect": "hd2", "blockSizeSelect": "2", "bpcSelect": "5",
+                "fpsModeSelect": "manual", "manualFpsInput": "24", "fountainRedundancyInput": "85"}
+    for name, value in expected.items():
+        assert control(browser, name).get_property("value") == value
+    assert control(browser, "statGrid").text == "960 × 540"
+
+    # At 2 px, 1.8 MB needs two source frames at 5 bpc and three at 4 bpc.
+    payload = tmp_path / "clip.bin"
+    payload.write_bytes(bytes(1_800_000))
+    browser.execute_script("document.documentElement.requestFullscreen = () => Promise.resolve()")
+    control(browser, "fileInput").send_keys(str(payload))
+    wait.until(lambda d: control(d, "startBtn").is_enabled())
+    control(browser, "startBtn").click()
+    try:
+        wait.until(lambda d: control(d, "statusLabel").get_property("textContent").endswith("Press Enter"))
+        browser.find_element(By.TAG_NAME, "body").send_keys(Keys.ENTER)
+        segment = wait.until(lambda d: d.execute_script("return window.__senderDebug().seg"))
+        assert segment["target"] == 4
+        assert control(browser, "headerK").get_property("textContent") == "2"
+        assert control(browser, "headerFps").get_property("textContent") == "24"
+    finally:
+        browser.find_element(By.TAG_NAME, "body").send_keys(Keys.ESCAPE)
+
+
+def test_new_sender_pc_keeps_manual_fps(browser, server):
+    wait = open_sender(browser, server + "/sender")
+    # The fixture has a fake capture card. Route absolute device URLs to it too.
+    browser.execute_script("""
+        const request = window.fetch;
+        window.fetch = (url, init) => request(String(url).replace(location.origin, ""), init);
+    """)
+    select = Select(control(browser, "senderPcSelect"))
+    select.select_by_value("")
+    apply_code(browser)
+    Select(control(browser, "bpcSelect")).select_by_value("4")
+    control(browser, "advToggle").click()
+    set_number(browser, "manualFpsInput", 24)
+    select.select_by_value("__new")
+    control(browser, "newPcName").send_keys("HDMI laptop", Keys.ENTER)
+    wait.until(lambda d: control(d, "newPcForm").get_property("hidden"))
+    pc_id = control(browser, "senderPcSelect").get_property("value")
+    status, saved = pc_page.api(server, "GET", f"/api/sender-profiles/{pc_id}")
+    assert status == 200 and saved["fps"] == 24 and saved["bpc"] == 4
+    assert control(browser, "fpsModeSelect").get_property("value") == "manual"
+
+
+def test_resolution_only_edit_persists_matching_receiver_profile(browser, server):
+    pc = pc_page.new_pc(server, profile="balanced", fps=30)
+    wait = open_sender(browser, f"{server}/sender?pc={pc['id']}", pc["id"])
+    control(browser, "advToggle").click()
+    Select(control(browser, "resolutionSelect")).select_by_value("3840x2160")
+    assert control(browser, "profileSelect").get_property("value") == "quality"
+    wait.until(lambda _: pc_page.api(server, "GET", f"/api/sender-profiles/{pc['id']}")[1]["profile"] == "quality")

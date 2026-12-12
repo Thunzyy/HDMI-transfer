@@ -21,12 +21,13 @@ from InquirerPy.separator import Separator
 
 from hdmi_transfer.core.config import PROFILES
 from hdmi_transfer.core import settings
+from hdmi_transfer.interfaces.cli import saved_bpc
 from hdmi_transfer.interfaces.cli.send import run_send
 from hdmi_transfer.sender.display.monitors import get_monitors
 from hdmi_transfer.domain.transfer_defaults import (
-    DEFAULT_BITS_PER_CHANNEL,
     DEFAULT_MODE,
     DEFAULT_PROFILE_NAME,
+    SUPPORTED_BITS_PER_CHANNEL,
 )
 
 
@@ -66,11 +67,6 @@ def _show_main_menu() -> str:
 # ------------------------------------------------------------------
 
 
-def _saved_bpc(cfg: dict) -> int:
-    value = cfg.get("bpc", DEFAULT_BITS_PER_CHANNEL)
-    return value if value in (1, 2, 3, 4) else DEFAULT_BITS_PER_CHANNEL
-
-
 def _action_send_python() -> None:
     """Collect send parameters via prompts and delegate to run_send()."""
     cfg = settings.load()["sender"]
@@ -98,7 +94,7 @@ def _action_send_python() -> None:
         choices=profile_choices,
         default=default_profile,
     ).execute()
-    profile = replace(PROFILES[profile_name], bits_per_channel=_saved_bpc(cfg))
+    profile = replace(PROFILES[profile_name], bits_per_channel=saved_bpc(cfg))
 
     # 3. Encoding mode (SEND-05)
     default_mode = cfg.get("mode", DEFAULT_MODE)
@@ -214,7 +210,7 @@ def _action_benchmark() -> None:
     ).execute()
 
     profile = replace(
-        PROFILES[profile_name], bits_per_channel=_saved_bpc(settings.load()["sender"]),
+        PROFILES[profile_name], bits_per_channel=saved_bpc(settings.load()["sender"]),
     )
     print(f"\nBenchmarking {mode} mode with {profile_name} profile...")
     result = run_benchmark(profile=profile, mode=mode)
@@ -246,7 +242,7 @@ def _action_settings() -> None:
     print(f"  Monitor:   {cfg.get('monitor') if cfg.get('monitor') is not None else '(auto-detect)'}")
     print(f"  Profile:   {cfg.get('profile', DEFAULT_PROFILE_NAME)}")
     print(f"  Mode:      {cfg.get('mode', DEFAULT_MODE)}")
-    print(f"  Encoding:  {_saved_bpc(cfg)} bits per channel")
+    print(f"  Encoding:  {saved_bpc(cfg)} bits per channel")
     print()
 
     action = inquirer.select(
@@ -290,7 +286,7 @@ def _action_settings() -> None:
         print(f"  Saved: mode = {picked}")
     elif action == "Change encoding":
         picked = inquirer.select(
-            message="Bits per color channel:", choices=[1, 2, 3, 4], default=_saved_bpc(cfg),
+            message="Bits per color channel:", choices=list(SUPPORTED_BITS_PER_CHANNEL), default=saved_bpc(cfg),
         ).execute()
         settings.set_value("sender", "bpc", picked)
         print(f"  Saved: encoding = {picked} bpc")

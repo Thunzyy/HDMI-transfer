@@ -158,7 +158,7 @@ function tuningMeasurement(status, trial) {
   peak = Math.max(peak, large.last_seed / largeK);
   const required = (peak - 1) * 100;
   // For eleven chunks send all sixteen protected frames (ceil(11 * 1.4)).
-  const recommended = Math.max(largeK === 11 ? 40 : largeK === 44 ? 25 : 15, Math.ceil((required + 10 - 1e-8) / 5) * 5);
+  const recommended = Math.max(({ 9: 50, 11: 40, 44: 25 })[largeK] ?? 15, Math.ceil((required + 10 - 1e-8) / 5) * 5);
   const headers = plan.inline ? 0 : Math.ceil(plan.target / (SEG_HEADER_INTERVAL_FRAMES - 1));
   const seconds = Math.max(elapsedMs / 1000, plan.count * (plan.target + headers) / fps,
     Number(status.duration_s) || 0);

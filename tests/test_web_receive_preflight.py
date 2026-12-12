@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 import cv2
+import pytest
 
 import hdmi_transfer.interfaces.web.app_factory as server
 from hdmi_transfer.core.config import PROFILES
@@ -40,7 +41,17 @@ class _FakeCaptureManager:
         return None
 
 
-def test_api_receive_start_passes_explicit_preflight_flag(monkeypatch, tmp_path) -> None:
+@pytest.mark.parametrize("bpc", [None, True, 5.5, "invalid"])
+def test_invalid_encoding_is_rejected_before_stopping_the_receiver(tmp_path, bpc):
+    app = server.create_app(output_dir=str(tmp_path), runtime=False)
+    active = app._receiver_worker = object()
+    response = app.test_client().post("/api/receive/start", json={"bpc": bpc})
+    assert response.status_code == 400
+    assert app._receiver_worker is active
+
+
+@pytest.mark.parametrize("bpc,expected", [(1, 1), (5, 5), ("5", 5), (6, 2)])
+def test_api_receive_start_passes_explicit_preflight_flag(monkeypatch, tmp_path, bpc, expected) -> None:
     app = server.create_app(output_dir=str(tmp_path), runtime=False)
     app._device_registry = _FakeRegistry({
         "index": 4,
@@ -65,7 +76,7 @@ def test_api_receive_start_passes_explicit_preflight_flag(monkeypatch, tmp_path)
         "device": 4,
         "profile": "balanced",
         "mode": "sequential",
-        "bpc": 1,
+        "bpc": bpc,
         "preflight": True,
     })
 
@@ -73,7 +84,7 @@ def test_api_receive_start_passes_explicit_preflight_flag(monkeypatch, tmp_path)
     assert response.json == {"status": "started"}
     assert captured["device"] == 4
     assert captured["mode"] == "sequential"
-    assert captured["profile"] == replace(PROFILES["balanced"], bits_per_channel=1)
+    assert captured["profile"] == replace(PROFILES["balanced"], bits_per_channel=expected)
     assert captured["require_preflight"] is True
 
 

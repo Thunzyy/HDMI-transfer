@@ -17,6 +17,7 @@ ENCODE_LEVELS: dict[int, np.ndarray] = {
     2: np.array([0, 85, 170, 255], dtype=np.uint8),
     3: np.array([0, 36, 73, 109, 146, 182, 219, 255], dtype=np.uint8),
     4: np.arange(0, 256, 17, dtype=np.uint8),
+    5: np.rint(np.linspace(0, 255, 32)).astype(np.uint8),
 }
 
 DECODE_THRESHOLDS: dict[int, np.ndarray] = {
@@ -24,6 +25,9 @@ DECODE_THRESHOLDS: dict[int, np.ndarray] = {
     2: np.array([43, 128, 213], dtype=np.uint8),
     3: np.array([18, 55, 91, 128, 164, 200, 237], dtype=np.uint8),
     4: np.arange(9, 255, 17, dtype=np.uint8),
+    # HDMI range conversion shifted captured RGB555 levels down. A
+    # two-level bias also keeps all 32 exact source levels distinct.
+    5: np.ceil((np.arange(31) + 0.5) * 255 / 31 - 2).astype(np.uint8),
 }
 
 
@@ -32,7 +36,7 @@ DECODE_THRESHOLDS: dict[int, np.ndarray] = {
 _CHANNELS = np.arange(256, dtype=np.float32)
 _SYMBOL_BITS = {
     n: np.unpackbits(np.arange(1 << n, dtype=np.uint8)[:, None], axis=1)[:, -n:].copy()
-    for n in (2, 3)
+    for n in (2, 3, 5)
 }
 
 
@@ -100,9 +104,35 @@ def _pack_rgb444(grid: np.ndarray, symbols: np.ndarray) -> np.ndarray:
     return packed
 
 
-def warmup_rgb444() -> None:
+@njit(nogil=True, cache=True)
+def _pack_rgb555(grid: np.ndarray, symbols: np.ndarray) -> np.ndarray:
+    """Append 15 bits per RGB pixel, padding only the last byte."""
+    rows, cols = grid.shape[:2]
+    packed = np.empty((rows * cols * 15 + 7) // 8, dtype=np.uint8)
+    i = bits = word = 0
+    for y in range(rows):
+        for x in range(cols):
+            rgb = ((symbols[grid[y, x, 0]] << 10)
+                   | (symbols[grid[y, x, 1]] << 5)
+                   | symbols[grid[y, x, 2]])
+            word = (word << 15) | rgb
+            bits += 15
+            bits -= 8
+            packed[i] = word >> bits
+            i += 1
+            if bits >= 8:
+                bits -= 8
+                packed[i] = word >> bits
+                i += 1
+    if bits:
+        packed[i] = word << (8 - bits)
+    return packed
+
+
+def warmup_dense_rgb(bpc: int) -> None:
     """Compile the strided capture path before the first dense frame arrives."""
-    _pack_rgb444(np.zeros((2, 2, 3), dtype=np.uint8)[..., ::-1], np.zeros(256, dtype=np.uint8))
+    pack = _pack_rgb555 if bpc == 5 else _pack_rgb444
+    pack(np.zeros((2, 2, 3), dtype=np.uint8)[..., ::-1], np.zeros(256, dtype=np.uint8))
 
 
 def pixels_to_bytes(sampled_grid: np.ndarray, bpc: int) -> bytes:
@@ -112,12 +142,19 @@ def pixels_to_bytes(sampled_grid: np.ndarray, bpc: int) -> bytes:
     The input grid should already be in RGB order (caller flips BGR→RGB).
     """
     thresholds = DECODE_THRESHOLDS[bpc]
-    if bpc == 4 and sampled_grid.size:
+    if bpc in (4, 5) and sampled_grid.size:
         # Estimate range on a subgrid. Expanding a full 1080p image into
         # individual bits would cost 24 MiB of scratch space per frame.
-        step = max(1, sampled_grid.shape[1] // 240)
-        levels = _channel_levels(sampled_grid[::step, ::step].reshape(-1))
+        sample = sampled_grid
+        if sampled_grid.ndim >= 2:
+            step = max(1, sampled_grid.shape[1] // 240)
+            sample = sampled_grid[::step, ::step]
+        levels = _channel_levels(sample.reshape(-1))
         lut = np.digitize(levels, thresholds).astype(np.uint8)
+        if bpc == 5:
+            if sampled_grid.ndim == 3 and sampled_grid.shape[2] == 3:
+                return _pack_rgb555(sampled_grid, lut).tobytes()
+            return np.packbits(_SYMBOL_BITS[bpc][lut[sampled_grid.reshape(-1)]]).tobytes()
         if sampled_grid.ndim == 3 and sampled_grid.shape[2] == 3 and not sampled_grid.shape[1] % 2:
             return _pack_rgb444(sampled_grid, lut).tobytes()
         values = lut[sampled_grid.reshape(-1)]

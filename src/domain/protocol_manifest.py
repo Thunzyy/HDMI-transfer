@@ -17,6 +17,12 @@ from hdmi_transfer.domain.models import (
     SEQUENTIAL_HEADER_SIZE,
 )
 
+# RGB555 at 1080p and 1 px needs nine chunks. Shorten the 11-chunk
+# code below by fixing its last two sources to zero. Minimum distances
+# at 13/14/18/19 frames are 3/4/5/6. All seeds are outside 1..19.
+SEG_SEEDS_9 = (128, 62, 101, 151, 36, 88, 174, 42, 27,
+               4523, 55, 677, 105, 5962, 114, 5924, 289, 4566, 756)
+
 # A full 32 MiB segment at 1080p, 1 px, 4 bpc has 11 chunks. These
 # ordinary LT seeds encode the eleven unit vectors, the four Hamming
 # parity equations and overall parity. No change to the frame format.

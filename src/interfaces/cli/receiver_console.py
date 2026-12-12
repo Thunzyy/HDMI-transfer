@@ -23,9 +23,10 @@ from hdmi_transfer.adapters.capture.device_registry import detect_devices
 from hdmi_transfer.adapters.capture.resolver import resolve_saved_capture_target
 from hdmi_transfer.core.config import PROFILES
 from hdmi_transfer.domain.transfer_defaults import (
-    DEFAULT_PROFILE_NAME, DEFAULT_MODE, DEFAULT_BITS_PER_CHANNEL,
+    DEFAULT_PROFILE_NAME, DEFAULT_MODE, SUPPORTED_BITS_PER_CHANNEL,
 )
 from hdmi_transfer.core import settings
+from hdmi_transfer.interfaces.cli import saved_bpc
 from hdmi_transfer.interfaces.cli.receive import run_receive
 
 
@@ -123,7 +124,7 @@ def _action_receive() -> None:
     cfg = settings.load()["receiver"]
 
     profile_name = cfg.get("profile", DEFAULT_PROFILE_NAME)
-    profile = replace(PROFILES[profile_name], bits_per_channel=int(cfg.get("bpc", DEFAULT_BITS_PER_CHANNEL)))
+    profile = replace(PROFILES[profile_name], bits_per_channel=saved_bpc(cfg))
     source = None
 
     # Fast path: try saved device directly (skip full detection scan)
@@ -189,7 +190,7 @@ def _action_calibrate() -> None:
         choices=list(PROFILES.keys()),
         default=default_profile,
     ).execute()
-    profile = replace(PROFILES[profile_name], bits_per_channel=int(cfg.get("bpc", DEFAULT_BITS_PER_CHANNEL)))
+    profile = replace(PROFILES[profile_name], bits_per_channel=saved_bpc(cfg))
 
     # Import and call the calibrate recv function
     from hdmi_transfer.interfaces.cli.calibrate import _cmd_recv
@@ -235,7 +236,7 @@ def _action_settings() -> None:
     print(f"  Capture device:  {cfg.get('device_name') or '(auto-detect)'}")
     print(f"  Profile:         {cfg.get('profile', DEFAULT_PROFILE_NAME)}")
     print(f"  Receive mode:    {cfg.get('mode', DEFAULT_MODE)}")
-    print(f"  Encoding:        {cfg.get('bpc', DEFAULT_BITS_PER_CHANNEL)} bpc")
+    print(f"  Encoding:        {saved_bpc(cfg)} bpc")
     print(f"  Output dir:      {cfg.get('output', 'received_files')}")
     print()
 
@@ -285,8 +286,8 @@ def _action_settings() -> None:
 
     elif action == "Change encoding":
         picked = inquirer.select(
-            message="Bits per colour channel:", choices=[1, 2, 3, 4],
-            default=int(cfg.get("bpc", DEFAULT_BITS_PER_CHANNEL)),
+            message="Bits per colour channel:", choices=list(SUPPORTED_BITS_PER_CHANNEL),
+            default=saved_bpc(cfg),
         ).execute()
         settings.set_value("receiver", "bpc", picked)
         print(f"  Saved: encoding = {picked} bpc")

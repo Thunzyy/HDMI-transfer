@@ -10,6 +10,7 @@ from hdmi_transfer.adapters.trial_segments import TrialSegments, trial_seed
 from hdmi_transfer.application.segmented_receive import SegmentedReceive
 from hdmi_transfer.core.config import PROFILES, ResolutionProfile
 from hdmi_transfer.domain.protocol_manifest import SEG_INLINE_FIXED
+from hdmi_transfer.domain.transfer_defaults import SUPPORTED_BITS_PER_CHANNEL
 from hdmi_transfer.core.protocols.encoding import pixels_to_bytes
 from hdmi_transfer.core.protocols.segmented import (
     DATA_HEADER_SIZE, DEFAULT_SEGMENT_SIZE, HEADER_INTERVAL_FRAMES, parse_frame_bytes, segment_k,
@@ -89,7 +90,7 @@ class OfflineTuning:
         if not self.index < index < count:
             return None
         bpc, fps, digest = (meta.get(k) for k in ("bpc", "fps", "hash"))
-        if type(bpc) is not int or bpc not in (1, 2, 3, 4) or type(fps) is not int or not 1 <= fps <= 360:
+        if type(bpc) is not int or bpc not in SUPPORTED_BITS_PER_CHANNEL or type(fps) is not int or not 1 <= fps <= 360:
             return None
         if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
             return None
@@ -141,8 +142,8 @@ class OfflineTuning:
             # verified seed count plus the same headroom as connected tuning.
             ratio = max(s["last_seed"] / s["chunks"] for s in [*store.samples, projection])
             required = (ratio - 1) * 100
-            # Keep all 16 protected positions for the 11-chunk RGB444 grid.
-            floor = {11: 40, 44: 25}.get(projection["chunks"], 15)
+            # Keep all 14 RGB555 or 16 RGB444 protected positions at 1 px.
+            floor = {9: 50, 11: 40, 44: 25}.get(projection["chunks"], 15)
             extra = max(floor, 5 * math.ceil((required + 10 - 1e-8) / 5))
             if extra > 65:
                 row["reason"] = "low margin"

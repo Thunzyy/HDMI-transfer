@@ -586,9 +586,11 @@ def test_trial_end_does_not_stop_a_replacement_or_pause_auto_receive(app_client,
 
 
 @pytest.mark.parametrize("corrupt_hash", [False, True])
-@pytest.mark.parametrize("grid", ["balanced", "hd6", "hd4", "hd2", "hd1"])
+@pytest.mark.parametrize("grid,bpc", [
+    ("balanced", 2), ("hd6", 2), ("hd4", 2), ("hd2", 4), ("hd1", 4), ("hd1", 5),
+])
 def test_offline_tune_capture_falls_back_after_unreadable_pass(
-    app_client, monkeypatch, tmp_path, corrupt_hash, grid,
+    app_client, monkeypatch, tmp_path, corrupt_hash, grid, bpc,
 ):
     import json
     import zlib
@@ -613,7 +615,6 @@ def test_offline_tune_capture_falls_back_after_unreadable_pass(
     assert response.status_code == 200
     worker = app._receiver_worker
     control = SegmentedProtocol(PROFILE)
-    bpc = 4 if grid in ("hd2", "hd1") else 2
     data_profile = replace(PROFILES[grid], bits_per_channel=bpc)
     proto = SegmentedProtocol(data_profile)
     _, _, prefix = _file_stream()
@@ -683,7 +684,7 @@ def test_offline_tune_capture_falls_back_after_unreadable_pass(
         assert status["best"]["bpc"] == bpc and status["best"]["segments"] == 2
         assert status["profile_saved"] and saved["bpc"] == bpc and saved["fps"] == 30
         if grid == "hd1":
-            assert saved["redundancy_pct"] >= 40
+            assert saved["redundancy_pct"] >= (50 if bpc == 5 else 40)
         assert saved["profile"] == status["best"]["profile"] == grid
         assert status["best"]["block_size"] == data_profile.block_size
         assert saved["redundancy_pct"] == status["best"]["redundancy_pct"]

@@ -43,7 +43,7 @@ from hdmi_transfer.core.config import (
 from hdmi_transfer.core.file_handling.writer import write_output
 from hdmi_transfer.core.protocols import get_protocol
 from hdmi_transfer.domain.transfer_defaults import (
-    DEFAULT_PROFILE_NAME, DEFAULT_MODE, DEFAULT_BITS_PER_CHANNEL,
+    DEFAULT_PROFILE_NAME, DEFAULT_MODE, DEFAULT_BITS_PER_CHANNEL, SUPPORTED_BITS_PER_CHANNEL,
 )
 
 
@@ -77,7 +77,7 @@ def _build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_PROFILE_NAME,
         help="Resolution profile: speed (1080p@240fps), balanced, hd6, hd4, hd2, hd1 (1080p@60fps), quality (4K@30fps)",
     )
-    parser.add_argument("--bpc", type=int, choices=(1, 2, 3, 4), default=DEFAULT_BITS_PER_CHANNEL,
+    parser.add_argument("--bpc", type=int, choices=SUPPORTED_BITS_PER_CHANNEL, default=DEFAULT_BITS_PER_CHANNEL,
                         help="Bits per colour channel (default: 2)")
     parser.add_argument("--recalibrate", action="store_true",
                         help="Ignore the saved calibration and learn the capture path again")

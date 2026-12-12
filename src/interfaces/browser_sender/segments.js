@@ -179,7 +179,7 @@ function segmentsChooseIndices(seed, K) {
 // The v3 receiver already accepts arbitrary seeds. Swap positions so a
 // repeat pass never reuses any of the systematic or parity droplets.
 function segmentWireSeed(k, position) {
-  const seeds = k === 11 ? SEG_SEEDS_11 : k === 44 ? SEG_SEEDS_44 : null;
+  const seeds = k === 9 ? SEG_SEEDS_9 : k === 11 ? SEG_SEEDS_11 : k === 44 ? SEG_SEEDS_44 : null;
   if (!seeds) return position;
   if (position <= seeds.length) return seeds[position - 1];
   const index = seeds.indexOf(position);

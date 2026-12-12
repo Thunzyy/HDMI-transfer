@@ -22,6 +22,7 @@ from hdmi_transfer.domain.transfer_defaults import (
     DEFAULT_BITS_PER_CHANNEL,
     DEFAULT_MODE,
     DEFAULT_PROFILE_NAME,
+    SUPPORTED_BITS_PER_CHANNEL,
 )
 
 
@@ -244,7 +245,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--profile", choices=list(PROFILES), default=DEFAULT_PROFILE_NAME)
     parser.add_argument("--mode", choices=["sequential", "fountain"], default=DEFAULT_MODE)
-    parser.add_argument("--bpc", type=int, choices=[1, 2, 3, 4], default=DEFAULT_BITS_PER_CHANNEL,
+    parser.add_argument("--bpc", type=int, choices=SUPPORTED_BITS_PER_CHANNEL, default=DEFAULT_BITS_PER_CHANNEL,
                         help=f"Bits per color channel (default: {DEFAULT_BITS_PER_CHANNEL})")
     parser.add_argument("--size", type=_positive_int, default=100,
                         help="Payload size in KiB (default: 100)")

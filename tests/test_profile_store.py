@@ -35,11 +35,24 @@ def test_name_is_required_and_unique(store):
 
 
 @pytest.mark.parametrize("field, value", [
-    ("profile", "x"), ("mode", "fast"), ("bpc", 5), ("preview_quality", 50),
+    ("profile", "x"), ("mode", "fast"), ("preview_quality", 50),
+    ("bpc", 0), ("bpc", 6), ("bpc", True), ("bpc", 5.5), ("bpc", None),
 ])
 def test_invalid_values_rejected(store, field, value):
     with pytest.raises(ProfileError):
         store.create(profile(**{field: value}))
+
+
+def test_five_bpc_is_opt_in_and_survives_reopen(tmp_path):
+    path = tmp_path / "profiles.sqlite3"
+    store = ProfileStore(path)
+    pc = store.create({"name": "PC"})
+    assert pc["bpc"] == 2
+    store.update(pc["id"], {"bpc": 5})
+    store.update(pc["id"], {"fps": 30})
+    with pytest.raises(ProfileError):
+        store.update(pc["id"], {"bpc": 6})
+    assert ProfileStore(path).get(pc["id"])["bpc"] == 5
 
 
 def test_update_changes_updated_at_and_fields(store):

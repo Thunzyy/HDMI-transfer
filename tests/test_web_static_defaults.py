@@ -3,6 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 from html.parser import HTMLParser
 
+from hdmi_transfer.domain.transfer_defaults import SUPPORTED_BITS_PER_CHANNEL
+
 
 class SelectedOptions(HTMLParser):
     """Read actual form defaults independently of presentation wording."""
@@ -11,18 +13,36 @@ class SelectedOptions(HTMLParser):
         super().__init__()
         self.current_select = None
         self.selected = {}
+        self.options = {}
         self.feed(html)
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         if tag == "select":
             self.current_select = attrs.get("id")
-        elif tag == "option" and "selected" in attrs:
-            self.selected[self.current_select] = attrs.get("value")
+        elif tag == "option":
+            self.options.setdefault(self.current_select, []).append(attrs.get("value"))
+            if "selected" in attrs:
+                self.selected[self.current_select] = attrs.get("value")
 
     def handle_endtag(self, tag):
         if tag == "select":
             self.current_select = None
+
+
+def test_encoding_menus_offer_all_supported_values() -> None:
+    src = Path(__file__).resolve().parents[1] / "src"
+    expected = [str(value) for value in SUPPORTED_BITS_PER_CHANNEL]
+    menus = {
+        "interfaces/browser_sender/template.html": ["bpcSelect"],
+        "web/static/receiver.html": ["bpcSelect"],
+        "web/static/settings.html": ["defaultBpc", "pfBpc"],
+        "web/static/sender-pc.html": ["pcBpc"],
+    }
+    for path, names in menus.items():
+        form = SelectedOptions((src / path).read_text(encoding="utf-8"))
+        for name in names:
+            assert form.options[name] == expected, (path, name)
 
 
 def test_receiver_html_defaults_to_fountain_bpc2_balanced() -> None:

@@ -16,7 +16,7 @@ from hdmi_transfer.adapters.capture.device_registry import (
 )
 from hdmi_transfer.core.config import PROFILES
 from hdmi_transfer.domain.transfer_defaults import (
-    DEFAULT_PROFILE_NAME, DEFAULT_MODE, DEFAULT_BITS_PER_CHANNEL,
+    DEFAULT_PROFILE_NAME, DEFAULT_MODE, DEFAULT_BITS_PER_CHANNEL, SUPPORTED_BITS_PER_CHANNEL,
 )
 
 from .preview_stream import create_preview_response
@@ -81,6 +81,13 @@ def start_receiver_worker(
         or len(trial_id) != 16 or any(c not in "0123456789abcdef" for c in trial_id)
     ):
         raise ValueError("Invalid trial transfer id")
+    encoding = settings.get("bpc", DEFAULT_BITS_PER_CHANNEL)
+    if type(encoding) not in (int, str):
+        raise ValueError("Invalid encoding")
+    bpc = int(encoding)
+    if bpc not in SUPPORTED_BITS_PER_CHANNEL:
+        bpc = DEFAULT_BITS_PER_CHANNEL
+
     old_worker = app._receiver_worker
     if old_worker is not None and old_worker.is_alive():
         if offline_tune and old_worker.get_runtime_state().get("state") in ("receiving", "tuning"):
@@ -94,10 +101,6 @@ def start_receiver_worker(
     mode = settings.get("mode", DEFAULT_MODE)
     output = settings.get("output", app.config["OUTPUT_DIR"])
     require_preflight = bool(settings.get("preflight", True))
-    bpc = int(settings.get("bpc", DEFAULT_BITS_PER_CHANNEL))
-    if bpc not in (1, 2, 3, 4):
-        bpc = DEFAULT_BITS_PER_CHANNEL
-
     base_profile = PROFILES.get(profile_name)
     if base_profile is None:
         raise ValueError(f"Unknown profile: {profile_name}")

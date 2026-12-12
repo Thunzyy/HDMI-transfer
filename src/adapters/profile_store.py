@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 from hdmi_transfer.core.config import PROFILES
+from hdmi_transfer.domain.transfer_defaults import SUPPORTED_BITS_PER_CHANNEL
 
 log = logging.getLogger(__name__)
 
@@ -59,7 +60,6 @@ _DEFAULTS = {"device_name": None, "device_index": None, "profile": "balanced",
              "mode": "fountain", "bpc": 2, "preview_quality": 45,
              "redundancy_pct": 50, "fps": None, "tuned_at": None, "tuned_kbps": None, "tuning_json": None}
 _MODES = ("fountain", "sequential", "auto")
-_BPC = (1, 2, 3, 4)
 _PREVIEW_QUALITIES = (45, 60, 75, 90)
 _LOCK = threading.Lock()
 
@@ -92,9 +92,11 @@ def _validated(data: dict) -> dict:
         raise ProfileError(f"Unknown profile: {data['profile']}")
     if data["mode"] not in _MODES:
         raise ProfileError(f"Unknown mode: {data['mode']}")
+    if type(data["bpc"]) not in (int, str):
+        raise ProfileError("Invalid encoding")
     bpc = _int(data["bpc"], "encoding")
-    if bpc not in _BPC:
-        raise ProfileError("Encoding must be 1, 2, 3 or 4 bpc")
+    if bpc not in SUPPORTED_BITS_PER_CHANNEL:
+        raise ProfileError(f"Encoding must be between 1 and {max(SUPPORTED_BITS_PER_CHANNEL)} bpc")
     preview = _int(data["preview_quality"], "preview quality")
     if preview not in _PREVIEW_QUALITIES:
         raise ProfileError("Unknown preview quality")
