@@ -226,7 +226,14 @@ working without profiles.
   profile's hint matches, the worker reports `matched_profile_id` and the
   supervisor makes it the active profile. Deleting a profile removes its
   calibration entries.
-- **Find best settings** (browser sender, `tuneBtn` in `app.js`): sends several
+- **Offline tuning** starts with `offline_tune: true` on the receiver's
+  local `/api/receive/start`. The browser sender needs no connection to it.
+  After preflight, binary v3 control headers (tag `0x4843`) announce a run,
+  pass index, encoding, fps and file hash. Data uses tag `0x4854`. Both tags
+  are CRC-covered and ignored by ordinary file reception. The final control
+  header carries elapsed times. `adapters/offline_tuning.py` ranks verified
+  passes, and the receiver displays a code to enter on the sender.
+- **Connected tuning** (browser sender, `tuneBtn` in `app.js`): sends several
   `trial` payloads that the receiver decodes and checks but neither saves nor
   records in history, then writes the best setup into the profile (`bpc`,
   `fps`, `redundancy_pct`, `tuned_at`, `tuned_kbps`, `tuning_json`). The sender

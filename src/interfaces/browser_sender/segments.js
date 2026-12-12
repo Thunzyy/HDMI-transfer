@@ -195,10 +195,10 @@ function segmentsFrameCrc(pre, tail) {
   return crc32(tail, crc32(pre));
 }
 
-function buildSegmentedDataFrame(frameSize, meta, payload, frame = new Uint8Array(frameSize)) {
+function buildSegmentedDataFrame(frameSize, meta, payload, frame = new Uint8Array(frameSize), magic = SEGMENTED_MAGIC) {
   if (SEG_DATA_HEADER_LEN + payload.length > frameSize) throw new Error("frame too small for payload");
   const view = new DataView(frame.buffer);
-  view.setUint16(0, SEGMENTED_MAGIC, false);
+  view.setUint16(0, magic, false);
   view.setUint8(2, SEG_KIND_DATA);
   view.setBigUint64(3, BigInt(meta.transferId), false);
   view.setUint32(11, meta.segmentIndex, false);
@@ -211,13 +211,13 @@ function buildSegmentedDataFrame(frameSize, meta, payload, frame = new Uint8Arra
   return frame;
 }
 
-function buildSegmentedHeaderFrame(frameSize, h) {
+function buildSegmentedHeaderFrame(frameSize, h, magic = SEGMENTED_MAGIC) {
   const name = segmentsUtf8.encode(h.name);
   if (name.length > SEG_MAX_NAME_BYTES) throw new Error("transfer name exceeds 1024 UTF-8 bytes");
   if (SEG_HEADER_FRAME_PRE_CRC + name.length + 4 > frameSize) throw new Error("frame too small for header");
   const frame = new Uint8Array(frameSize);
   const view = new DataView(frame.buffer);
-  view.setUint16(0, SEGMENTED_MAGIC, false);
+  view.setUint16(0, magic, false);
   view.setUint8(2, SEG_KIND_HEADER);
   view.setBigUint64(3, BigInt(h.transferId), false);
   view.setBigUint64(11, BigInt(h.totalSize), false);

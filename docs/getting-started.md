@@ -96,6 +96,8 @@ sender.html → HDMI output → HDMI input → USB output → Receive interface
 6. Click **Start** on the receiver, then **Start transmission** on the sender. Allow full-screen mode if prompted. Nothing should cover the signal shown to the capture card. For the first offline transfer, wait for **Calibration saved** on the receiver, then press **Enter on the sending computer**. The saved setup is rechecked briefly on later transfers. See [calibration and saved setups](calibration.md) to force recalibration or use automatic confirmation in local test mode.
 7. Wait for **Download**, save the file and stop transmission. Compare SHA-256 hashes of the original and downloaded files to validate the hardware path.
 
+To [measure the best settings](calibration.md#find-best-settings-tuning) without a shared network, click **Find best settings** on the receiver first, then in **sender.html**. After 30–60 seconds enter the receiver's code on the sender and click **Apply**.
+
 In PowerShell:
 
 ```powershell

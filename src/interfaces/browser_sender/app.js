@@ -2301,7 +2301,7 @@
       renderTuneResults(results, best);
       tuneDetails.hidden = results.length === 0;
     }
-    tuneBtn.hidden = !pc;
+    document.getElementById("offlineTune").hidden = !!pc;
     testFileBtn.hidden = !pc;
     refreshTuneButton();
     updateModeCallout();
@@ -2311,7 +2311,7 @@
   function refreshTuneButton() {
     if (!tuneBtn) return;
     tuneBtn.textContent = state.tuning ? "Stop tuning" : "Find best settings";
-    tuneBtn.disabled = state.tuning ? false : (!runtimeOptions.senderPc || state.running);
+    tuneBtn.disabled = !state.tuning && state.running;
     testFileBtn.disabled = state.tuning || !runtimeOptions.senderPc || state.running;
   }
 
@@ -2470,12 +2470,23 @@
 
   function tuningCandidates() {
     const top = topTuningFps();
-    const rates = [top];
-    if (top >= 20) rates.push(Math.floor(top / 2));
+    const width = Math.round(window.screen.width * window.devicePixelRatio);
+    const height = Math.round(window.screen.height * window.devicePixelRatio);
+    const hd = width >= 1920 && height >= 1080 && top >= 30;
     const candidates = [];
-    [3, 2, 1].forEach((bpc) => rates.forEach((fps) => candidates.push({
+    const add = (bpc, fps) => candidates.push({
       bpc, fps, ceilingKbps: (bytesPerFrameForBpc(bpc) * fps) / 1024,
-    })));
+    });
+    add(3, top);
+    add(2, top);
+    if (!hd) add(1, top);
+    if (top >= 50) {
+      // A 60 Hz display can feed a 30 fps capture card. Bound the sweep to
+      // four passes, keeping the more robust half-rate path on every display.
+      const half = Math.floor(top / 2);
+      if (hd) add(3, half);
+      add(2, half);
+    }
     return candidates.sort((a, b) => b.ceilingKbps - a.ceilingKbps);
   }
 
@@ -2535,21 +2546,21 @@
     let error = null;
     try {
       if (!hasFullscreenViewport() && document.documentElement.requestFullscreen) {
-        senderPcInfo.textContent = "Entering fullscreen...";
+        if (runtimeOptions.senderPc) senderPcInfo.textContent = "Entering fullscreen...";
         await document.documentElement.requestFullscreen().catch(() => {});
         // Let the browser's fullscreen notice clear before the first pattern.
         if (document.fullscreenElement) await sleep(PREFLIGHT_FULLSCREEN_SETTLE_MS);
       }
       if (state.tuning) await work();
     } catch (caught) {
-      console.error("Sender PC trial failed", caught);
+      if (state.tuning) console.error("Sender PC trial failed", caught);
       error = caught;
     }
     const cancelled = !state.tuning;
     state.tuning = false;
     config.fountainAutoStop = previousAutoStop;
     resetPayloadState();
-    applySenderPcSettings(runtimeOptions.senderPc);
+    if (runtimeOptions.senderPc) applySenderPcSettings(runtimeOptions.senderPc);
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     if (loaded && previousSelection) {
       state.selection = previousSelection;
@@ -2597,13 +2608,7 @@
     }
   }
 
-  async function measurePass(candidate, seconds, probe, deadline) {
-    const { bpc, fps, redundancy_pct: extra } = candidate;
-    const result = { bpc, fps, redundancy_pct: extra, probe, ok: false };
-    resetPayloadState();
-    applySenderPcSettings(runtimeOptions.senderPc, { mode: "fountain", bpc, fps, redundancy_pct: extra });
-    const payload = segPayloadSize();
-    const plan = tuningPlan(payload, fps, seconds, extra, probe);
+  async function makeTrialFile(payload, plan) {
     const path = "tuning.bin";
     const manifestSize = buildStreamManifest([{ path, file: new Blob() }]).manifestSize;
     const size = plan.count * plan.segmentSize - manifestSize;
@@ -2611,6 +2616,17 @@
     const hash = Array.from(await computeSHA256(bytes), (v) => v.toString(16).padStart(2, "0")).join("");
     const stream = buildStreamManifest([{ path, file: new File([bytes], path) }]);
     const transfer = await planSegmentedTransfer(stream, payload, plan.segmentSize);
+    return { stream, transfer, hash, size };
+  }
+
+  async function measurePass(candidate, seconds, probe, deadline) {
+    const { bpc, fps, redundancy_pct: extra } = candidate;
+    const result = { bpc, fps, redundancy_pct: extra, probe, ok: false };
+    resetPayloadState();
+    applySenderPcSettings(runtimeOptions.senderPc, { mode: "fountain", bpc, fps, redundancy_pct: extra });
+    const payload = segPayloadSize();
+    const plan = tuningPlan(payload, fps, seconds, extra, probe);
+    const { stream, transfer, hash, size } = await makeTrialFile(payload, plan);
     const hex = transfer.hex;
     if (!state.tuning || performance.now() >= deadline) return { ...result, reason: "stopped" };
     applySegmentedStream(stream, transfer, false);
@@ -2634,6 +2650,135 @@
       }).catch(() => {});
     }
   }
+
+  // One-way sweep. Repeated binary control headers carry the test plan
+  // even when a denser encoding fails. Neither tag is a normal file frame.
+  const TUNE_CONTROL = 0x4843, TUNE_DATA = 0x4854;
+  const offlineStatus = document.getElementById("offlineTuneStatus");
+  const codeDetails = document.getElementById("tuningCodeDetails");
+  const codeForm = document.getElementById("tuningCodeForm");
+  const codeInput = document.getElementById("tuningCode");
+
+  async function sendOfflineSweep(deadline) {
+    config.detectedHz = await detectRefreshRate(24);
+    const candidates = tuningCandidates();
+    const count = candidates.length;
+    const run = Array.from(randomPayload(8), b => b.toString(16).padStart(2, "0")).join("");
+    const elapsed = [];
+    let last = 0;
+    async function tick(fps) {
+      let now;
+      do {
+        now = await new Promise(requestAnimationFrame);
+        if (!state.tuning) throw new Error("Stopped");
+        if (performance.now() > deadline) throw new Error("Display too slow. Try a lower profile.");
+      } while (now - last < 950 / fps);
+      last = now;
+    }
+    const show = (raw, bpc) => {
+      bytesToValues(raw, bpc);
+      drawValues(state.vals, bpc);
+    };
+    async function marker(header, index, info) {
+      const name = JSON.stringify({ run, index, count, ...info });
+      const raw = buildSegmentedHeaderFrame(bytesPerFrameForBpc(1), { ...header, name }, TUNE_CONTROL);
+      const until = performance.now() + (index === count ? 1600 : 850);
+      do {
+        await tick(config.detectedHz);
+        show(raw, 1);
+      } while (performance.now() < until);
+    }
+
+    state.preflightPayload = await getPreflightPayload();
+    state.preflightPayloads = {};
+    state.preflightFrames = 0;
+    state.preflightRenderBpc = 1;
+    const ready = performance.now() + 3000;
+    while (performance.now() < ready) {
+      await tick(config.detectedHz);
+      renderPreflightFrame();
+      state.preflightFrames++;
+    }
+    let header;
+    for (const [index, { bpc, fps }] of candidates.entries()) {
+      const seconds = Math.min(19, 38 / count, ((deadline - performance.now()) / 1000 - 3) / (count - index) - 1.5);
+      if (seconds < 5) throw new Error("Display too slow. Try a lower profile.");
+      const frameSize = bytesPerFrameForBpc(bpc);
+      const payload = frameSize - SEG_DATA_HEADER_LEN;
+      const plan = tuningPlan(payload, fps, seconds, 65, false);
+      const { stream, transfer, hash } = await makeTrialFile(payload, plan);
+      header = transfer.header;
+      const frame = new Uint8Array(frameSize);
+      const scratch = frame.subarray(SEG_DATA_HEADER_LEN);
+      const signature = buildSegmentedHeaderFrame(frameSize, header, TUNE_DATA);
+      let read = readWrappedSegment(stream, transfer, 0);
+      await marker(header, index, { bpc, fps, hash });
+      const start = performance.now();
+      for (let part = 0; part < plan.count; part++) {
+        const { wrapped } = await read;
+        if (part + 1 < plan.count) read = readWrappedSegment(stream, transfer, part + 1);
+        const { K, chunks } = segmentChunks(wrapped, payload);
+        const meta = { ...header, segmentIndex: part, K, seed: 1 };
+        for (let pos = 0; meta.seed <= plan.target; pos++) {
+          await tick(fps);
+          if (pos % SEG_HEADER_INTERVAL_FRAMES === 0) show(signature, bpc);
+          else {
+            const data = buildSegmentedDroplet(chunks, meta.seed, scratch);
+            show(buildSegmentedDataFrame(frameSize, meta, data, frame, TUNE_DATA), bpc);
+            meta.seed++;
+          }
+        }
+      }
+      elapsed.push(Math.round(performance.now() - start + 1000 / fps));
+    }
+    await marker(header, count, { elapsed });
+  }
+
+  async function findOfflineSettings() {
+    if (state.running || state.tuning) return;
+    if (!PROFILES[config.profileName]) {
+      offlineStatus.textContent = "Choose the same preset as the receiver.";
+      return;
+    }
+    const deadline = performance.now() + 59000;
+    codeDetails.open = false;
+    codeInput.value = "";
+    offlineStatus.textContent = "Measuring HDMI signal…";
+    const { error, cancelled } = await trialSession(async () => {
+      setSettingsEnabled(false);
+      startBtn.disabled = recalibrateBtn.disabled = true;
+      canvasWrap.classList.add("active");
+      try {
+        await sendOfflineSweep(deadline);
+      } finally {
+        canvasWrap.classList.remove("active");
+        state.preflightPayload = null;
+        state.preflightFrames = 0;
+        recalibrateBtn.disabled = false;
+      }
+    });
+    setSettingsEnabled(true);
+    offlineStatus.textContent = cancelled ? "Measurement stopped." : error ? error.message
+      : "Enter the code shown on the receiver.";
+    if (!cancelled && !error) {
+      codeDetails.open = true;
+      codeInput.focus();
+    }
+  }
+
+  codeForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (state.tuning || state.running || runtimeOptions.senderPc) return;
+    const match = /^([123])-(\d{1,3})-(\d{1,2})$/.exec(codeInput.value.trim());
+    if (!match || +match[2] < 1 || +match[2] > topTuningFps() || +match[3] < 15 || +match[3] > 65) {
+      offlineStatus.textContent = "Check the code and display refresh rate.";
+      return;
+    }
+    applySenderPcSettings({ mode: "fountain", bpc: +match[1], fps: +match[2], redundancy_pct: +match[3] });
+    saveSettings();
+    codeDetails.open = false;
+    offlineStatus.textContent = `${+match[1]} bpc · ${+match[2]} fps · ${+match[3]}%`;
+  });
 
   async function findBestSettings() {
     const pc = runtimeOptions.senderPc;
@@ -2800,7 +2945,8 @@
       cancelTuning();
       return;
     }
-    findBestSettings();
+    if (runtimeOptions.senderPc) findBestSettings();
+    else findOfflineSettings();
   });
   [bpcSelect, protocolSelect, profileSelect, fpsModeSelect, manualFpsInput, fountainRedundancyInput]
     .forEach((el) => el.addEventListener("change", scheduleSenderPcSave));

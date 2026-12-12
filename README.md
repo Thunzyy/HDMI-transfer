@@ -185,7 +185,9 @@ Actual useful-file throughput is lower because of Fountain redundancy, frame los
 
 ### Tuning a 30 Hz display
 
-With a temporary connection to the receiver, open **Send**, choose **Sender PC** and click **Find best settings**. The [30–60 second measurement](docs/calibration.md#find-best-settings-tuning) checks encoding, fps and redundancy on the fullscreen display. It verifies consecutive segments and the file SHA-256 before saving a result. For HDMI-only operation, enter the same values in **sender.html**. The percentage is a sender setting.
+**Find best settings** works over HDMI alone, including with the standalone **sender.html**. Use **Balanced** on both PCs and choose the capture card in **Receive**. Click **Find best settings** on the receiver first, then on the sender on the HDMI display. After [30–60 seconds](docs/calibration.md#find-best-settings-tuning), enter the receiver's code on the sender and click **Apply**. For example, `2-30-20` selects 2 bpc, 30 fps and 20% redundancy.
+
+At 1080p and 30 Hz the sender compares 3 and 2 bpc at 30 fps. It skips 1 bpc, which remains available manually. The receiver verifies consecutive segments and the file SHA-256 before recommending a setting.
 
 In **Send** or **sender.html**, select **Fountain** and set **Redundancy (%)** below **Mode**. The default of **50%** schedules about 150 data frames per 100 source chunks in each offline pass. The sender remembers the setting in that browser. **Estimated rate** accounts for the extra frames and periodic segment headers. Only the receiver can confirm successful reconstruction.
 

@@ -272,3 +272,28 @@ def test_reused_unaligned_droplets_match_bytewise_xor() -> None:
       }
       process.stdout.write("true");
     """)
+
+
+def test_tuning_filters_by_physical_display_refresh_and_profile():
+    source = (SENDER / "app.js").read_text(encoding="utf-8")
+    helpers = "".join(_function(source, name) for name in
+                      ("topTuningFps", "bytesPerFrameForBpc", "tuningCandidates"))
+    result = _run_node_snippet(helpers + """
+      const config = {rows: 135, cols: 240, profileName: "balanced"};
+      const PROFILES = {balanced: {targetFps: 60}};
+      const window = {};
+      function candidates(width, height, hz, scale=1) {
+        window.screen = {width, height};
+        window.devicePixelRatio = scale;
+        config.detectedHz = hz;
+        return tuningCandidates().map(c => [c.bpc, c.fps]);
+      }
+      console.log(JSON.stringify([
+        candidates(1920,1080,30), candidates(1280,720,30,1.5),
+        candidates(3840,2160,120), candidates(1280,720,30), candidates(1920,1080,24)
+      ]));
+    """)
+    assert result[0] == result[1] == [[3, 30], [2, 30]]
+    assert result[2] == [[3, 60], [2, 60], [3, 30], [2, 30]]
+    assert result[3] == [[3, 30], [2, 30], [1, 30]]
+    assert result[4] == [[3, 24], [2, 24], [1, 24]]

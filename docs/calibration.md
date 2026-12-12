@@ -97,40 +97,57 @@ phase explicitly. Video-file reception keeps its existing playback path.
 
 ## Find best settings (tuning)
 
-1. In **Settings → Sender PCs**, add the PC and choose its capture card.
-2. On that PC, open the receiver's **Send** page and select the PC. Move the
-   browser onto the HDMI display you will use.
-3. Click **Find best settings**. Allow **30–60 seconds** in fullscreen. Escape
-   cancels the run. A failed or cancelled run keeps the previous profile.
-4. Read the encoding, frame rate, redundancy and useful speed in **Sender PC**.
-   **Last measurement** separates the short probes from the verified passes.
+### Two PCs on separate networks
 
-The sender checks the fullscreen refresh rate and caps it at the selected
-profile's limit. Short probes at up to 3 bpc and at full or half cadence
-rank the viable combinations. Each probe uses 75% extra frames so the
-receiver can measure how many were needed. A probe alone cannot win.
+1. Open **Receive** on the receiving PC. Choose the capture card and a preset
+   such as **Balanced**. Select a Sender PC if you want to save the result to
+   its profile. Click **Find best settings**.
+2. On the other PC, open the current **sender.html** on the HDMI display.
+   Use the same preset. If using the served **Send** page, select **No sender PC**
+   for this one-way measurement. No file selection is needed.
+3. Click **Find best settings** on the sender. Leave the fullscreen image
+   unobstructed for **30–60 seconds**. To cancel, press Escape on the sender
+   and click **Stop** on the receiver.
+4. Type the code displayed in **Receive** into the sender and click **Apply**.
+   For example, `2-30-20` sets Fountain, 2 bpc, 30 fps and 20% redundancy.
+   The receiver sets the matching mode and encoding. If no pass qualifies,
+   check the display and preset before retrying. Previous settings are kept.
+   After a reload, expand **Receiver code** to enter a result without
+   repeating the measurement.
 
-The receiver replays the worst observed loss pattern with the Fountain
-chunk count of a full 32 MiB segment, using one byte per chunk to test
-recoverability. The replay estimates redundancy only. The sender takes the
-larger requirement from that replay and the actual segments, adds ten
-percentage points and rounds up to a multiple of five, with a 15% minimum.
-The manual setting still defaults to 50% on a new PC.
+The sender measures the fullscreen display's refresh rate and caps the
+cadence at the preset limit. On 1080p30 it compares only 3 and 2 bpc at
+30 fps. Smaller or slower displays also get a 1 bpc pass. At 50 fps or
+above it also tries 2 bpc at half cadence and, on Full HD or larger
+displays, 3 bpc at half cadence. Binary synchronization markers
+let the receiver find the next pass even when 3 bpc fails.
 
-A sustained pass sends at least two consecutive segments at the proposed
-setting. Every segment has a fixed frame budget, just as on an offline
-transfer. The receiver checks the segments and the sender compares the
-reconstructed file SHA-256 with its own. The useful rate counts the whole
-pass, including headers and the redundant tail. If time permits, the sender
-checks a competing path or refines the redundancy. Only a verified pass
-with enough margin can replace the profile. Test files stay out of the
+Each pass sends at least two consecutive segments with a fixed budget of
+65% extra droplets. The receiver verifies the segment hashes and the file
+SHA-256. It records how many frames were needed before each segment
+decoded. Replaying the worst observed loss pattern at the chunk count of
+a 32 MiB segment estimates the overhead for larger transfers. The decoder
+uses one byte per chunk for this projection.
+
+The receiver takes the larger requirement from the replay and the measured
+segments, adds ten percentage points, rounds up to a multiple of five and
+sets a minimum of 15%. A pass requiring more than 65% is rejected. Ranking
+uses estimated useful speed at the recommended redundancy. The measured
+speed includes the full 65% budget, headers and the redundant tail.
+The default manual setting remains 50%. Trial data stays out of the
 output directory and history.
 
-The automatic measurement needs a temporary HTTP return path. For HDMI-only
-transfers, copy the selected profile, encoding, fps and percentage to the
-standalone sender. Keep the receiver on the matching profile and encoding.
-Use several large files to confirm that the link stays reliable over time.
-The sweep cannot predict long signal interruptions or NAS read stalls.
+### Connected diagnostics
+
+When the sender opens **Send** from the receiver and selects a **Sender PC**,
+**Find best settings** can use HTTP feedback. It uses the same display filter,
+starts with short probes at 75% redundancy, then verifies the most promising
+settings with sustained passes at the proposed redundancy. Only a verified
+pass can update the profile. **Last measurement** shows the results.
+
+Confirm the chosen settings on several large files on the actual capture
+card. A short measurement cannot predict long signal interruptions or
+NAS read stalls.
 
 Earlier short-file results, before segmented tuning, are included for context.
 Measured on SENTITOPC → Elgato 4K X → PCFIXE (Balanced, 1080p60): 3 bpc reached

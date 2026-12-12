@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 from hdmi_transfer.application.preflight import (
     build_calibration_payload,
+    is_calibration_frame_valid,
     is_preflight_start_result,
 )
 from hdmi_transfer.core.capture.sampler import sample_frame
@@ -364,7 +365,9 @@ def test_find_best_settings_measures_candidates_and_saves_the_fastest(browser):
         assert 0 < put["tuned_kbps"] < 720
         measured = [r for r in put["tuning_json"] if r["ok"]]
         skipped = [r for r in put["tuning_json"] if r.get("skipped")]
-        assert {r["bpc"] for r in measured} <= {2, 3} and skipped
+        assert {r["bpc"] for r in measured} <= {2, 3}
+        assert not any(s["bpc"] == 1 for s in starts)
+        assert skipped or {s["bpc"] for s in starts} == {2, 3}
         assert any(not r["ok"] and r["bpc"] == 3 for r in put["tuning_json"])
         winner, = [r for r in measured if r.get("selected")]
         assert not winner["probe"] and winner["segments"] >= 2
@@ -475,6 +478,8 @@ URL_RECEIVER = """
 # Sample the centres of the actual rendered cells. A virtual 30 Hz display
 # keeps the test independent of the desktop refresh rate.
 TUNING_GRID = """
+  Object.defineProperty(window.screen, 'width', {value:1920});
+  Object.defineProperty(window.screen, 'height', {value:1080});
   const tick = window.requestAnimationFrame.bind(window);
   window.requestAnimationFrame = cb => tick(() => tick(cb));
   const draw = CanvasRenderingContext2D.prototype.putImageData;
@@ -633,5 +638,85 @@ def test_cancel_segment_tuning_restores_profile_and_selection(browser, tmp_path)
         assert not browser.execute_script("return window.tuning.puts")
         assert browser.find_element(By.ID, "bpcSelect").get_attribute("value") == "1"
         assert browser.find_element(By.ID, "fountainRedundancyInput").get_attribute("value") == "50"
+    finally:
+        browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)
+
+
+def test_offline_tune_1080p30_canvas_to_receiver_without_network(browser):
+    import time
+    from hdmi_transfer.adapters.offline_tuning import OfflineTuning
+    from hdmi_transfer.core.protocols.xor_ops import warmup
+
+    browser.set_window_size(1920, 1080)
+    browser.get((ROOT / "sender.html").as_uri())
+    browser.execute_script("localStorage.clear()")
+    injected = browser.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": TUNING_GRID + """
+      window.grids = [];
+      window.calls = [];
+      window.fetch = url => { window.calls.push(String(url)); throw Error("offline"); };
+      document.addEventListener("DOMContentLoaded", () => {
+        document.documentElement.requestFullscreen = () => Promise.resolve();
+      });
+    """})
+    try:
+        browser.refresh()
+        warmup()
+        sweep = OfflineTuning()
+        profile = PROFILES["balanced"]
+        sync = get_protocol("sequential", profile=profile)
+        locks = set()
+        captured = 0
+        started = time.monotonic()
+        click_ready(browser, "tuneBtn")
+        result = None
+        seen = []
+        while time.monotonic() - started < 65 and not result:
+            grids, running = browser.execute_script("""
+              return [window.grids.splice(0, 10), document.getElementById("tuneBtn").textContent];
+            """)
+            for encoded in grids:
+                grid = np.frombuffer(base64.b64decode(encoded), np.uint8).reshape(135, 240, 3)
+                if len(locks) < 3:
+                    frame = sync.decode_frame(grid)
+                    if is_preflight_start_result(frame) and is_calibration_frame_valid(grid, profile, frame):
+                        locks.add(frame.frame_index)
+                captured += 1
+                if captured % 20 == 0:
+                    continue
+                update = sweep.feed(grid)
+                if update and update["state"] == "tuning":
+                    seen.append(sweep.bpc)
+                if update and update["state"] == "tuned":
+                    result = update
+                    break
+            if not grids:
+                if running == "Find best settings":
+                    break
+                time.sleep(0.06)
+        assert result, (seen, browser.find_element(By.ID, "offlineTuneStatus").text, browser.get_log("browser"))
+        assert len(locks) == 3
+        assert seen == [3, 2]
+        assert all(r["ok"] and r["segments"] >= 2 for r in result["tuning_json"]), result
+        winner = result["best"]
+        assert winner["bpc"] == 3 and winner["fps"] == 30
+        assert 20 <= winner["redundancy_pct"] <= 65
+        assert winner["estimated_kbps"] >= winner["kbps"]
+        WebDriverWait(browser, 8).until(lambda d: d.find_element(By.ID, "tuningCode").is_displayed())
+        assert 30 <= time.monotonic() - started <= 65
+        code = f"3-30-{winner['redundancy_pct']}"
+        browser.find_element(By.ID, "tuningCode").send_keys(code, Keys.ENTER)
+        assert browser.find_element(By.ID, "bpcSelect").get_attribute("value") == "3"
+        assert browser.find_element(By.ID, "manualFpsInput").get_attribute("value") == "30"
+        assert browser.execute_script("return window.calls") == []
+        browser.refresh()
+        assert browser.find_element(By.ID, "fountainRedundancyInput").get_attribute("value") == str(winner["redundancy_pct"])
+        browser.find_element(By.CSS_SELECTOR, "#tuningCodeDetails summary").click()
+        entry = browser.find_element(By.ID, "tuningCode")
+        entry.send_keys("2-30-99", Keys.ENTER)
+        assert browser.find_element(By.ID, "bpcSelect").get_attribute("value") == "3"
+        entry.clear()
+        entry.send_keys("2-30-20", Keys.ENTER)
+        assert browser.find_element(By.ID, "bpcSelect").get_attribute("value") == "2"
+        assert browser.execute_script("return window.calls") == []
     finally:
         browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)
