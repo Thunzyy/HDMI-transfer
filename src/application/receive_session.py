@@ -77,6 +77,11 @@ class ReceiveSession:
         self._reset_sequential_state()
         self._reset_fountain_state()
 
+    def close(self) -> None:
+        """Release temporary segment decoders when capture stops."""
+        if self._segmented is not None:
+            self._segmented.close()
+
     @property
     def sequential_protocol(self) -> EncodingProtocol:
         return self._sequential_protocol
@@ -213,6 +218,7 @@ class ReceiveSession:
             segmented_events = self._segmented.feed(result.segmented)
             if any(event.kind == "complete" for event in segmented_events):
                 self._completed = True
+                self.close()
             events.extend(segmented_events)
             return events
 
@@ -225,6 +231,7 @@ class ReceiveSession:
         events = self._segmented.finalize_complete_partials()
         if any(event.kind == "complete" for event in events):
             self._completed = True
+            self.close()
         return events
 
     def _segmented_allowed(self) -> bool:

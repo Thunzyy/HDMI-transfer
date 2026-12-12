@@ -29,10 +29,8 @@ from hdmi_transfer.core.protocols.segmented import (
     verified_segment_view,
 )
 
-# Unfinished per-segment decoders kept, least recently used evicted first.  An
-# offline sender loops over every segment, so a segment missed in one pass gets
-# more droplets (fresh seeds) in the next: keeping its decoder lets both passes
-# add up.  Worst-case memory is about MAX_LIVE_DECODERS x segment size (8 x 32 MiB).
+# Keep the eight most recently used decoders in RAM. The disk store can
+# temporarily hold older ones so repair passes need only the missing droplets.
 MAX_LIVE_DECODERS = 8
 MAX_HELD_SEGMENTS = 2
 # An already-received id is asked about again at most this often, so a
@@ -89,9 +87,23 @@ class SegmentStorePort(Protocol):
 
 
 @dataclass
-class _LiveDecoder:
+class LiveDecoder:
     decoder: FountainDecoder
     seen_seeds: set[int] = field(default_factory=set)
+
+
+class DecoderCachePort(Protocol):
+    """Optional session-local overflow. A miss always starts a fresh decoder."""
+
+    def put(self, partial: PartialTransferPort, index: int, live: LiveDecoder) -> None: ...
+
+    def take(
+        self, header: TransferHeader, index: int, k: int, payload_size: int,
+    ) -> LiveDecoder | None: ...
+
+    def forget(self, transfer_id: int) -> None: ...
+
+    def close(self) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -130,12 +142,21 @@ class SegmentedReceive:
         self._already: dict[int, float] = {}
         # Done sets of partials found on disk before their header arrived.
         self._known_done: dict[int, frozenset[int]] = {}
-        self._decoders: OrderedDict[tuple[int, int], _LiveDecoder] = OrderedDict()
+        self._decoders: OrderedDict[tuple[int, int], LiveDecoder] = OrderedDict()
+        factory = getattr(store, "new_decoder_cache", None)
+        self._cache: DecoderCachePort | None = factory() if factory else None
         self._held: OrderedDict[tuple[int, int], _HeldSegment] = OrderedDict()
         self._current: tuple[int, int] | None = None
         self._started_at: float | None = None
         self._bytes_written = 0
         self.skipped_frames = 0
+
+    def close(self) -> None:
+        """Release unfinished decoders without touching verified segments."""
+        self._decoders.clear()
+        self._held.clear()
+        if self._cache is not None:
+            self._cache.close()
 
     @property
     def live_segments(self) -> list[tuple[int, int]]:
@@ -167,9 +188,13 @@ class SegmentedReceive:
             self._started_at = time.monotonic()
         events = self._on_header(frame.header) if frame.header is not None else []
         if frame.kind == "data" and frame.data is not None:
-            # Opening the header can finalize a previously completed partial.
-            if frame.header is None or frame.data.transfer_id in self._partials:
-                events.extend(self._on_data(frame.data, frame.payload))
+            # Opening the header can finalize a partial. Do not mix inline
+            # frames from a conflicting header into a live or parked decoder.
+            if frame.header is not None:
+                active = self._partials.get(frame.data.transfer_id)
+                if active is None or active.header != frame.header:
+                    return events
+            events.extend(self._on_data(frame.data, frame.payload))
         return events
 
     # -- header ---------------------------------------------------------
@@ -251,9 +276,19 @@ class SegmentedReceive:
             del self._decoders[key]
             live = None
         if live is None:
+            # Take before evicting so a full overflow cache never discards
+            # the very segment the sender is repairing.
+            if self._cache is not None and partial is not None:
+                live = self._cache.take(partial.header, d.segment_index, d.k, len(payload))
             if len(self._decoders) >= MAX_LIVE_DECODERS:
-                self._decoders.popitem(last=False)
-            live = self._decoders[key] = _LiveDecoder(FountainDecoder(d.k, len(payload)))
+                (old_tid, old_index), old = self._decoders.popitem(last=False)
+                owner = self._partials.get(old_tid)
+                if self._cache is not None and owner is not None:
+                    self._cache.put(owner, old_index, old)
+                del old  # Release the evicted payloads before decoding or writing.
+            if live is None:
+                live = LiveDecoder(FountainDecoder(d.k, len(payload)))
+            self._decoders[key] = live
         else:
             self._decoders.move_to_end(key)
         self._current = key
@@ -427,6 +462,8 @@ class SegmentedReceive:
 
     def _forget(self, tid: int) -> None:
         """Drop everything this session holds for ``tid``."""
+        if self._cache is not None:
+            self._cache.forget(tid)
         self._partials.pop(tid, None)
         self._known_done.pop(tid, None)
         for table in (self._decoders, self._held):

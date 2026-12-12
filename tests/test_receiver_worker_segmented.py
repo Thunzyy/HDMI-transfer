@@ -641,12 +641,35 @@ def test_offline_tune_capture_falls_back_after_unreadable_pass(
     first = marker(0, bpc=3, fps=30, hash=digest)
     # Older senders omit the grid and always use the control profile.
     opts = {} if grid == "balanced" else {"profile": grid}
+    inline = grid == "hd1"
+    if inline:
+        opts["inline"] = True
     second = marker(1, bpc=bpc, fps=30, hash=digest, **opts)
     images.extend([first, second])
     for part in range(2):
         images.extend([second, first])  # Repeated or stale control frames must not reset the pass.
-        for raw in list(enc.iter_segment_frames(part, 3, data_profile.bits_per_frame // 8))[1:]:
-            images.append(tagged(raw, TRIAL_MAGIC, DATA_HEADER_PRE_CRC, proto))
+        if inline:
+            import struct
+
+            from hdmi_transfer.core.protocols.segmented import wrap_segment
+            from hdmi_transfer.domain.protocol_manifest import (
+                SEG_INLINE_FMT,
+                SEG_KIND_INLINE,
+            )
+
+            # The control marker has a JSON name, but the actual inline
+            # frame carries the filename used by the browser sender.
+            h = enc.header
+            name = b"tuning.bin"
+            head = struct.pack(SEG_INLINE_FMT, TRIAL_MAGIC, SEG_KIND_INLINE, h.transfer_id,
+                               h.total_size, h.manifest_size, h.segment_size, h.segment_count,
+                               len(name), part, 1, 1) + name
+            body = wrap_segment(stream[part * SEGMENT_SIZE:(part + 1) * SEGMENT_SIZE])
+            raw = (head + bytes(4) + body).ljust(data_profile.bits_per_frame // 8, b"\0")
+            images.append(tagged(raw, TRIAL_MAGIC, len(head), proto))
+        else:
+            for raw in list(enc.iter_segment_frames(part, 3, data_profile.bits_per_frame // 8))[1:]:
+                images.append(tagged(raw, TRIAL_MAGIC, DATA_HEADER_PRE_CRC, proto))
     images.append(marker(2, elapsed=[1000, 1000]))
     assert worker._receive_from(_ListCap(images, worker))
     status = worker.get_runtime_state()

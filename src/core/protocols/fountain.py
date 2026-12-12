@@ -137,14 +137,18 @@ class FountainDecoder:
             found_idx = new_indices.pop()
             self.resolve_chunk(found_idx, current_data)
         else:
-            droplet_entry: list = [new_indices, current_data]
-            self.droplets.append(droplet_entry)
-            for idx in new_indices:
-                self.chunk_to_droplets[idx].append(droplet_entry)
+            self.add_residual(new_indices, current_data)
 
         # Auto-trigger GE when BP stalls and enough equations exist
         if not self.is_complete():
             self.try_gaussian_elimination()
+
+    def add_residual(self, indices: set[int], data: np.ndarray) -> None:
+        """Register a peeled equation of two or more still unknown chunks."""
+        entry: list = [indices, data]
+        self.droplets.append(entry)
+        for idx in indices:
+            self.chunk_to_droplets[idx].append(entry)
 
     def resolve_chunk(self, chunk_idx: int, chunk_data: np.ndarray) -> None:
         """Record a recovered chunk and propagate via peeling."""

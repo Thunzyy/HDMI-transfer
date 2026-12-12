@@ -811,8 +811,11 @@ class ReceiverWorker(threading.Thread):
                 return True
             return False
 
-        with FountainPipeline(process, self._profile.bits_per_frame // 8) as pipeline:
-            frames_captured = self._capture_fountain(cap, session, pipeline)
+        try:
+            with FountainPipeline(process, self._profile.bits_per_frame // 8) as pipeline:
+                frames_captured = self._capture_fountain(cap, session, pipeline)
+        finally:
+            session.close()
         if not pipeline.completed and self._stop_event.is_set():
             self._publish("stopped", {
                 "message": "Stopped by user",

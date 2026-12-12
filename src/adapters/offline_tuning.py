@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from dataclasses import replace
 
 from hdmi_transfer.adapters.trial_segments import TrialSegments, trial_seed
 from hdmi_transfer.application.segmented_receive import SegmentedReceive
@@ -17,6 +18,7 @@ from hdmi_transfer.core.protocols.segmented import (
 # Separate CRC-covered tags keep tuning frames out of normal reception.
 CONTROL_MAGIC = 0x4843
 TRIAL_MAGIC = 0x4854
+_TRIAL_NAME = "tuning.bin"
 
 
 class OfflineTuning:
@@ -107,7 +109,7 @@ class OfflineTuning:
         inline = meta.get("inline", False)
         if not isinstance(inline, bool):
             return None
-        prefix = SEG_INLINE_FIXED + len(b"tuning.bin") if inline else DATA_HEADER_SIZE
+        prefix = SEG_INLINE_FIXED + len(_TRIAL_NAME.encode("utf-8")) if inline else DATA_HEADER_SIZE
         payload = symbols * bpc // 8 - prefix
         if payload <= 0 or segment_k(h.segment_size, payload) > 4096:
             return None
@@ -118,7 +120,10 @@ class OfflineTuning:
         self._target = math.ceil(self._k * 1.65)
         self._store = TrialSegments(h.transfer_id)
         self._session = SegmentedReceive(self._store, progress_due=lambda _: False)
-        self._session.feed(marker)
+        # A control marker carries JSON instead of the filename. Open the
+        # trial under the same name as its inline frames, so all transfer
+        # fields can be checked exactly as they are for a real file.
+        self._session.feed(replace(marker, header=replace(h, name=_TRIAL_NAME)))
         self.results.append(dict(index=index, bpc=bpc, fps=fps, profile=profile.name,
                                  block_size=profile.block_size, inline=inline, ok=False, reason="incomplete"))
         return dict(state="tuning", message=f"Measuring {index + 1}/{count} · {profile.block_size} px · {bpc} bpc · {fps} fps")

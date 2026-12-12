@@ -31,6 +31,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from hdmi_transfer.adapters.decoder_cache import DecoderCache
 from hdmi_transfer.application.segmented_receive import PermanentTransferError
 from hdmi_transfer.core.file_handling.stream_manifest import (
     ManifestEntry,
@@ -430,6 +431,9 @@ class SegmentStore:
     @property
     def _partial_root(self) -> Path:
         return self._output_dir / PARTIAL_DIRNAME
+
+    def new_decoder_cache(self) -> DecoderCache:
+        return DecoderCache(self._partial_root, self._free_space)
 
     def _dir_for(self, transfer_id: int) -> Path | None:
         if not 0 <= transfer_id < 2 ** 64:

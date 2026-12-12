@@ -121,6 +121,14 @@ def _receive_with_session(
         segment_store=SegmentStore(output_dir),
         is_transfer_completed=HistoryStore().is_completed_transfer,
     )
+    try:
+        _capture_session(cap, output_dir, session)
+    finally:
+        session.close()
+
+
+def _capture_session(cap: object, output_dir: str, session: ReceiveSession) -> None:
+    profile, mode = session.profile, session.mode
     fps_reporter = FPSReporter(report_interval_s=2.0)
     capture_fps_str = ""
     preview_enabled = _preview_enabled()
