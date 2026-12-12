@@ -36,6 +36,11 @@ def test_brand_is_centered_in_the_header(browser, server, page):
         return [b.left + b.width / 2, h.left + h.width / 2];
     """)
     assert abs(brand - header) <= 2
+    assert browser.execute_script("return getComputedStyle(document.querySelector('#header')).borderBottomWidth") == "0px"
+    if page.startswith("/settings"):
+        assert browser.execute_script(
+            "return getComputedStyle(document.querySelector('.center-top')).borderBottomWidth"
+        ) == "0px"
     assert browser.find_element(By.CSS_SELECTOR, "#header .h-brand").text == "HDMI Transfer"
 
 
