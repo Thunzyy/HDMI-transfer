@@ -2943,11 +2943,15 @@
         renderPreflightFrame();
         state.preflightFrames++;
       }
-      let header;
+      let header, pace = 1;
       for (const [index, { bpc, fps, profile, block_size: block }] of candidates.entries()) {
         setSweepGrid(block);
-        const seconds = Math.min(19, 38 / count, ((deadline - performance.now()) / 1000 - 3) / (count - index) - 1.1);
-        if (seconds < 2.5) throw new Error("Display too slow. Try a lower profile.");
+        // Preserve time for every control marker and the final result.
+        // On slower displays trim the next synthetic file, never its FPS
+        // or parity budget. The actual elapsed time still determines rank.
+        const available = ((deadline - performance.now()) / 1000 - 3) / (count - index) - 1.1;
+        if (available < 2.5) throw new Error("Display too slow. Try a lower profile.");
+        const seconds = Math.min(19, 38 / count, available) * pace;
         const frameSize = bytesPerFrameForBpc(bpc);
         const inline = inlineEnabled(bpc, block);
         const payload = frameSize - (inline ? inlinePrefixSize("tuning.bin") : SEG_DATA_HEADER_LEN);
@@ -2998,7 +3002,11 @@
             }
           }
         }
-        elapsed.push(Math.round(performance.now() - start + 1000 / fps));
+        const duration = Math.round(performance.now() - start + 1000 / fps);
+        elapsed.push(duration);
+        const headers = inline ? 0 : Math.ceil(plan.target / (SEG_HEADER_INTERVAL_FRAMES - 1));
+        const plannedMs = plan.count * (plan.target + headers) * 1000 / fps;
+        pace = Math.min(1, plannedMs / duration);
         for (const worker of sweepWorkers) worker.stop();
         sweepWorkers = [];
       }
@@ -3105,7 +3113,9 @@
         const extra = Math.max(probe.recommended,
           5 * Math.ceil((10 + probe.loss_pct + uncertainty) / 5));
         const estimate = probe.kbps * 175 / (100 + extra);
-        shortlist.push({ ...candidate, redundancy_pct: extra, estimate });
+        // A 3 s probe can take longer when drawing or capture falls behind
+        // the display clock. Size the sustained trial at the observed pace.
+        shortlist.push({ ...candidate, redundancy_pct: extra, estimate, probeSeconds: probe.seconds });
         shortlist.sort((a, b) => b.estimate - a.estimate);
       }
 
@@ -3115,8 +3125,8 @@
       const leader = shortlist[0];
       const rival = shortlist[1];
       const close = rival && rival.estimate >= leader.estimate * 0.9;
-      const validate = async (setup, seconds) => {
-        const sample = await measure(setup, seconds, false, deadline);
+      const validate = async ({ probeSeconds, ...setup }, seconds) => {
+        const sample = await measure(setup, validationBudget(seconds, probeSeconds), false, deadline);
         if (sample.ok && sample.recommended > sample.redundancy_pct) {
           Object.assign(sample, { ok: false, reason: "low margin" });
         }

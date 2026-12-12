@@ -120,6 +120,12 @@ function fmtDuration(seconds) {
   return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
+// Keep the requested FPS and redundancy intact. Reduce only the amount of
+// test data when three seconds of frames take longer than three seconds.
+function validationBudget(seconds, probeSeconds) {
+  return seconds * Math.min(1, 3 / probeSeconds);
+}
+
 // Size synthetic files by frame time, not bytes. Two or more equal segments
 // exercise the transition while keeping the sender's working set bounded.
 function tuningPlan(payload, fps, seconds, redundancy, probe, inline = false) {

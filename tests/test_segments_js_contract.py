@@ -316,6 +316,13 @@ def test_read_stream_range_beyond_4_gib_slices_exact_bounds() -> None:
     assert got["tail"] == [2] * 7
 
 
+def test_slow_probe_limits_validation_data_without_raising_the_time_budget():
+    helpers = (SENDER / "segmented_sender.js").read_text(encoding="utf-8")
+    assert _run_node_snippet(helpers + """
+      console.log(JSON.stringify([1, 3, 4, 6].map(probe => validationBudget(24, probe))));
+    """) == [24, 24, 18, 12]
+
+
 def test_tuning_requires_intact_full_pass_and_headroom() -> None:
     result = _run_node_snippet((SENDER / "segmented_sender.js").read_text(encoding="utf-8") + """
       const plan = tuningPlan(24267, 30, 20, 35, false);

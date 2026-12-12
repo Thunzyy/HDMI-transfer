@@ -268,6 +268,13 @@ def test_linked_mode_advances_on_receiver_confirmation_and_completes(browser):
         "Object.assign(window.receiverState, {transfer_id: arguments[0], decoded_indices: [0, 1, 2]})",
         hex_id)
     wait.until(lambda d: text(d, "headerSegment") == "Segment 4 / 6")
+    # The HUD updates as soon as the read completes. Only acknowledge
+    # after the last droplet, or the independent status poll can stop
+    # transmission before the sender has a reason to remember segment 4.
+    wait.until(lambda d: d.execute_script("""
+        const seg = window.__senderDebug().seg;
+        return seg?.index === 3 && seg.sent >= seg.target;
+    """))
     browser.execute_script(
         "window.receiverState = {active: false, state: 'complete', transfer_id: arguments[0],"
         " preflight_required: true, preflight_state: 'ok'}", hex_id)

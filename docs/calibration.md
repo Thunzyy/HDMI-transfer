@@ -153,7 +153,9 @@ for five seconds so the browser notice can clear. A saved confirmation
 skips this extra wait.
 
 Each pass sends at least two consecutive segments with a fixed budget of
-65% extra droplets. The receiver verifies the segment hashes and the file
+65% extra droplets. When the display falls behind, the next trial uses a
+smaller file so the remaining profiles and final result fit into the minute.
+The requested FPS and redundancy stay the same. The receiver verifies the segment hashes and the file
 SHA-256. It records how many frames were needed before each segment
 decoded. Replaying the worst observed loss pattern at the chunk count of
 a 32 MiB segment estimates the overhead for larger transfers. The decoder
@@ -188,7 +190,8 @@ file on the actual HDMI path before choosing between speed and margin.
 When the sender opens **Send** from the receiver and selects a **Sender PC**,
 **Find best settings** can use HTTP feedback. It uses the same display filter,
 starts with short probes at 75% redundancy, then verifies the most promising
-settings with sustained passes at the proposed redundancy. Only a verified
+settings with sustained passes at the proposed redundancy. A slow probe
+reduces the size of the validation file to fit the time left. Only a verified
 pass can update the profile. **Last measurement** shows the results.
 
 Confirm the chosen settings on several large files on the actual capture
