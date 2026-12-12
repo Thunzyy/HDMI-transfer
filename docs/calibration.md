@@ -112,18 +112,26 @@ phase explicitly. Video-file reception keeps its existing playback path.
    unobstructed for **30–60 seconds**. To cancel, press Escape on the sender
    and click **Stop** on the receiver.
 4. Type the code displayed in **Receive** into the sender and click **Apply**.
-   For example, `2-30-20` sets Fountain, 2 bpc, 30 fps and 20% redundancy.
-   The receiver sets the matching mode and encoding. If no pass qualifies,
+   For example, `3-30-15-4` sets Fountain, 3 bpc, 30 fps, 15% redundancy and
+   4 px blocks. A three-part code such as `2-30-20` keeps the standard
+   8 px grid on Full HD. The receiver applies the winning grid and encoding. If no pass qualifies,
    check the display and preset before retrying. Previous settings are kept.
    After a reload, expand **Receiver code** to enter a result without
    repeating the measurement.
 
 The sender measures the fullscreen display's refresh rate and caps the
-cadence at the preset limit. On 1080p30 it compares only 3 and 2 bpc at
-30 fps. Smaller or slower displays also get a 1 bpc pass. At 50 fps or
-above it also tries 2 bpc at half cadence and, on Full HD or larger
-displays, 3 bpc at half cadence. Binary synchronization markers
-let the receiver find the next pass even when 3 bpc fails.
+cadence at the preset limit. On a 1080p30 display, Balanced and the two
+dense presets compare 4, 6 and 8 px blocks at both 3 and 2 bpc. At 50 Hz
+and above the sweep includes selected half-rate trials to account for a
+slower capture card. Smaller or slower displays also get a 1 bpc pass.
+The Full HD sweep always sends the calibration pattern and binary markers
+on the 8 px grid. This lets the receiver find the next pass even when it
+cannot read the preceding grid.
+
+Use the same grid on both ends when sending a file. After a manual Enter
+confirmation in native fullscreen, the sender keeps showing the pattern
+for five seconds so the browser notice can clear. A saved confirmation
+skips this extra wait.
 
 Each pass sends at least two consecutive segments with a fixed budget of
 65% extra droplets. The receiver verifies the segment hashes and the file

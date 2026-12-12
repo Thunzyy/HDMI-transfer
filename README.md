@@ -165,7 +165,9 @@ LAN mode uses the network to serve the interface. To avoid any network dependenc
 
 | Profile | Resolution | Target FPS | When to use it |
 | --- | --- | ---: | --- |
-| **Balanced** | 1920 × 1080 | 60 | Recommended for your first transfer |
+| **Balanced** | 1920 × 1080 | 60 | Start here with 8 px blocks |
+| 1080p · 6 px (`hd6`) | 1920 × 1080 | 60 | Use a denser grid when 4 px blocks are unreliable |
+| 1080p · 4 px (`hd4`) | 1920 × 1080 | 60 | Highest density on a clear Full HD signal |
 | Speed | 1920 × 1080 | 240 | A high-refresh-rate HDMI path and compatible capture card |
 | Quality | 3840 × 2160 | 30 | Experiments with a 4K-compatible chain |
 
@@ -173,28 +175,43 @@ Selecting Speed does not turn a 60 Hz capture card into a 240 Hz device. See [ca
 
 ## Transfer speeds
 
-The following are **theoretical encoded-payload ceilings**, not measured file-transfer speeds. They use **Fountain, 2 bits per RGB channel, 8 × 8 pixel blocks**, and assume every frame reaches the receiver at the stated cadence.
+These **theoretical encoded-payload ceilings** assume Fountain v2, 2 bits per RGB channel and delivery of every frame at the stated cadence. Balanced, Speed and Quality use 8 px blocks.
 
 | Profile | Resolution / effective FPS assumed | Payload per frame | Theoretical MB/s | Theoretical Mbps |
 | --- | --- | ---: | ---: | ---: |
 | **Balanced** | 1920 × 1080 / 60 | 24,284 bytes | **1.46** | **11.66** |
+| 1080p · 6 px | 1920 × 1080 / 60 | 43,184 bytes | 2.59 | 20.73 |
+| 1080p · 4 px | 1920 × 1080 / 60 | 97,184 bytes | 5.83 | 46.65 |
 | Speed | 1920 × 1080 / 240 | 24,284 bytes | 5.83 | 46.63 |
 | Quality | 3840 × 2160 / 30 | 97,184 bytes | 2.92 | 23.32 |
 
-Actual useful-file throughput is lower because of Fountain redundancy, frame loss, calibration, decoding and file reconstruction. The browser caps sending to the detected display refresh rate: **Speed on a 60 Hz path has the same theoretical ceiling as Balanced at 60 FPS**. The capture card and receiver must also keep up. HDMI link bandwidth is not the file-transfer speed.
+The browser caps sending at the detected display refresh rate. Speed and Balanced have the same ceiling on a 60 Hz display. Actual throughput depends on capture quality, redundancy, decoding and file reconstruction.
+
+### Measured file transfers
+
+These runs used the standalone sender on SentitoPC, an Elgato 4K X and the receiver on PCFIXE. Each file was generated on the sending PC and verified by SHA-256 on disk. The sender used segmented Fountain at 3 bpc with 15% redundancy and no network feedback. Receiver time starts at detection. Time from Start also includes the fullscreen transition and calibration.
+
+| Source file | Grid | HDMI output | Sender | Receiver time | From Start | Useful rate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 GiB | 8 px | 60 Hz | 60 fps | 578.45 s | 585.09 s | 1.77 MiB/s |
+| 1 GiB | 4 px | 60 Hz | 60 fps | 147.78 s | 154.44 s | 6.93 MiB/s |
+| 1 GiB | 4 px | 60 Hz | 30 fps | 291.58 s | 305.34 s | 3.51 MiB/s |
+| 63 MiB | 4 px | 30 Hz | 30 fps | 17.56 s | 31.39 s | 3.59 MiB/s |
+
+The 60 fps rows used a saved calibration. The 30 fps rows included manual confirmation. A repeat at 60 fps with manual confirmation took 161.39 seconds from Start and 147.67 seconds of reception (6.93 MiB/s). In another 1 GiB run, segment 31 needed a retry. Resuming at 31 completed the file in 182.74 seconds from Start. Keep the display clear during transmission and test a large file before lowering redundancy.
 
 ### Tuning a 30 Hz display
 
 **Find best settings** works over HDMI alone, including with the standalone **sender.html**. Use **Balanced** on both PCs and choose the capture card in **Receive**. Click **Find best settings** on the receiver first, then on the sender on the HDMI display. After [30–60 seconds](docs/calibration.md#find-best-settings-tuning), enter the receiver's code on the sender and click **Apply**. For example, `2-30-20` selects 2 bpc, 30 fps and 20% redundancy.
 
-At 1080p and 30 Hz the sender compares 3 and 2 bpc at 30 fps. It skips 1 bpc, which remains available manually. The receiver verifies consecutive segments and the file SHA-256 before recommending a setting.
+At 1080p and 30 Hz the sender compares 4, 6 and 8 px blocks at both 3 and 2 bpc. The receiver verifies consecutive segments and the file SHA-256 before recommending a setting. For example, `3-30-15-4` selects 3 bpc, 30 fps, 15% redundancy and the 4 px grid. Use the same grid on both ends. **Balanced** still uses 8 px blocks. You can select 1 bpc manually.
 
 In **Send** or **sender.html**, select **Fountain** and set **Redundancy (%)** below **Mode**. The default of **50%** schedules about 150 data frames per 100 source chunks in each offline pass. The sender remembers the setting in that browser. **Estimated rate** accounts for the extra frames and periodic segment headers. Only the receiver can confirm successful reconstruction.
 
 At 1080p, 30 fps and 2 bpc, full 32 MiB segments take about 70 seconds at 50%, 66 seconds at 40% and 63 seconds at 35%. These are first-pass estimates. Start at 50% and reduce in steps of five percentage points. Check several large transfers with different files for missing segments and verify the output hashes. Leave a margin above the lowest reliable setting. A second pass can cost more time than a lower percentage saves.
 
 
-For a hardware measurement, transfer a known file, verify its SHA-256 result, and divide its size by the receiver's reported transfer duration. Include setup/calibration time separately when measuring total user wait time. Software benchmarks and Docker smoke tests do not measure HDMI throughput; the table above is not a hardware benchmark.
+To compare settings on your own hardware, divide the verified file size by the receiver's transfer duration. Record the time from Start separately to include setup and calibration.
 
 **Scale comparison only, not a head-to-head benchmark.** 
 
