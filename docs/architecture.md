@@ -154,6 +154,14 @@ in queue order. Each batch is capped at 64 MiB of encoded frames. Larger
 batches, single-segment loops and browsers without workers use the
 synchronous encoder. Stopping a transfer terminates both workers.
 
+For multi-segment offline Reed-Solomon transfers, the sender keeps up
+to 16,384 SHA-256 digests (32 bytes each) from the current full pass.
+A short repair rereads the same immutable file slices, consumes the
+corresponding digests and sends two new rows per selected segment.
+Missing digests are computed on demand. The next full pass hashes the
+data again. Stopping clears the cache. Neither the file contents nor
+the digests are persisted by this cache. Receiver verification is unchanged.
+
 FFmpeg reads each raw frame directly into its own NumPy buffer. Direct
 cameras use a four-frame ring during offline tuning and 1 px Fountain
 reception at 4 or 5 bpc. Auto mode keeps its detection frame outside
@@ -233,7 +241,8 @@ final location: on Windows, deep folders need `LongPathsEnabled`.
   droplets per segment. Multi-segment kind 3 transfers alternate full
   passes and short repair passes over the selected suffix. A repair pass
   sends `max(4, ceil(K / 10))` fresh droplets per segment, capped at its
-  full budget. No receiver feedback is required. The next full pass lets
+  full budget. Reed-Solomon (kinds 4 and 5) uses two new rows per
+  segment on the short pass. No receiver feedback is required. The next full pass lets
   late receivers and evicted decoders start again with new equations.
   The receiver keeps up to eight unfinished decoders in memory. It can
   temporarily store up to 64 more under `.partial` within a 2 GiB budget,

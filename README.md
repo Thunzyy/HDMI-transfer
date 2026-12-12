@@ -216,7 +216,7 @@ All rows below use 1 px blocks. The 10 GiB source reads the same random 1 GiB fi
 
 #### Recovery and disk performance
 
-**Advanced → Interleaving** lets an offline Reed-Solomon sender alternate between 2, 4 or 8 segments. The default is **Off**. Larger groups need more memory. They can spread short bursts of missing frames, but prolonged or periodic losses can still affect several segments. The sender uses two fresh parity rows per segment on short interleaved repair passes.
+**Advanced → Interleaving** lets an offline Reed-Solomon sender alternate between 2, 4 or 8 segments. The default is **Off**. Larger groups need more memory. They can spread short bursts of missing frames, but prolonged or periodic losses can still affect several segments. For offline Reed-Solomon transfers with multiple selected segments, each short repair pass now sends two fresh parity rows per segment even with interleaving off. The sender reuses the segment hashes for that pass. The receiver still verifies every reconstructed segment and the file.
 
 For a single file of at least 64 MiB with a one-segment manifest, the receiver reads back the contiguous data already committed to disk and updates SHA-256 during capture. It stops at gaps, discards the in-memory digest on restart and verifies any remaining bytes before publishing the file. Folders retain the final ordered readback.
 
@@ -247,11 +247,15 @@ To try the fastest 10 GiB runs on this setup, open **Receiver code** and apply `
 | 1 GiB | `5-30-20-1-zai2` | One pass | 11.52 s | 13.43 s | 88.89 MiB/s |
 | 1 GiB | `5-30-20-1-z` | One pass | 11.74 s | 15.63 s | 87.22 MiB/s |
 
-Each row represents one transfer with incremental verification. In the fastest 10 GiB run, the receiver read back the file during capture and took 4.92 ms to finalize it after writing the last segment. On the repeat, one zone of segment 151 was short of a frame. A short repair recovered it.
+Each row represents one transfer with incremental verification. These measurements predate the sender's repair hash cache and the second repair row with interleaving off. In the fastest 10 GiB run, the receiver read back the file during capture and took 4.92 ms to finalize it after writing the last segment. On the repeat, one zone of segment 151 was short of a frame. A short repair recovered it.
 
 With interleaving and alignment off at 35%, segments 52 and 93 were incomplete. Segment 93 needed two more frames and the short repair supplied only one, so another full pass started. The 40% run needed repairs for 19 segments between 40 and 83. Losses varied between trials, so the results do not isolate the effect of redundancy.
 
 In a separate 1 GiB recovery test we deliberately skipped segment 5 of 33. We entered the receiver's repair code in the offline sender. The receiver saw only segment 5 after restart and the file passed an independent SHA-256 check.
+
+**How close to the limit?** At 1080p with 5 bpc and 1 px blocks, a frame carries 3,888,000 bytes before headers. For this file, eight aligned source frames carry 31,102,964 bytes. The 60 Hz profile sends 11 frames per full segment, for a steady-state ceiling of **161.79 MiB/s**. The 30 Hz profile sends 10, for **88.99 MiB/s**. Rounding and the shorter final segment can slightly change a whole-file result.
+
+Dropping one parity frame per segment would raise the 60 Hz ceiling to 177.97 MiB/s. In a replay of the two 35% aligned runs, discarding the last scheduled frame in each of the 345 full segments increased the number needing repairs from 0 to 6 and from 1 to 13. This calculation holds the observed losses fixed. Timing on a live link can change.
 
 #### Earlier runs before incremental verification · 12 December 2026
 

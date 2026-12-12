@@ -154,9 +154,10 @@ intact rows recover K source rows. The zoned variant adds a protected
 If a strip has a single flipped bit, the receiver locates it with the CRC
 and checks the corrected strip. It discards strips that still fail.
 Only complete images count towards the confirmation margin.
-The segment and file SHA-256 checks still apply. A short repair
-pass sends one fresh row per segment before the next full pass. With
-interleaving enabled, that short pass sends two fresh rows per segment.
+The segment and file SHA-256 checks still apply. If the offline queue
+contains multiple segments, each short repair pass sends two fresh
+Reed-Solomon rows per segment before the next full pass, even with
+interleaving off. A single selected segment repeats its full budget.
 Select 2, 4 or 8 segments under **Advanced → Interleaving** to stagger
 data and parity. With nine source rows the sender first displays eight
 per segment, then returns to each segment for the last row and parity.
