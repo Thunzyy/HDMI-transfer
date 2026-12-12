@@ -153,8 +153,18 @@ or 11 with 5 bpc enabled. Use a matching receiver for these longer
 sweeps. Each repeat sends a new file of up to three 32 MiB segments.
 The receiver drops a setting if either pass is missing, fails verification
 or lacks margin. It applies the larger redundancy requirement to both
-passes, then ranks the pair by the lower estimated useful speed. A single
-row reports both passes. Half-rate and coarser grids remain alternatives
+passes. For each fully observed segment it replays the received frame
+positions at the proposed redundancy, dropping one more position at a
+time. If any replay fails, it raises the budget in five-point steps up
+to 65% and rejects the setting if it still fails. This checks the
+recorded loss patterns, which can differ from those of a longer file.
+
+The receiver estimates both speeds at the resulting budget. To rank
+the pair, it multiplies the lower estimate by the fraction of distinct
+frames received across both passes. Each segment counts through its redundant tail, apart
+from the last segment, where capture ends as soon as the file verifies.
+Duplicate frames count once. This weighting affects selection only. A
+single row reports both passes. Half-rate and coarser grids remain alternatives
 when the full-rate signal is unreliable.
 
 Use the same grid on both ends when sending a file. After a manual Enter
@@ -180,8 +190,9 @@ is 40%. This schedules eleven source frames and five parity frames,
 enough to recover any three missing frames from that group. For 44 chunks,
 25% schedules 44 source frames and eleven parity frames with the same
 three-frame guarantee. The sender can still use a lower manual value.
-A pass requiring more than 65% is rejected. Ranking uses estimated useful
-speed at the recommended redundancy. The measured speed includes the
+A pass requiring more than 65% is rejected. Ranking starts with estimated
+useful speed at the recommended redundancy and applies the delivery
+fraction for repeated 1 px trials. The measured speed includes the
 full 65% budget and any separate header frames. At 4 or 5 bpc or on the 1 and
 2 px grids each data frame carries its own transfer header.
 The default manual setting remains 50%. Trial data stays out of the

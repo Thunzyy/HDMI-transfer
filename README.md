@@ -27,7 +27,7 @@
 
 **Fastest verified transfer during development on SentitoPC → Elgato 4K X → PCFIXE**
 
-[102.30 MiB/s (107.27 MB/s) for a 1 GiB file](#measured-file-transfers) at native 1080p60. Reception took 10.01 seconds, or 14.03 seconds from Start including calibration. A 10 GiB transfer reached **70.64 MiB/s** at 85% redundancy and a separate recovery test reached **71.58 MiB/s** at 40% with deliberate frame losses. At native 1080p30 a 1 GiB transfer reached **53.28 MiB/s**.
+[106.00 MiB/s (111.15 MB/s) for a 1 GiB file](#measured-file-transfers) at native 1080p60. Reception took 9.66 seconds, or 13.62 seconds from Start including calibration. On 10 GiB files the same setup reached **82.22 MiB/s at 60 Hz** and **56.72 MiB/s at 30 Hz**.
 
 The screenshots follow a 95 MiB example file. The receiver has saved the first of three segments and shows **Resume at segment 2** under **Partial transfers**.
 
@@ -211,6 +211,28 @@ In **Send** or the standalone **sender.html**, set **Encoding**, **Redundancy (%
 
 All rows below use 1 px blocks. The 10 GiB source reads the same random 1 GiB file ten times. The 10 GiB destination is a single file verified on disk.
 
+**12 December 2026 · DirectShow capture.** On this link, start with `4-60-40-1` for native 1080p60 or `4-30-45-1` for native 1080p30. These settings gave the best 10 GiB results at each refresh rate. The HDMI signal was checked separately from the laptop display, which stayed at 60 Hz. Each row represents one complete transfer. All ten destination hashes matched. The first-pass counts use the captured frame sequence.
+
+| File | Encoding | HDMI output | Sender target | Redundancy | First pass | Receiver time | From Start | Useful rate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 GiB | 4 bpc | 60 Hz | 60 fps | 40% | 33/33 | 9.66 s | 13.62 s | **106.00 MiB/s** |
+| 1 GiB | 5 bpc | 60 Hz | 60 fps | 50% | 29/33 | 11.48 s | 15.49 s | 89.20 MiB/s |
+| 10 GiB | 4 bpc | 60 Hz | 60 fps | 40% | 320/321 | 124.54 s | 128.70 s | **82.22 MiB/s** |
+| 10 GiB | 5 bpc | 60 Hz | 60 fps | 50% | 275/321 | 148.70 s | 152.93 s | 68.86 MiB/s |
+| 1 GiB | 4 bpc | 30 Hz | 30 fps | 45% | 31/33 | 30.74 s | 35.29 s | 33.31 MiB/s |
+| 1 GiB | 4 bpc | 30 Hz | 30 fps | 45% | 32/33 | 21.34 s | 23.36 s | 47.99 MiB/s |
+| 1 GiB | 5 bpc | 30 Hz | 30 fps | 50% | 31/33 | 18.86 s | 22.99 s | 54.29 MiB/s |
+| 1 GiB | 5 bpc | 30 Hz | 30 fps | 50% | 32/33 | 21.55 s | 25.55 s | 47.52 MiB/s |
+| 10 GiB | 4 bpc | 30 Hz | 30 fps | 45% | 321/321 | 180.53 s | 184.75 s | **56.72 MiB/s** |
+| 10 GiB | 5 bpc | 30 Hz | 30 fps | 50% | 298/321 | 213.62 s | 215.49 s | 47.94 MiB/s |
+
+At 60 Hz the 10 GiB transfer at 4 bpc recovered its only missing segment during the short repair pass. At 5 bpc that pass recovered 45 of 46 missing segments. The next pass recovered the last one. At 30 Hz the shorter runs varied more, so check a large file on your own hardware before lowering redundancy.
+
+The receiver prefers the direct Windows capture device on this Elgato. When forced to use the named FFmpeg input at 1080p60, the receiver was still waiting for calibration after 24 seconds at both 4 and 5 bpc on the 1 px grid. Those checks produced no file rate.
+
+<details>
+<summary>Previous 4 and 5 bpc measurements</summary>
+
 | File | Encoding | HDMI output | Sender target | Redundancy | First pass | Receiver time | From Start | Useful rate |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 GiB | 4 bpc | 60 Hz | 60 fps | 40% | 33/33 | 10.01 s | 14.03 s | **102.30 MiB/s** |
@@ -224,6 +246,8 @@ All rows below use 1 px blocks. The 10 GiB source reads the same random 1 GiB fi
 At native 30 Hz, the best 5 bpc result was within 0.1 MiB/s of the previous 4 bpc result. At 60 Hz, **4 bpc** remains the better starting point on this setup. At 5 bpc, the 10 GiB run still needed five segments after the short repair pass. The next full pass recovered them. At 6 bpc, even after per-channel calibration, three 1 px test patterns produced 55,288 incorrect channel values out of 18,662,400. The sender offers up to 5 bpc.
 
 **Recovery test with deliberate losses.** In a separate 10 GiB transfer at 4 bpc, 60 fps and 40% redundancy, the test harness discarded selected frames in 20 segments. The first pass delivered 301 of 321 segments. One short repair pass recovered all 20, including 13 restored from temporary files. The file passed SHA-256 verification in 143.06 seconds of reception (71.58 MiB/s).
+
+</details>
 
 #### Earlier 4 bpc runs at native 1920 × 1080
 
@@ -294,9 +318,9 @@ The 60 fps rows used a saved calibration. The 30 fps rows included manual confir
 
 At 1080p and 30 Hz the standard Balanced sweep compares 4, 6 and 8 px blocks at both 3 and 2 bpc. The receiver verifies consecutive segments and the file SHA-256 before recommending a setting. For example, `3-30-15-4` selects 3 bpc, 30 fps, 15% redundancy and the 4 px grid. Use the same grid on both ends. **Balanced** still uses 8 px blocks. You can select 1 bpc manually.
 
-Choose **4 bpc** on the Balanced sender to test 1, 2 and 4 px alongside fallbacks. Choose **5 bpc** to compare 5 and 4 bpc at 1 px. Update both PCs before running a dense sweep. The sender now repeats the fastest 1 px trials at the end with fresh data, for up to 11 trials at 60 Hz. Both passes must verify. The receiver uses the larger redundancy requirement and the slower rate when ranking the pair.
+Choose **4 bpc** on the Balanced sender to test 1, 2 and 4 px alongside fallbacks. Choose **5 bpc** to compare 5 and 4 bpc at 1 px. Update both PCs before running a dense sweep. The sender now repeats the fastest 1 px trials at the end with fresh data, for up to 11 trials at 60 Hz. Both passes must verify. The receiver [replays one additional lost frame](docs/calibration.md#find-best-settings-tuning) at each observed position and increases redundancy if needed. It ranks the slower estimate of each pair using the fraction of frames received.
 
-Earlier single-pass sweeps on SentitoPC selected `4-60-40-1` in 46.2 seconds and `5-60-50-1` in 40.55 seconds. The longer [file transfers](#measured-file-transfers) favoured 4 bpc. Check a multi-gigabyte file on your link before relying on the estimate. You can still set colour depth, frame rate, block size and redundancy manually in the app or **sender.html**.
+Two 11-trial sweeps on SentitoPC at 60 Hz selected `4-60-40-1` in 40.54 and 40.78 seconds. An earlier sweep without the extra loss check picked `5-60-50-1` in 40.05 seconds. The [file transfers](#measured-file-transfers) favoured 4 bpc on both file sizes at 60 Hz. Check a multi-gigabyte file on your link before relying on the estimate. You can still set colour depth, frame rate, block size and redundancy manually in the app or **sender.html**.
 
 In **Send** or **sender.html**, select **Fountain** and set **Redundancy (%)** below **Mode**. The default of **50%** schedules about 150 data frames per 100 source chunks in each full offline pass. The sender remembers the setting in that browser. **Estimated rate** accounts for the extra frames and the header format. Only the receiver can confirm successful reconstruction.
 
@@ -334,7 +358,7 @@ Video encoding and fountain codes are not encryption. Encrypt the file before se
 
 ### What throughput should I expect?
 
-The [measured transfers](#measured-file-transfers) range from 1.77 MiB/s on the 8 px grid at 3 bpc to 102.30 MiB/s on the 1 px grid at 4 bpc for a 1 GiB file. Your capture card, resolution, refresh rate and error rate determine which settings work.
+The [measured transfers](#measured-file-transfers) range from 1.77 MiB/s on the 8 px grid at 3 bpc to 106.00 MiB/s on the 1 px grid at 4 bpc for a 1 GiB file. Your capture card, resolution, refresh rate and error rate determine which settings work.
 
 ### Why is the preview black, or why does decoding fail?
 
