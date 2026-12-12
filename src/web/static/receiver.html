@@ -6,6 +6,7 @@
 <title>HDMI Transfer · Receive</title>
 <link rel="icon" type="image/svg+xml" href="/static/images/logo.svg"/>
 <link rel="stylesheet" href="/static/shared.css" />
+<script defer src="/static/sidebar.js"></script>
 <style>
 :root{--dim:var(--fg-lighter)}
 
@@ -49,11 +50,6 @@
 /* Collapsible side panels: a collapsed panel stays as a rail with its button */
 .rail-head{display:flex;justify-content:flex-end;padding:8px 10px 0}
 .rail-head-start{justify-content:flex-start;padding:8px 10px 0;border-bottom:none}
-body.left-collapsed #sidebar{width:52px}
-body.left-collapsed #sidebar .config,body.left-collapsed #sidebar .nav a span{display:none}
-body.left-collapsed #sidebar .rail-head{justify-content:center;padding:8px 0 0}
-body.left-collapsed #sidebar .nav{padding:8px 6px}
-body.left-collapsed #sidebar .nav a{justify-content:center;padding:0}
 body.right-collapsed #panel{width:52px}
 body.right-collapsed #panel .panel-section{display:none}
 body.right-collapsed #panel .rail-head{justify-content:center;padding:8px 0 0}
@@ -233,7 +229,7 @@ a.tb-file:hover svg{color:var(--accent)}
   #center{order:1}
   .config{order:2;background:var(--surface-75)}
   #panel{order:3}
-  #toggleLeftPanel,#toggleRightPanel{display:none}
+  #toggleRightPanel{display:none}
   #center{overflow:visible}
   .config{margin-top:0;border-top:1px solid var(--border)}
   .config-select{height:44px}
@@ -264,9 +260,6 @@ a.tb-file:hover svg{color:var(--accent)}
 <div id="layout">
 
   <aside id="sidebar">
-    <div class="rail-head">
-      <button class="icon-btn" id="toggleLeftPanel" type="button" aria-controls="sidebar" aria-expanded="true" data-float-tip="Hide sidebar" aria-label="Hide sidebar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
-    </div>
     <nav class="nav" aria-label="Main">
       <a class="active" href="/" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg><span>Receive</span></a>
       <a href="/sender"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4"/><path d="m7 9 5-5 5 5"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg><span>Send</span></a>
@@ -686,6 +679,7 @@ a.tb-file:hover svg{color:var(--accent)}
     ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
   window.addEventListener("resize", sizeCanvas);
+  document.addEventListener("sidebarresize", sizeCanvas);
   requestAnimationFrame(sizeCanvas);
 
   /* ── Fountain grid ─────────────────────── */
@@ -703,7 +697,7 @@ a.tb-file:hover svg{color:var(--accent)}
   /* ── Layout: log size, auto-scroll, side panels (kept per browser) ── */
   const LAYOUT_KEY = "hdmi_transfer_receive_layout";
   const layout = Object.assign(
-    {autoScroll: true, logHeight: 150, logExpanded: false, leftCollapsed: false, rightCollapsed: false},
+    {autoScroll: true, logHeight: 150, logExpanded: false, rightCollapsed: false},
     (() => { try { return JSON.parse(localStorage.getItem(LAYOUT_KEY) || "{}"); } catch { return {}; } })(),
   );
   const saveLayout = () => { try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch {} };
@@ -711,7 +705,6 @@ a.tb-file:hover svg{color:var(--accent)}
   const logResize = document.getElementById("logResize");
   const logAutoScrollBtn = document.getElementById("logAutoScroll");
   const logExpandBtn = document.getElementById("logExpand");
-  const toggleLeftBtn = document.getElementById("toggleLeftPanel");
   const toggleRightBtn = document.getElementById("toggleRightPanel");
 
   function applyLayout() {
@@ -723,14 +716,11 @@ a.tb-file:hover svg{color:var(--accent)}
     logExpandBtn.dataset.tooltip = expandLabel;
     logExpandBtn.setAttribute("aria-label", expandLabel);
     logResize.setAttribute("aria-valuenow", String(layout.logHeight));
-    document.body.classList.toggle("left-collapsed", layout.leftCollapsed);
     document.body.classList.toggle("right-collapsed", layout.rightCollapsed);
-    for (const [btn, collapsed, name] of [[toggleLeftBtn, layout.leftCollapsed, "sidebar"], [toggleRightBtn, layout.rightCollapsed, "transfer panel"]]) {
-      const label = (collapsed ? "Show " : "Hide ") + name;
-      btn.setAttribute("aria-expanded", String(!collapsed));
-      btn.setAttribute("aria-label", label);
-      btn.dataset.floatTip = label;
-    }
+    const label = layout.rightCollapsed ? "Show transfer panel" : "Hide transfer panel";
+    toggleRightBtn.setAttribute("aria-expanded", String(!layout.rightCollapsed));
+    toggleRightBtn.setAttribute("aria-label", label);
+    toggleRightBtn.dataset.floatTip = label;
     if (typeof sizeCanvas === "function") requestAnimationFrame(sizeCanvas);
   }
 
@@ -752,7 +742,6 @@ a.tb-file:hover svg{color:var(--accent)}
   });
   logExpandBtn.addEventListener("click", () => { layout.logExpanded = !layout.logExpanded; applyLayout(); saveLayout(); });
   document.getElementById("logClear").addEventListener("click", () => { logBody.innerHTML = ""; });
-  toggleLeftBtn.addEventListener("click", () => { layout.leftCollapsed = !layout.leftCollapsed; applyLayout(); saveLayout(); });
   toggleRightBtn.addEventListener("click", () => { layout.rightCollapsed = !layout.rightCollapsed; applyLayout(); saveLayout(); });
 
   // Drag the top edge of the log to resize it; arrow keys do the same from the keyboard.

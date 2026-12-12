@@ -7,13 +7,11 @@ from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 
-from tests.browser.test_receiver_segments import (  # noqa: F401  (fixtures)
-    _emit,
-    _open,
-    _wait_stream,
-    browser,
-    server,
-)
+from tests.browser import test_receiver_segments as segments
+from tests.browser.test_receiver_segments import _emit, _open, _wait_stream
+
+browser = segments.browser
+server = segments.server
 
 pytestmark = pytest.mark.browser
 
@@ -207,3 +205,31 @@ def test_segmented_panel_names_the_file_while_receiving_and_keeps_segment_counts
                                 "duration_s": 3, "speed_mbps": 1})
     assert browser.find_element(By.ID, "fountainRcvd").text == "Done 4 / 4"
     assert "Decoded" not in browser.find_element(By.ID, "panel").text
+
+
+def test_sidebar_follows_header_across_tabs(browser, server):
+    _open_receiver(browser, server)
+    browser.execute_script("localStorage.removeItem('hdmi_transfer_sidebar_collapsed')")
+    for page in ["/", "/sender", "/history", "/settings", "/settings/sender-pcs/1", "/sender/test"]:
+        _open(browser, server + page, NO_PARTIALS)
+        button = browser.find_element(By.CSS_SELECTOR, "#sidebar #toggleLeftPanel")
+        assert button.get_attribute("aria-expanded") == ("true" if page == "/" else "false")
+        if page != "/":
+            button.click()
+        for width in (232, 52):
+            assert browser.execute_script("""
+                const rect = selector => document.querySelector(selector).getBoundingClientRect();
+                const b = rect('#toggleLeftPanel'), h = rect('#header'), s = rect('#sidebar');
+                return s.width === arguments[0] && b.left >= s.left && b.right <= s.right
+                    && b.top >= s.top && Math.abs(b.top + b.height/2 - h.top - h.height/2) < 1;
+            """, width), (page, width)
+            if width == 232:
+                button.click()
+    original = browser.get_window_size()
+    try:
+        browser.set_window_size(600, 800)
+        WebDriverWait(browser, 5).until(lambda _: not button.is_displayed())
+        assert browser.find_element(By.CSS_SELECTOR, "#sidebar .nav a").text == "Receive"
+    finally:
+        browser.set_window_size(original["width"], original["height"])
+        browser.execute_script("localStorage.removeItem('hdmi_transfer_sidebar_collapsed')")
