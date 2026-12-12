@@ -147,6 +147,16 @@ display both 60 and 30 fps are tested. A result such as `5-30-50-1`
 uses 5 bpc at 30 fps, 50% redundancy and 1 px blocks. Check a full file
 on your own HDMI path before relying on a higher colour depth.
 
+The offline sender repeats each full-rate 1 px setting at the end of
+the sweep, in reverse order. At 60 Hz this gives 10 trials with 4 bpc
+or 11 with 5 bpc enabled. Use a matching receiver for these longer
+sweeps. Each repeat sends a new file of up to three 32 MiB segments.
+The receiver drops a setting if either pass is missing, fails verification
+or lacks margin. It applies the larger redundancy requirement to both
+passes, then ranks the pair by the lower estimated useful speed. A single
+row reports both passes. Half-rate and coarser grids remain alternatives
+when the full-rate signal is unreliable.
+
 Use the same grid on both ends when sending a file. After a manual Enter
 confirmation in native fullscreen, the sender keeps showing the pattern
 for five seconds so the browser notice can clear. A saved confirmation

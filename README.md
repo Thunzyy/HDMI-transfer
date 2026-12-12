@@ -294,9 +294,9 @@ The 60 fps rows used a saved calibration. The 30 fps rows included manual confir
 
 At 1080p and 30 Hz the standard Balanced sweep compares 4, 6 and 8 px blocks at both 3 and 2 bpc. The receiver verifies consecutive segments and the file SHA-256 before recommending a setting. For example, `3-30-15-4` selects 3 bpc, 30 fps, 15% redundancy and the 4 px grid. Use the same grid on both ends. **Balanced** still uses 8 px blocks. You can select 1 bpc manually.
 
-For the high-density sweep, choose **4 bpc** on the Balanced sender before starting **Find best settings**. It tests 1, 2 and 4 px at 4 bpc alongside fallbacks. On SentitoPC the offline sweep took 46.2 seconds and selected `4-60-40-1`. Its estimate is separate from the verified file transfers above.
+Choose **4 bpc** on the Balanced sender to test 1, 2 and 4 px alongside fallbacks. Choose **5 bpc** to compare 5 and 4 bpc at 1 px. Update both PCs before running a dense sweep. The sender now repeats the fastest 1 px trials at the end with fresh data, for up to 11 trials at 60 Hz. Both passes must verify. The receiver uses the larger redundancy requirement and the slower rate when ranking the pair.
 
-Choose **5 bpc** before starting the sweep to compare 5 and 4 bpc at 1 px. The nine 60 Hz trials on SentitoPC took 40.55 seconds and selected `5-60-50-1`. That short test favoured 5 bpc, while the longer file transfers favoured 4 bpc. Keep your preferred settings by choosing them manually after a sweep.
+Earlier single-pass sweeps on SentitoPC selected `4-60-40-1` in 46.2 seconds and `5-60-50-1` in 40.55 seconds. The longer [file transfers](#measured-file-transfers) favoured 4 bpc. Check a multi-gigabyte file on your link before relying on the estimate. You can still set colour depth, frame rate, block size and redundancy manually in the app or **sender.html**.
 
 In **Send** or **sender.html**, select **Fountain** and set **Redundancy (%)** below **Mode**. The default of **50%** schedules about 150 data frames per 100 source chunks in each full offline pass. The sender remembers the setting in that browser. **Estimated rate** accounts for the extra frames and the header format. Only the receiver can confirm successful reconstruction.
 

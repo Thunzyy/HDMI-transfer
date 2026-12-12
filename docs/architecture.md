@@ -154,8 +154,14 @@ in queue order. Each batch is capped at 64 MiB of encoded frames. Larger
 batches, single-segment loops and browsers without workers use the
 synchronous encoder. Stopping a transfer terminates both workers.
 
-The receiver checks CRCs before the bounded reconstruction queue. Valid
-frames bypass the grayscale signal check. Immutable systematic droplets
+FFmpeg reads each raw frame directly into its own NumPy buffer. Direct
+cameras use a four-frame ring during offline tuning and 1 px Fountain
+reception at 4 or 5 bpc. Auto mode keeps its detection frame outside
+this ring. FFmpeg already has a queue and uses no extra reader thread.
+
+The receiver checks CRCs on packed 4 and 5 bpc buffers before copying
+valid payloads into the bounded reconstruction queue. Valid frames
+bypass the grayscale signal check. Immutable systematic droplets
 stay in their original buffers until reconstruction. The receiver verifies
 the SHA-256 of an assembled segment and writes the same buffer to disk.
 
@@ -177,6 +183,10 @@ under the output folder:
   spool/          # segments decoded before the manifest was known
 ```
 
+When segment zero arrives first and contains the full manifest, the
+receiver validates the manifest and writes directly into `tree/`.
+Out-of-order segments and larger manifests still use `spool/`.
+
 A decoded segment is verified, written at its offsets in `tree/`, fsynced, then
 recorded in `state.json` (temp file and atomic rename). A crash only costs the
 segment in progress. Manifest paths are validated before anything is created
@@ -186,7 +196,10 @@ the receiver moves `tree/` to the output folder with the usual duplicate naming,
 restores modification times, records history and deletes `.partial/<id>`. The
 complete event's SHA-256 is the file's own hash for a single file (what
 `Get-FileHash` shows) and the whole stream's hash for a folder. Finalization
-rereads the files on disk and computes only the required digest. A partial that has every segment but was not finalized (the
+rereads the files on disk and computes only the required digest. For files of
+at least 16 MiB, two 1 MiB buffers let the next disk read overlap SHA-256
+processing of the previous block. One worker hashes in order and finishes
+before the receiver publishes the file. A partial that has every segment but was not finalized (the
 receiver stopped while finishing) is finalized by any frame of its id, and by a
 Fountain or Auto worker when it starts, before it opens the capture device.
 Frames whose `transfer_id` matches a completed history entry are ignored; the
