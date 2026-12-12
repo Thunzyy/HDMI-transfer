@@ -281,6 +281,8 @@ a.tb-file:hover svg{color:var(--accent)}
           <option value="">No sender PC</option>
         </select>
         <div class="config-hint" id="senderProfileTuned" role="status"></div>
+        <button type="button" class="ui-btn" id="offlineTuneBtn">Find best settings</button>
+        <div class="config-hint" id="offlineTuneResult" role="status" aria-live="polite"></div>
         <a class="config-link" href="/settings#senderProfiles">Manage sender PCs</a>
       </div>
       <div class="config-section-title capture-title">Capture</div>
@@ -549,6 +551,9 @@ a.tb-file:hover svg{color:var(--accent)}
   let autoScanEnabled = true;
   let idlePreviewEnabled = true;
   let calibrateOnlyRun = false;
+  let offlineTuneRun = false;
+  const offlineTuneBtn = document.getElementById("offlineTuneBtn");
+  const offlineTuneResult = document.getElementById("offlineTuneResult");
   let previewLastFrameAt = 0;
   let previewLastSeq = 0;
   let previewWatchdogWarned = false;
@@ -925,7 +930,6 @@ a.tb-file:hover svg{color:var(--accent)}
 
   /* ── Start / Stop ──────────────────────── */
   async function start(options = {}) {
-    if (sse) { sse.close(); sse = null; }
     resetTransferStats();
     activeProtocol = modeSelect.value === "auto" ? null : modeSelect.value;
     downloadArea.classList.remove("visible");
@@ -941,15 +945,27 @@ a.tb-file:hover svg{color:var(--accent)}
           preflight:true,
           force_recalibration: options.force === true,
           calibrate_only: options.calibrateOnly === true,
+          offline_tune: options.offlineTune === true,
           profile_id: activeProfileId,
         }),
       });
       if (!r.ok) { const e = await r.json().catch(() => ({})); statusMsg.textContent = "Start failed: " + (e.error || "HTTP " + r.status); log("error", e.error || "Start failed"); return; }
+      if (options.offlineTune && !(await r.json()).offline_tune) {
+        await stop();
+        offlineTuneResult.textContent = "Restart the updated receiver and reload this page.";
+        return;
+      }
     } catch (e) { statusMsg.textContent = "Network error: " + e.message; log("error", "Network: " + e.message); return; }
+    if (sse) { sse.close(); sse = null; }
     startBtn.disabled = true; stopBtn.disabled = false; resetBtn.disabled = false;
     recalibrateBtn.disabled = false;
+    offlineTuneRun = options.offlineTune === true;
+    offlineTuneBtn.disabled = senderProfileSelect.disabled = offlineTuneRun;
+    if (offlineTuneRun) {
+      offlineTuneResult.textContent = "Now click Find best settings on the sender. Use the same profile.";
+    }
     calibrateOnlyRun = options.calibrateOnly === true;
-    calibrationStatus.textContent = calibrateOnlyRun
+    calibrationStatus.textContent = offlineTuneRun ? offlineTuneResult.textContent : calibrateOnlyRun
       ? "Calibration: click Calibrate on the sender PC. Press Enter there once this says Calibrated."
       : options.force === true
       ? "New calibration requested. Start the calibration pattern on the sender."
@@ -1086,6 +1102,12 @@ a.tb-file:hover svg{color:var(--accent)}
       const d = JSON.parse(e.data);
       const protocol = getDisplayProtocol(d);
       markPreviewHeartbeat();
+      if (offlineTuneRun) {
+        if (d.state === "tuning") offlineTuneResult.textContent = d.message;
+        calibrationStatus.textContent = offlineTuneResult.textContent;
+        return;
+      }
+      offlineTuneBtn.disabled = d.state === "receiving";
       if (d.state === "already_received") {
         hideSegmentInfo();
         statusMsg.textContent = "Already received: " + d.name;
@@ -1208,7 +1230,25 @@ a.tb-file:hover svg{color:var(--accent)}
       setLink("idle");
       let d = {};
       try { d = JSON.parse(e.data); } catch {}
-      if (d.state === "calibrated") {
+      if (offlineTuneRun || d.state === "tuned") {
+        const best = d.best;
+        if (best) {
+          const code = [best.bpc, best.fps, best.redundancy_pct].join("-");
+          offlineTuneResult.textContent = "Sender code " + code + " · " + best.bpc + " bpc · "
+            + best.fps + " fps · " + best.redundancy_pct + "% redundancy";
+          modeSelect.value = "fountain";
+          bpcSelect.value = String(best.bpc);
+          if (best.estimated_kbps) offlineTuneResult.textContent += " · ~" + Math.round(best.estimated_kbps) + " KB/s";
+          if (d.profile_saved) loadSenderProfiles();
+          if (d.profile_saved === false) log("error", "Could not save the measurement to the sender PC.");
+          setTransferBar(100, 0, "Enter " + code + " on the sender");
+          log("success", offlineTuneResult.textContent);
+        } else {
+          offlineTuneResult.textContent = d.message || "No settings confirmed. Try again.";
+        }
+        calibrationStatus.textContent = offlineTuneResult.textContent;
+        statusMsg.textContent = best ? "Measurement complete" : "Measurement stopped";
+      } else if (d.state === "calibrated") {
         statusMsg.textContent = "Calibrated. Ready to receive.";
       } else {
         statusMsg.textContent = "Stopped.";
@@ -1223,6 +1263,8 @@ a.tb-file:hover svg{color:var(--accent)}
   function cleanup() {
     if (sse) { sse.close(); sse = null; }
     calibrateOnlyRun = false;
+    offlineTuneRun = false;
+    offlineTuneBtn.disabled = senderProfileSelect.disabled = false;
     loadPartialTransfers();
     // A receive releases the capture it used; reopen it for the idle preview.
     warmDevice(deviceSelect.value);
@@ -1745,6 +1787,8 @@ a.tb-file:hover svg{color:var(--accent)}
       const r = await fetch("/api/receive/status");
       const d = await r.json();
       if (d.active) {
+        offlineTuneRun = d.offline_tune === true;
+        offlineTuneBtn.disabled = senderProfileSelect.disabled = offlineTuneRun;
         if (message) log("info", message);
         else log("warn", "Previous session still active, reconnecting...");
         startBtn.disabled = true; stopBtn.disabled = false; resetBtn.disabled = false;
@@ -1797,6 +1841,13 @@ a.tb-file:hover svg{color:var(--accent)}
     startPreviewStream(true);
   }, 2000);
   startBtn.addEventListener("click", start);
+  offlineTuneBtn.addEventListener("click", () => {
+    if (!deviceSelect.value) {
+      offlineTuneResult.textContent = "Choose a capture device first.";
+      return;
+    }
+    start({ force: true, offlineTune: true });
+  });
   recalibrateBtn.addEventListener("click", () => start({ force: true, calibrateOnly: true }));
   resetBtn.addEventListener("click", resetConnection);
   stopBtn.addEventListener("click", stop);

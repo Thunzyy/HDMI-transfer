@@ -115,13 +115,17 @@ class ReceiverWorker(threading.Thread):
         on_calibrated: Callable[[int | None, int], None] | None = None,
         trial: bool = False,
         trial_transfer_id: str | None = None,
+        offline_tune: bool = False,
+        on_tuned: Callable[[dict], bool] | None = None,
         segment_store: SegmentStore | None = None,
         is_transfer_completed: Callable[[int], bool] | None = None,
     ) -> None:
         super().__init__(daemon=True)
         # Trial: a test payload sent by "Find best settings". It is decoded and
         # verified like a file, then dropped: no output file, no history entry.
-        self._trial = bool(trial)
+        self._offline_tune = offline_tune
+        self._on_tuned = on_tuned
+        self._trial = bool(trial or offline_tune)
         self.trial_transfer_id = trial_transfer_id if self._trial else None
         self._trial_segments = (
             TrialSegments(int(self.trial_transfer_id, 16)) if self.trial_transfer_id else None
@@ -168,8 +172,8 @@ class ReceiverWorker(threading.Thread):
         self._active_device = device
         self._active_backend = backend
         self._fallback_targets: list[tuple[int | str, int | None]] = []
-        self._require_preflight = bool(require_preflight) or self._calibrate_only
-        self._force_recalibration = bool(force_recalibration)
+        self._require_preflight = bool(require_preflight or offline_tune) or self._calibrate_only
+        self._force_recalibration = bool(force_recalibration or offline_tune)
         self._awaiting_payload = False
         self._calibration_protocol = None
         self._calibration_capture_shape: tuple[int, int] | None = None
@@ -196,6 +200,7 @@ class ReceiverWorker(threading.Thread):
             "active_backend": self._active_backend,
             "sender_profile_id": self._sender_profile_id,
             "trial": self._trial,
+            "offline_tune": self._offline_tune,
             "matched_profile_id": None,
             "direct_ready": False,
             # Segmented (v3) progress, filled by segmented events.
@@ -488,6 +493,9 @@ class ReceiverWorker(threading.Thread):
         if self._require_preflight and not self._start_on_saved_calibration(cap) \
                 and not self._wait_for_preflight(cap):
             return False
+        if self._offline_tune:
+            self._run_offline_tune(cap)
+            return True
         if self._calibrate_only:
             self._finish_calibration()
             return True
@@ -497,6 +505,32 @@ class ReceiverWorker(threading.Thread):
         }
         dispatch.get(self._mode, self._run_auto)(cap)
         return True
+
+    def _run_offline_tune(self, cap) -> None:
+        from hdmi_transfer.adapters.offline_tuning import OfflineTuning
+
+        sweep = OfflineTuning()
+        deadline = time.monotonic() + 70
+        while not self._stop_event.is_set() and time.monotonic() < deadline:
+            ret, frame = cap.read()
+            if not ret:
+                time.sleep(0.001)
+                continue
+            self._maybe_publish_preview(frame)
+            event = sweep.feed(self._sample_grid(self._ensure_size(frame), self._profile))
+            if event:
+                if event["state"] == "tuned":
+                    if event["best"] and self._on_tuned:
+                        try:
+                            event["profile_saved"] = self._on_tuned(event)
+                        except Exception:
+                            log.exception("Saving offline measurement failed")
+                            event["profile_saved"] = False
+                    self._publish("stopped", event)
+                    return
+                self._publish("status", event)
+        self._publish("stopped", {"message": "Measurement cancelled" if self._stop_event.is_set()
+                                  else "Measurement timed out. Start again on both PCs."})
 
     def _start_on_saved_calibration(self, cap) -> bool:
         """Skip the calibration pattern when this sender PC has a saved geometry.

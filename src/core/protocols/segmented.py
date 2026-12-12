@@ -110,7 +110,7 @@ def encode_header_frame_bytes(h: TransferHeader, frame_size: int) -> bytes:
     return _pad(pre + name + struct.pack(">I", crc), frame_size)
 
 
-def parse_frame_bytes(raw: bytes, payload_size: int) -> SegmentedFrame | None:
+def parse_frame_bytes(raw: bytes, payload_size: int, *, magic: int = SEGMENTED_MAGIC) -> SegmentedFrame | None:
     """Parse a v3 frame; ``None`` on wrong magic/kind, bad CRC or lengths.
 
     Frames whose fields cannot describe a real transfer (``K < 1``, zero
@@ -118,8 +118,8 @@ def parse_frame_bytes(raw: bytes, payload_size: int) -> SegmentedFrame | None:
     """
     if len(raw) < 3:
         return None
-    magic, kind = struct.unpack(">HB", raw[:3])
-    if magic != SEGMENTED_MAGIC:
+    tag, kind = struct.unpack(">HB", raw[:3])
+    if tag != magic:
         return None
 
     if kind == KIND_DATA:

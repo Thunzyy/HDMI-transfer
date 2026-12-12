@@ -331,9 +331,9 @@ class _FakeCaptureManager:
         return None
 
 
-@pytest.mark.parametrize("trial", [False, True])
+@pytest.mark.parametrize("trial,offline", [(False, False), (True, False), (False, True)])
 def test_start_passes_segment_store_and_history_predicate(app_client, monkeypatch, tmp_path,
-                                                          trial):
+                                                          trial, offline):
     app, client = app_client
     app._device_registry = _FakeRegistry()
     app._capture_manager = _FakeCaptureManager()
@@ -347,9 +347,14 @@ def test_start_passes_segment_store_and_history_predicate(app_client, monkeypatc
             return None
 
     monkeypatch.setattr("hdmi_transfer.adapters.receive_worker.ReceiverWorker", FakeWorker)
-    response = client.post("/api/receive/start", json={"device": 4, "trial": trial})
+    response = client.post("/api/receive/start", json={
+        "device": 4, "trial": trial, "offline_tune": offline, "bpc": 3, "preflight": False,
+    })
     assert response.status_code == 200
-    if trial:
+    if offline:
+        assert response.get_json()["offline_tune"] and captured["offline_tune"]
+        assert captured["require_preflight"] and captured["profile"].bits_per_channel == 1
+    if trial or offline:
         assert captured["segment_store"] is None
     else:
         assert isinstance(captured["segment_store"], SegmentStore)
@@ -547,3 +552,77 @@ def test_trial_end_does_not_stop_a_replacement_or_pause_auto_receive(app_client,
     client.post("/api/receive/trial/end", json={"trial_transfer_id": tid})
     assert stopped == ["replaced"]
     assert not app._auto_receive.status()["paused"]
+
+
+@pytest.mark.parametrize("corrupt_hash", [False, True])
+def test_offline_tune_capture_falls_back_after_unreadable_pass(app_client, monkeypatch, tmp_path, corrupt_hash):
+    import json
+    import zlib
+    from dataclasses import replace
+    from hdmi_transfer.adapters.offline_tuning import CONTROL_MAGIC, TRIAL_MAGIC
+    from hdmi_transfer.application.preflight import build_calibration_frame
+    from hdmi_transfer.core.protocols.segmented import (
+        DATA_HEADER_PRE_CRC, HEADER_FRAME_PRE_CRC, encode_header_frame_bytes, parse_frame_bytes,
+    )
+
+    app, client = app_client
+    app._device_registry = _FakeRegistry()
+    app._capture_manager = _FakeCaptureManager()
+    monkeypatch.setattr(ReceiverWorker, "start", lambda self: None)
+    pc = app._profile_store.create({"name": "Office", "bpc": 3, "device_index": 4})
+    history = _RecordingHistory()
+    app._history_store = history
+    history.is_completed_transfer = lambda _: False
+    response = client.post("/api/receive/start", json={
+        "profile_id": pc["id"], "device": 4, "profile": "balanced", "offline_tune": True,
+    })
+    assert response.status_code == 200
+    worker = app._receiver_worker
+    control = SegmentedProtocol(PROFILE)
+    data_profile = replace(PROFILE, bits_per_channel=2)
+    proto = SegmentedProtocol(data_profile)
+    _, _, prefix = _file_stream()
+    content, stream, prefix = _file_stream(size=2 * SEGMENT_SIZE - prefix)
+    enc = SegmentedStreamEncoder(stream, "hello.bin", proto.payload_size, SEGMENT_SIZE,
+                                 manifest_size=prefix)
+    digest = "0" * 64 if corrupt_hash else hashlib.sha256(content).hexdigest()
+
+    def tagged(frame, tag, offset, protocol):
+        buf = bytearray(frame)
+        buf[:2] = tag.to_bytes(2, "big")
+        covered = buf[:offset]
+        if tag == TRIAL_MAGIC:
+            covered += buf[offset + 4:]
+        buf[offset:offset + 4] = zlib.crc32(covered).to_bytes(4, "big")
+        assert parse_frame_bytes(buf, protocol.payload_size) is None
+        return protocol.encode_frame(b"", 0, 0, frame=bytes(buf))
+
+    def marker(index, **info):
+        name = json.dumps(dict(run="abcdef0123456789", index=index, count=2, **info))
+        raw = encode_header_frame_bytes(replace(enc.header, name=name), PROFILE.bits_per_frame // 8)
+        return tagged(raw, CONTROL_MAGIC, HEADER_FRAME_PRE_CRC + len(name), control)
+
+    images = [build_calibration_frame(PROFILE, i) for i in range(3)]
+    first = marker(0, bpc=3, fps=30, hash=digest)
+    second = marker(1, bpc=2, fps=30, hash=digest)
+    images.extend([first, second])
+    for part in range(2):
+        images.extend([second, first])  # Repeated or stale control frames must not reset the pass.
+        for raw in list(enc.iter_segment_frames(part, 3, data_profile.bits_per_frame // 8))[1:]:
+            images.append(tagged(raw, TRIAL_MAGIC, DATA_HEADER_PRE_CRC, proto))
+    images.append(marker(2, elapsed=[1000, 1000]))
+    assert worker._receive_from(_ListCap(images, worker))
+    status = worker.get_runtime_state()
+    assert status["state"] == "tuned"
+    assert [row["ok"] for row in status["tuning_json"]] == [False, not corrupt_hash]
+    saved = app._profile_store.get(pc["id"])
+    if corrupt_hash:
+        assert status["best"] is None
+        assert saved == pc
+    else:
+        assert status["best"]["bpc"] == 2 and status["best"]["segments"] == 2
+        assert status["profile_saved"] and saved["bpc"] == 2 and saved["fps"] == 30
+        assert saved["redundancy_pct"] == status["best"]["redundancy_pct"]
+        assert saved["tuning_json"] == status["tuning_json"]
+    assert worker._segment_store is None and not history.rows
+    assert not list((tmp_path / "out").rglob("*"))

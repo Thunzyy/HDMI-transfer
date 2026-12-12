@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import queue
+import time
 from dataclasses import replace
 
 from flask import Flask, Response, jsonify, request
@@ -66,6 +67,11 @@ def start_receiver_worker(
     from hdmi_transfer.adapters.receive_worker import ReceiverWorker
     from hdmi_transfer.adapters.segment_store import SegmentStore
 
+    offline_tune = settings.get("offline_tune") is True
+    if offline_tune:
+        if trial or calibrate_only:
+            raise ValueError("Choose only one calibration mode")
+        settings = {**settings, "preflight": True, "mode": "fountain", "bpc": 1}
     trial_id = settings.get("trial_transfer_id")
     if trial_id is not None and (
         not trial or settings.get("mode") != "fountain" or not isinstance(trial_id, str)
@@ -74,6 +80,8 @@ def start_receiver_worker(
         raise ValueError("Invalid trial transfer id")
     old_worker = app._receiver_worker
     if old_worker is not None and old_worker.is_alive():
+        if offline_tune and old_worker.get_runtime_state().get("state") in ("receiving", "tuning"):
+            raise ValueError("Stop the current transfer before measuring HDMI settings")
         log.info("Auto-stopping previous worker before new START")
         old_worker.stop(reason="replaced")
         app._receiver_worker = None
@@ -154,6 +162,17 @@ def start_receiver_worker(
         if calibrated_profile_id is not None:
             app._profile_store.update(int(calibrated_profile_id), {"bpc": int(bpc)})
 
+    def save_tuning(result: dict) -> bool:
+        # Persist before releasing capture so auto receive uses the new
+        # settings even if the browser closed or another PC was selected.
+        best = result["best"]
+        return app._profile_store.update(profile_id, {
+            "profile": profile_name, "mode": "fountain", "bpc": best["bpc"],
+            "fps": best["fps"], "redundancy_pct": best["redundancy_pct"],
+            "tuned_at": time.time(), "tuned_kbps": best["kbps"],
+            "tuning_json": result["tuning_json"],
+        }) is not None
+
     worker = ReceiverWorker(
         device=decode_device,
         profile=profile,
@@ -175,7 +194,9 @@ def start_receiver_worker(
         skip_identity=skip_identity,
         trial=trial,
         trial_transfer_id=trial_id,
-        segment_store=None if trial else SegmentStore(output),
+        offline_tune=offline_tune,
+        on_tuned=save_tuning if offline_tune and profile_id is not None else None,
+        segment_store=None if trial or offline_tune else SegmentStore(output),
         is_transfer_completed=app._history_store.is_completed_transfer,
     )
     app._receiver_worker = worker
@@ -281,6 +302,8 @@ def register_receive_routes(app: Flask) -> None:
             except ValueError as exc:
                 return jsonify({"error": str(exc)}), 400
         app._auto_receive.clear_pause()
+        if settings.get("offline_tune") is True:
+            return jsonify({"status": "started", "offline_tune": True})
         return jsonify({"status": "started"})
 
     @app.route("/api/receive/trial/end", methods=["POST"])

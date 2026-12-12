@@ -39,6 +39,7 @@ STUB = """
     const url = typeof input === "string" ? input : input.url;
     const method = ((init && init.method) || "GET").toUpperCase();
     window.__fetchLog.push([method, url]);
+    if (url === "/api/receive/start") window.__startBody = JSON.parse(init.body);
     const route = window.__routes[method + " " + url];
     if (route) {
       return Promise.resolve(new Response(JSON.stringify(route.body), {
@@ -273,3 +274,23 @@ def test_history_received_folder_is_on_disk_and_deletes_as_a_folder(browser, ser
     WebDriverWait(browser, 10).until(
         lambda d: d.execute_script(
             "return window.__fetchLog.some(e => e[0] === 'DELETE' && e[1] === '/api/receive/file/photos')"))
+
+
+def test_receiver_measures_and_shows_offline_sender_code(browser, server):
+    _open(browser, server + "/", {
+        "GET /api/receive/status": {"body": {"active": False}},
+        "GET /api/receive/transfers": {"body": []},
+        "POST /api/receive/start": {"body": {"status": "started", "offline_tune": True}},
+    })
+    browser.execute_script("document.getElementById('deviceSelect').add(new Option('HDMI', '0', true, true))")
+    browser.find_element(By.ID, "offlineTuneBtn").click()
+    _wait_stream(browser)
+    assert browser.execute_script("return window.__startBody.offline_tune") is True
+    assert "on the sender" in _text(browser, "offlineTuneResult")
+    _emit(browser, "status", {"state": "tuning", "message": "Measuring 2/2"})
+    assert _text(browser, "offlineTuneResult") == "Measuring 2/2"
+    best = dict(bpc=2, fps=30, redundancy_pct=20, kbps=400)
+    _emit(browser, "stopped", {"state": "tuned", "best": best, "tuning_json": [best]})
+    assert "2-30-20" in _text(browser, "offlineTuneResult")
+    assert browser.find_element(By.ID, "bpcSelect").get_attribute("value") == "2"
+    assert browser.find_element(By.ID, "offlineTuneBtn").is_enabled()
