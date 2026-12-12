@@ -221,7 +221,6 @@
   const chipFps = document.getElementById("chipFps");
 
   const startBtn = document.getElementById("startBtn");
-  const stopBtn = document.getElementById("stopBtn");
   const recalibrateBtn = document.getElementById("recalibrateBtn");
 
   const bpcSelect = document.getElementById("bpcSelect");
@@ -1535,7 +1534,7 @@
       state.preflightRequestedBpc = config.bpc;
       state.preflightNegotiatedBpc = config.bpc;
       state.receiverDrivenFountainStop = false;
-    startBtn.disabled = true; stopBtn.disabled = false;
+    startBtn.disabled = true;
     setSettingsEnabled(false);
     statusLabel.textContent = "Starting";
     statusLabel.classList.remove("dim");
@@ -1763,7 +1762,7 @@
     drawValues(new Uint8Array(config.rows * config.cols * 3));
     canvasWrap.classList.remove("active");
     hud.classList.remove("active");
-    startBtn.disabled = !hasPayload(); stopBtn.disabled = true;
+    startBtn.disabled = !hasPayload();
     setSettingsEnabled(true);
     state.segmented = false;
     state.segHeaderOnly = false;
@@ -1841,7 +1840,7 @@
     state.fileName = fileName;
     state.fileSize = raw.length;
     rechunk();
-    startBtn.disabled = state.K === 0; stopBtn.disabled = true;
+    startBtn.disabled = state.K === 0;
 
     fileNameEl.textContent = fileName;
     fileSizeEl.textContent = fmtSize(raw.length);
@@ -1975,7 +1974,7 @@
     headerK.textContent = "--"; hudK.textContent = "--";
     startSegmentInput.value = "1";
     dropZone.classList.add("loaded");
-    startBtn.disabled = !validateConfig(); stopBtn.disabled = true;
+    startBtn.disabled = !validateConfig();
     updateStartSegmentUi();
     updateChips();
     updateDerivedStats();
@@ -2105,7 +2104,6 @@
   for (const event of ["input", "change"]) {
     startSegmentInput.addEventListener(event, updateStartSegmentUi);
   }
-  stopBtn.addEventListener("click", () => stopSending());
   recalibrateBtn.addEventListener("click", () => {
     calibrationMemory.forget();
     startSending({ calibrateOnly: true });

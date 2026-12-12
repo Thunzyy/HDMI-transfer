@@ -193,11 +193,7 @@ def _run_case(
 
                 with contextlib.suppress(Exception):
                     sender_driver.execute_script(
-                        "window.stopSending ? window.stopSending() : null;"
-                    )
-                with contextlib.suppress(Exception):
-                    sender_driver.execute_script(
-                        "document.getElementById('stopBtn').click();"
+                        "document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));"
                     )
 
                 received = _download_received_bytes(base_url, metrics["download"], timeout_s=60.0)

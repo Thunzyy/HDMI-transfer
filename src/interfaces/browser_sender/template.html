@@ -138,7 +138,7 @@ button:disabled,select:disabled{cursor:not-allowed}
 .chip .cv{color:var(--fg);font-weight:500;font-family:var(--font-mono)}
 
 /* Start bar: the one primary action of the screen */
-#startBar{display:flex;gap:8px;flex-shrink:0}
+#startBar{display:flex;flex-shrink:0}
 #startBtn{
   flex:1;height:44px;border-radius:var(--radius);
   background:var(--accent);border:1px solid transparent;color:var(--accent-fg);
@@ -151,15 +151,6 @@ button:disabled,select:disabled{cursor:not-allowed}
 #startBtn:active:not(:disabled){transform:scale(0.985)}
 /* Disabled reads as neutral, not as a faded primary */
 #startBtn:disabled{background:var(--surface-200);border-color:var(--border-strong);color:var(--fg-lighter);box-shadow:none}
-#stopBtn{
-  width:44px;height:44px;border-radius:var(--radius);flex-shrink:0;
-  background:transparent;border:1px solid var(--red-line);color:var(--red);
-  display:flex;align-items:center;justify-content:center;
-  transition:background-color .15s var(--ease),border-color .15s var(--ease);
-}
-#stopBtn:hover:not(:disabled){background:var(--red-dim);border-color:var(--red)}
-#stopBtn:disabled{opacity:.35}
-#stopBtn svg{width:14px;height:14px;fill:currentColor}
 /* Offline resume: where a segmented transfer starts */
 .start-at{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--fg-light);margin-top:0}
 .start-at[hidden]{display:none}
@@ -422,9 +413,6 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
   </div>
   <div id="startBar">
     <button id="startBtn" type="button" disabled>Start transmission</button>
-    <button id="stopBtn" type="button" disabled aria-label="Stop transmission" title="Stop transmission">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>
-    </button>
   </div>
   <div class="shortcut-hint"><kbd>Space</kbd> start or stop &middot; <kbd>Esc</kbd> cancel</div>
 </div>

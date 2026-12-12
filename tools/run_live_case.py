@@ -148,7 +148,7 @@ def main() -> None:
                 finally:
                     with contextlib.suppress(Exception):
                         sender_driver.execute_script(
-                            "document.getElementById('stopBtn').click();"
+                            "document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));"
                         )
     finally:
         with contextlib.suppress(Exception):

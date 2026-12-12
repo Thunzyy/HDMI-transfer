@@ -125,7 +125,9 @@ def test_offline_first_confirmation_saved_recheck_and_forced_calibration(browser
     browser.find_element(By.ID, "startBtn").click()
     # A confirmed setup proceeds without a second Enter press.
     wait.until(lambda d: label(d) == "Transmitting")
-    stop(browser)
+    assert not browser.find_elements(By.ID, "stopBtn")
+    browser.find_element(By.TAG_NAME, "body").send_keys(Keys.SPACE)
+    wait.until(lambda d: label(d) == "Stopped")
     resize(browser, 1600, 900)
     click_ready(browser, "startBtn")
     wait.until(lambda d: label(d) == "Receiver ready? Press Enter")
