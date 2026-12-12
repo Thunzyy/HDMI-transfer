@@ -1,6 +1,49 @@
   // Inside the receiver web UI the page already carries the brand and shell.
   if (window.self !== window.top) document.documentElement.classList.add("embedded");
 
+  function initSenderPanel() {
+    const panel = document.getElementById("side");
+    const button = document.getElementById("toggleSenderPanel");
+    const desktop = matchMedia("(min-width: 761px)");
+    const key = "hdmi_transfer_sender_panel_collapsed";
+    let collapsed = false;
+    try { collapsed = localStorage.getItem(key) === "true"; } catch {}
+
+    // In the same-origin shell, put the control alongside the centered brand.
+    const frame = window.frameElement;
+    const slot = frame?.id === "sender-frame" && frame.ownerDocument.getElementById("senderPanelSlot");
+    if (slot) {
+      document.getElementById("senderPanelHead").remove();
+      button.setAttribute("aria-controls", frame.id);
+      slot.replaceChildren(button);
+    }
+
+    function render() {
+      const compact = desktop.matches && collapsed;
+      panel.classList.toggle("collapsed", compact);
+      const label = compact ? "Show sender settings" : "Hide sender settings";
+      button.setAttribute("aria-expanded", String(!compact));
+      button.setAttribute("aria-label", label);
+      if (slot) {
+        slot.hidden = !desktop.matches;
+        slot.style.width = panel.offsetWidth + "px";
+        button.dataset.floatTip = label;
+      } else {
+        button.title = label;
+      }
+    }
+
+    button.addEventListener("click", () => {
+      collapsed = !collapsed;
+      try { localStorage.setItem(key, String(collapsed)); } catch {}
+      render();
+    });
+    desktop.addEventListener("change", render);
+    render();
+  }
+
+  initSenderPanel();
+
   const BPC_LEVELS = {
     1: [0, 255],
     2: [0, 85, 170, 255],
@@ -169,6 +212,7 @@
   const fileSizeEl = document.getElementById("fileSize");
   const fileChunksEl = document.getElementById("fileChunks");
   const fileCountEl = document.getElementById("fileCount");
+  const segmentTotal = document.getElementById("segmentTotal");
   const startAtRow = document.getElementById("startAtRow");
   const startSegmentInput = document.getElementById("startSegment");
   const lastSentHint = document.getElementById("lastSentHint");
@@ -177,9 +221,7 @@
   const chipFps = document.getElementById("chipFps");
 
   const startBtn = document.getElementById("startBtn");
-  const stopBtn = document.getElementById("stopBtn");
   const recalibrateBtn = document.getElementById("recalibrateBtn");
-  const calibrationHint = document.getElementById("calibrationHint");
 
   const bpcSelect = document.getElementById("bpcSelect");
   const protocolSelect = document.getElementById("protocolSelect");
@@ -206,7 +248,7 @@
   const modeCallout = document.getElementById("modeCallout");
   const advToggle = document.getElementById("advToggle");
   const advBody = document.getElementById("advBody");
-  const senderPcBlock = document.getElementById("senderPcBlock");
+  const senderPcOptions = document.getElementById("senderPcOptions");
   const senderPcSelect = document.getElementById("senderPcSelect");
   const senderPcInfo = document.getElementById("senderPcInfo");
   const tuneBtn = document.getElementById("tuneBtn");
@@ -319,7 +361,7 @@
         loadSelection(state.selection);
       }
     } else { startBtn.disabled = true; }
-    updateDerivedStats(); updateChips(); saveSettings(); updateCalibrationHint();
+    updateDerivedStats(); updateChips(); saveSettings();
   }
 
   const APP_SETTINGS_KEY = "hdmi_transfer_settings";
@@ -668,19 +710,6 @@
       window.clearTimeout(timeout);
       receiverStatusRequests.delete(controller);
     }
-  }
-
-  function updateCalibrationHint() {
-    if (runtimeOptions.senderPc) {
-      calibrationHint.textContent =
-        "Calibration runs by itself before each file. Calibrate checks the signal now and saves the encoding to this sender PC.";
-      return;
-    }
-    calibrationHint.textContent = isReceiverApiEnabled()
-      ? "Calibration is confirmed automatically by the receiver before sending."
-      : calibrationMemory.confirmed(config)
-        ? "Calibrated: a short signal check runs before sending. Calibrate again if the hardware or display changes."
-        : "Not calibrated. Calibrate here and on the receiver, then press Enter.";
   }
 
   async function waitForFullscreenSettle(runId) {
@@ -1101,10 +1130,14 @@
   }
 
   function updateStartSegmentUi() {
-    const show = isSegmentedLoaded() && !isReceiverApiEnabled();
+    const loaded = isSegmentedLoaded();
+    const show = loaded && !runtimeOptions.receiverApi;
+    startBtn.textContent = show && Number(startSegmentInput.value) > 1
+      ? "Resume transmission" : "Start transmission";
     startAtRow.hidden = !show;
     if (!show) return;
     startSegmentInput.max = String(state.transfer.segmentCount);
+    segmentTotal.textContent = "of " + state.transfer.segmentCount;
     let last = null;
     try { last = localStorage.getItem(LAST_SEGMENT_KEY + state.transfer.hex); } catch {}
     lastSentHint.hidden = !last;
@@ -1295,10 +1328,15 @@
         + "Check the receiver (disk, errors), then start again." });
   }
 
+  // Repeat the transfer header after fullscreen settles. A browser overlay can
+  // obscure these frames without costing a single droplet of the chosen segment.
+  const RESUME_LEAD_FRAMES = 12;
+
   // One header frame at each segment start and every SEG_HEADER_INTERVAL_FRAMES,
   // droplets otherwise. Returns false (the last frame stays up) while reading.
   function renderSegmentedFrame() {
-    if (state.segHeaderOnly) {
+    const leading = !state.segLinked && state.segQueue[0] > 0 && state.frame < RESUME_LEAD_FRAMES;
+    if (leading || state.segHeaderOnly) {
       bytesToValues(segmentHeaderFrame(), config.bpc); drawValues(state.vals, config.bpc);
       return true;
     }
@@ -1348,8 +1386,8 @@
 
   async function planSegmentQueue(linked) {
     const t = state.transfer;
+    if (!linked) return offlineSegmentQueue(t.segmentCount, Number(startSegmentInput.value));
     const manifest = manifestSegmentIndices(state.stream.manifestSize, t.segmentSize);
-    if (!linked) return offlineSegmentQueue(t.segmentCount, manifest, Number(startSegmentInput.value));
     let missing = null;
     try {
       missing = await getReceiverMissingSegments(t.hex);
@@ -1467,11 +1505,15 @@
     if ((!calibrateOnly && !hasPayload()) || !validateConfig() || state.running) {
       return { started: false };
     }
+    if (!calibrateOnly && !options.trial && !startAtRow.hidden && !startSegmentInput.reportValidity()) {
+      return { started: false };
+    }
     state.running = true; state.seed = 1; state.frame = 0;
     state.calibrateOnly = calibrateOnly;
     state.trial = options.trial === true;
     state.segmented = !calibrateOnly && !state.trial && isSegmentedLoaded();
-    state.segLinked = isReceiverApiEnabled();
+    // A saved PC profile alone must never enable network feedback for file resume.
+    state.segLinked = state.segmented ? runtimeOptions.receiverApi : isReceiverApiEnabled();
     state.segQueue = []; state.segPos = 0; state.seg = null; state.nextSegPromise = null;
     state.segPasses = new Map();
     state.segHeaderOnly = false;
@@ -1492,7 +1534,7 @@
       state.preflightRequestedBpc = config.bpc;
       state.preflightNegotiatedBpc = config.bpc;
       state.receiverDrivenFountainStop = false;
-    startBtn.disabled = true; stopBtn.disabled = false;
+    startBtn.disabled = true;
     setSettingsEnabled(false);
     statusLabel.textContent = "Starting";
     statusLabel.classList.remove("dim");
@@ -1506,7 +1548,7 @@
       state.startTime = performance.now();
       state.lastRenderAt = state.startTime;
       lastFrameTime = 0;
-      const receiverConnected = isReceiverApiEnabled();
+      const receiverConnected = state.segLinked;
       let direct = false;
       let directBpc = config.bpc;
       if (receiverConnected) {
@@ -1713,7 +1755,6 @@
     receiverStatusRequests.clear();
     state.offlineConfirmationReady = false;
     recalibrateBtn.disabled = false;
-    updateCalibrationHint();
     if (state.raf) cancelAnimationFrame(state.raf);
     state.raf = null;
     // Tuning runs several trials in a row: stay fullscreen between them.
@@ -1721,7 +1762,7 @@
     drawValues(new Uint8Array(config.rows * config.cols * 3));
     canvasWrap.classList.remove("active");
     hud.classList.remove("active");
-    startBtn.disabled = !hasPayload(); stopBtn.disabled = true;
+    startBtn.disabled = !hasPayload();
     setSettingsEnabled(true);
     state.segmented = false;
     state.segHeaderOnly = false;
@@ -1783,21 +1824,23 @@
     state.rawBytes = null; state.sha256Hash = null; state.rawWrapped = null;
     state.chunks = []; state.K = 0; state.fountainTargetFrames = 0;
     state.stream = null; state.transfer = null;
+    updateStartSegmentUi();
   }
 
   function showLoadError(err) {
     reportFileError(err.message || String(err));
   }
 
-  async function applyLoadedBytes(raw, fileName) {
+  async function applyLoadedBytes(raw, fileName, token = state.loadToken) {
     const sha256Hash = await computeSHA256(raw);
+    if (token !== state.loadToken) return;
     state.stream = null; state.transfer = null;
     state.rawBytes = raw;
     state.sha256Hash = sha256Hash;
     state.fileName = fileName;
     state.fileSize = raw.length;
     rechunk();
-    startBtn.disabled = state.K === 0; stopBtn.disabled = true;
+    startBtn.disabled = state.K === 0;
 
     fileNameEl.textContent = fileName;
     fileSizeEl.textContent = fmtSize(raw.length);
@@ -1905,8 +1948,10 @@
         ? { path: e.path.slice(0, -1), isDir: true, lastModified: e.lastModified }
         : e));
       const stream = buildStreamManifest(items);
+      setFileStatus(`Preparing ${stream.rootName}...`);
       const transfer = await planSegmentedTransfer(stream, segPayloadSize(), runtimeOptions.segmentSizeLimit);
       if (token !== state.loadToken) return;
+      clearFileError();
       applySegmentedStream(stream, transfer, !selection.single);
     } catch (err) {
       if (token !== state.loadToken) return;
@@ -1929,7 +1974,7 @@
     headerK.textContent = "--"; hudK.textContent = "--";
     startSegmentInput.value = "1";
     dropZone.classList.add("loaded");
-    startBtn.disabled = !validateConfig(); stopBtn.disabled = true;
+    startBtn.disabled = !validateConfig();
     updateStartSegmentUi();
     updateChips();
     updateDerivedStats();
@@ -1969,10 +2014,29 @@
       .filter(Boolean);
     if (!fsEntries.length) return handleFileList(dataTransfer.files);
     if (fsEntries.length === 1 && fsEntries[0].isFile) return handleFile(dataTransfer.files[0]);
-    const name = fsEntries.length === 1 ? `${fsEntries[0].name}.zip` : "files.zip";
-    return loadSelection({
-      single: null, entries: await zipArchive.collectDropped(fsEntries), zipName: name,
-    });
+    const label = fsEntries.length === 1 ? fsEntries[0].name : "files";
+    const token = ++state.loadToken;
+    if (state.running) stopSending({ saveHistory: false });
+    clearLoadedFile();
+    setFileStatus(`Scanning ${label}...`);
+    let count = 0;
+    let lastUpdate = 0;
+    try {
+      const entries = await zipArchive.collectDropped(fsEntries, () => {
+        if (token !== state.loadToken) throw new Error("Selection replaced");
+        count++;
+        const now = performance.now();
+        if (count === 1 || now - lastUpdate >= 250) {
+          setFileStatus(`Scanning ${label} · ${plural(count, "file")}`);
+          lastUpdate = now;
+        }
+      });
+      if (token !== state.loadToken) return;
+      if (!entries.length) throw new Error("No readable entries");
+      return loadSelection({ single: null, entries, zipName: `${label}.zip` });
+    } catch (err) {
+      if (token === state.loadToken) reportFileError(`Unable to read ${label}: ${err.message || err}`);
+    }
   }
 
   async function loadPayloadFromUrl(url, suggestedName = "") {
@@ -2037,15 +2101,11 @@
   });
 
   startBtn.addEventListener("click", startSending);
-  startSegmentInput.addEventListener("change", () => {
-    const count = state.transfer ? state.transfer.segmentCount : 1;
-    const val = Math.floor(Number(startSegmentInput.value));
-    startSegmentInput.value = String(Number.isFinite(val) ? Math.max(1, Math.min(count, val)) : 1);
-  });
-  stopBtn.addEventListener("click", () => stopSending());
+  for (const event of ["input", "change"]) {
+    startSegmentInput.addEventListener(event, updateStartSegmentUi);
+  }
   recalibrateBtn.addEventListener("click", () => {
     calibrationMemory.forget();
-    updateCalibrationHint();
     startSending({ calibrateOnly: true });
   });
 
@@ -2056,7 +2116,7 @@
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && state.running && state.phase === "preflight"
-        && !isReceiverApiEnabled() && state.offlineConfirmationReady) {
+        && !state.segLinked && state.offlineConfirmationReady) {
       e.preventDefault();
       state.offlineCalibrationConfirmed = true;
     } else if (e.key === "Escape") { e.preventDefault(); if (state.running) stopSending(); }
@@ -2129,12 +2189,12 @@
     manualRow.style.display = config.fpsMode === "manual" ? "" : "none";
     if (config.fpsMode === "auto") config.targetFps = config.detectedHz || 60;
     else if (config.fpsMode === "profile") { const p = PROFILES[config.profileName]; config.targetFps = p ? p.targetFps : 60; }
-    updateDerivedStats(); updateChips(); saveSettings(); updateCalibrationHint();
+    updateDerivedStats(); updateChips(); saveSettings();
   });
   manualFpsInput.addEventListener("change", () => {
     const val = Math.max(1, Math.min(360, Number(manualFpsInput.value)));
     config.manualFps = val; config.targetFps = val; manualFpsInput.value = val;
-    updateDerivedStats(); updateChips(); saveSettings(); updateCalibrationHint();
+    updateDerivedStats(); updateChips(); saveSettings();
   });
   sequentialRedundancyInput.addEventListener("change", () => {
     const val = Math.max(1, Math.min(16, Math.floor(Number(sequentialRedundancyInput.value))));
@@ -2213,7 +2273,6 @@
     testFileBtn.hidden = !pc;
     refreshTuneButton();
     updateModeCallout();
-    updateCalibrationHint();
     updateStartSegmentUi();
   }
 
@@ -2284,7 +2343,7 @@
     if (!Array.isArray(body.profiles)) return;
     senderPcs = body.profiles;
     fillSenderPcOptions();
-    senderPcBlock.hidden = false;
+    senderPcOptions.hidden = false;
     const requestedPc = requested.senderPcId ? senderPcById(requested.senderPcId) : null;
     if (requestedPc) {
       selectSenderPc(requestedPc);
@@ -2567,7 +2626,6 @@
   loadSettings();
   const urlOptions = applyUrlParams();
   updateModeCallout();
-  updateCalibrationHint();
   recalcDerived();
   bpcSelect.value = String(config.bpc);
   protocolSelect.value = config.protocol;

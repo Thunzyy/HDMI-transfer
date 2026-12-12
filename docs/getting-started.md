@@ -122,18 +122,22 @@ Fountain transfers are cut into segments of up to 32 MiB, so there is no size
 limit and a stopped transfer keeps what it already received. Finished segments
 are stored under `received_files/.partial/` until the transfer completes.
 
-- **Linked mode (sender connected to the receiver):** just select the same file
+- **HDMI only (default)**. Read **Resume at segment N** in the receiver's
+  partial transfers. Select the same unchanged file or folder in Fountain
+  mode using the original selection method. Enter N in **Start at segment**
+  above the send button and click **Resume transmission**. Segment 1 starts
+  from the beginning. On resume, the sender repeats the transfer header for
+  12 frames after calibration before sending data from the chosen segment.
+  After the last segment, the sender repeats from N
+  until you stop it. If you skip an earlier missing segment, restart from
+  that number. **Last sent** cannot confirm receipt.
+- **Network debugging**. Open the sender with `?receiverApi=1` on the
+  receiver server to enable feedback. Select the same file
   or folder again and press Start. The sender asks the receiver which segments
   are missing and sends only those. If the receiver already has every segment
   (it stopped while finishing), the sender shows header frames until the
   receiver has finished the transfer. The sender stops by itself when the
   receiver reports an error for this transfer, or that it already received it.
-- **Offline mode (HDMI only):** the receiver shows "If the transfer stops:
-  resume at segment N". Select the same file or folder on the sender, type N in
-  **Start at segment**, and press Start. The sender hints the last segment it
-  sent, but the number shown by the receiver is the one to trust. After the
-  last segment the sender starts over; each new pass sends new droplets, so a
-  segment missed in one pass adds up with the next one.
 - **Slow links:** segments are 32 MiB by default. Add `&segmentSize=<bytes>`
   (65536 to 33554432) to the sender URL for smaller segments, so less is lost
   per interruption. Resume with the same value: it changes the transfer id.

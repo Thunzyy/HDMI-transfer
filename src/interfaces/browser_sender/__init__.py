@@ -64,7 +64,6 @@ def render_protocol_javascript() -> str:
         "",
         f"const SEQ_MAGIC = 0x{manifest.sequential.magic:04X};",
         f"const SEQ_HEADER_PRE_CRC = {manifest.sequential.header_pre_crc};",
-        f"const SEQ_CRC_SIZE = {manifest.sequential.crc_size};",
         f"const SEQ_HEADER_LEN = {manifest.sequential.header_size};",
         f"const FRAME_TYPE_START = 0x{FRAME_TYPE_START:02X};",
         f"const FRAME_TYPE_DATA = 0x{FRAME_TYPE_DATA:02X};",

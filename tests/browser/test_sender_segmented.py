@@ -9,16 +9,18 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
+from hdmi_transfer.core.capture.sampler import sample_frame
+from hdmi_transfer.core.config import PROFILES
+from hdmi_transfer.core.file_handling.stream_manifest import (
+    ManifestEntry,
+    encode_manifest,
+)
+from hdmi_transfer.core.protocols import get_protocol
+from hdmi_transfer.core.protocols.segmented import compute_transfer_id
 from selenium import webdriver
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support.ui import WebDriverWait
-
-from hdmi_transfer.core.capture.sampler import sample_frame
-from hdmi_transfer.core.config import PROFILES
-from hdmi_transfer.core.file_handling.stream_manifest import ManifestEntry, encode_manifest
-from hdmi_transfer.core.protocols import get_protocol
-from hdmi_transfer.core.protocols.segmented import compute_transfer_id
 
 pytestmark = pytest.mark.browser
 ROOT = Path(__file__).resolve().parents[2]
@@ -159,20 +161,60 @@ def test_start_segment_field_offline(browser):
     wait = open_sender(browser)
     drop_fake_file(browser, wait, 9 * GIB)
     assert browser.find_element(By.ID, "startAtRow").is_displayed()
+    assert text(browser, "segmentTotal") == "of 289"
     browser.execute_script("""
       const input = document.getElementById('startSegment');
       input.value = '37'; input.dispatchEvent(new Event('change'));
     """)
+    assert text(browser, "startBtn") == "Resume transmission"
     browser.find_element(By.ID, "startBtn").click()
     wait.until(lambda d: label(d) == "Receiver ready? Press Enter")
     browser.find_element(By.TAG_NAME, "body").send_keys(Keys.ENTER)
     wait.until(lambda d: label(d) == "Transmitting")
 
     queue = debug(browser)["segQueue"]
-    # The manifest lives in segment 0, then 36 (segment 37 for the user) onwards, then wrap.
-    assert queue[:3] == [0, 36, 37]
-    assert queue[-1] == 35
-    assert sorted(queue) == list(range(289))
+    # The receiver already has the prefix, including the manifest.
+    assert queue == list(range(36, 289))
+    stop(browser)
+
+
+def test_manual_resume_without_receiver_feedback(browser):
+    from tests.browser.test_sender_calibration import simulate_native_fullscreen
+
+    wait = open_sender(browser, "&segmentSize=65536")
+    simulate_native_fullscreen(browser)
+    browser.execute_script("""
+        window.requests = [];
+        window.fetch = async url => { window.requests.push(url); throw Error("offline"); };
+    """)
+    info = drop_fake_file(browser, wait, 2 * 65536)
+    assert info["transfer"]["segmentCount"] == 3
+    assert not browser.find_elements(By.ID, "linkReceiver")
+    field = browser.find_element(By.ID, "startSegment")
+    field.clear()
+    field.send_keys("4")
+    browser.find_element(By.ID, "startBtn").click()
+    assert not browser.execute_script("return arguments[0].validity.valid", field)
+    field.clear()
+    field.send_keys("3")
+    browser.execute_script("""
+        function observe() {
+            const {frame, seg} = window.__senderDebug();
+            if (seg && seg.sent > 0) {
+                window.firstData = [frame, seg.index, performance.now() - window.fullscreenStartedAt];
+                return;
+            }
+            requestAnimationFrame(observe);
+        }
+        requestAnimationFrame(observe);
+    """)
+    _start_offline(browser, wait)
+    frame, index, elapsed = wait.until(lambda d: d.execute_script("return window.firstData"))
+    assert frame == 14  # 12 lead frames, regular segment header, first payload
+    assert index == 2 and elapsed >= 8000
+    assert _wait_for_pass(browser, wait, 1)["index"] == 2
+    assert debug(browser)["segQueue"] == [2]
+    assert browser.execute_script("return window.requests") == []
     stop(browser)
 
 

@@ -50,6 +50,23 @@ button:disabled,select:disabled{cursor:not-allowed}
   display:flex;flex-direction:column;gap:16px;overflow-y:auto;
 }
 
+/* Sender settings can fold to a rail while the workspace stays visible. */
+#side{scrollbar-width:none}
+#side::-webkit-scrollbar{display:none}
+#senderPanelHead{
+  position:sticky;top:-18px;z-index:3;flex:0 0 68px;display:flex;align-items:center;
+  margin:-18px -18px 0;padding:8px 10px 0;background:var(--surface-75);border-bottom:1px solid var(--border);
+}
+#toggleSenderPanel{
+  display:grid;place-items:center;width:30px;height:30px;padding:0;
+  background:transparent;color:var(--fg-light);border:1px solid transparent;border-radius:var(--radius);
+}
+#toggleSenderPanel:hover{color:var(--fg);background:var(--surface-200);border-color:var(--border-strong)}
+#toggleSenderPanel svg{width:16px;height:16px}
+#side.collapsed{width:52px;padding:0;overflow:hidden}
+#side.collapsed > :not(#senderPanelHead){display:none}
+#side.collapsed #senderPanelHead{margin:0;justify-content:center;top:0}
+
 /* Drop zone (Supabase dashed dropzone) */
 #dropZone{
   flex:1;min-height:180px;position:relative;padding:24px 0;
@@ -78,6 +95,9 @@ button:disabled,select:disabled{cursor:not-allowed}
 #dropZone.loaded .dz-empty{display:none}
 #dropZone.loaded .dz-loaded{display:flex;flex-direction:column}
 .dz-status{color:var(--fg-lighter);font-size:13px;line-height:1.45;text-align:center;max-width:560px;padding:0 16px}
+.dz-status:not(.error)::before{content:"";display:inline-block;width:12px;height:12px;margin-right:8px;vertical-align:-2px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:scan-spin .8s linear infinite}
+@keyframes scan-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.dz-status:not(.error)::before{animation:none}}
 .dz-status.error{color:var(--red)}
 .dz-status[hidden]{display:none}
 #dropZone.loaded .dz-status{text-align:left;padding:0}
@@ -118,7 +138,7 @@ button:disabled,select:disabled{cursor:not-allowed}
 .chip .cv{color:var(--fg);font-weight:500;font-family:var(--font-mono)}
 
 /* Start bar: the one primary action of the screen */
-#startBar{display:flex;gap:8px;flex-shrink:0}
+#startBar{display:flex;flex-shrink:0}
 #startBtn{
   flex:1;height:44px;border-radius:var(--radius);
   background:var(--accent);border:1px solid transparent;color:var(--accent-fg);
@@ -131,19 +151,10 @@ button:disabled,select:disabled{cursor:not-allowed}
 #startBtn:active:not(:disabled){transform:scale(0.985)}
 /* Disabled reads as neutral, not as a faded primary */
 #startBtn:disabled{background:var(--surface-200);border-color:var(--border-strong);color:var(--fg-lighter);box-shadow:none}
-#stopBtn{
-  width:44px;height:44px;border-radius:var(--radius);flex-shrink:0;
-  background:transparent;border:1px solid var(--red-line);color:var(--red);
-  display:flex;align-items:center;justify-content:center;
-  transition:background-color .15s var(--ease),border-color .15s var(--ease);
-}
-#stopBtn:hover:not(:disabled){background:var(--red-dim);border-color:var(--red)}
-#stopBtn:disabled{opacity:.35}
-#stopBtn svg{width:14px;height:14px;fill:currentColor}
 /* Offline resume: where a segmented transfer starts */
-.start-at{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--fg-light);margin-top:-6px}
+.start-at{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--fg-light);margin-top:0}
 .start-at[hidden]{display:none}
-.start-at .side-input{width:84px}
+.start-at .side-input{width:100px}
 .start-at-hint{font-size:12px;color:var(--fg-lighter);font-family:var(--font-mono)}
 .start-at-hint[hidden]{display:none}
 .shortcut-hint{text-align:center;font-size:12px;color:var(--fg-lighter);margin-top:-6px}
@@ -153,19 +164,14 @@ button:disabled,select:disabled{cursor:not-allowed}
   background:var(--surface-200);border:1px solid var(--border-strong);
   font-family:var(--font-mono);font-size:11px;color:var(--fg-light);
 }
-.calibration-controls{
-  display:flex;align-items:center;gap:12px;padding:12px 14px;
-  border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface-100);
-}
-.calibration-controls p{flex:1;margin:0;font-size:13px;line-height:1.5;color:var(--fg-light)}
-#recalibrateBtn,.side-btn{
+.side-btn{
   height:30px;padding:0 12px;border-radius:var(--radius);
   background:var(--surface-200);border:1px solid var(--border-strong);
   color:var(--fg);font:inherit;font-size:13px;font-weight:500;
   transition:background-color .2s var(--ease),border-color .2s var(--ease);
 }
-#recalibrateBtn:hover:not(:disabled),.side-btn:hover:not(:disabled){background:var(--surface-300);border-color:var(--border-stronger)}
-#recalibrateBtn:disabled,.side-btn:disabled{opacity:.45}
+.side-btn:hover:not(:disabled){background:var(--surface-300);border-color:var(--border-stronger)}
+.side-btn:disabled{opacity:.45}
 .side-btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg,#0b0d1c)}
 .side-btn.primary:hover:not(:disabled){background:var(--accent);filter:brightness(1.08)}
 .pc-new{display:flex;flex-direction:column;gap:8px}
@@ -175,9 +181,9 @@ button:disabled,select:disabled{cursor:not-allowed}
 .tune-details summary:hover{color:var(--fg-light)}
 .tune-details[hidden]{display:none}
 .tune-details .tune-results{margin-top:6px}
-.mode-callout[hidden],.calibration-controls[hidden]{display:none}
+.mode-callout[hidden]{display:none}
 .sender-pc{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--surface-100)}
-.sender-pc[hidden]{display:none}
+.pc-options:not([hidden]){display:flex;flex-direction:column;gap:8px}
 .sender-pc .side-label{margin-bottom:0}
 #tuneBtn,#testFileBtn{width:100%}
 .tune-results{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--fg-lighter);font-variant-numeric:tabular-nums}
@@ -278,6 +284,7 @@ button:disabled,select:disabled{cursor:not-allowed}
   html,body{overflow:auto;height:auto}
   body{flex-direction:column}
   #main{padding:16px;overflow:visible}
+  #senderPanelHead{display:none}
   #side{width:100%;border-left:none;border-top:1px solid var(--border);overflow:visible}
   .file-card{flex-wrap:wrap}
   .change-group{margin-left:0;width:100%}
@@ -286,7 +293,7 @@ button:disabled,select:disabled{cursor:not-allowed}
   .help-bubble{right:auto;left:0;top:calc(100% + 6px);transform:none;width:min(240px,80vw)}
 }
 @media (prefers-reduced-motion: reduce) {
-  *,*::before,*::after{animation-duration:.01ms !important;transition-duration:.01ms !important}
+  *,*::before,*::after{animation-duration:.01ms !important;transition:none !important}
 }
 
 /* ── Canvas (fullscreen only) ──────────── */
@@ -398,48 +405,45 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
     <div class="dz-status" id="fileStatus" role="status" aria-live="polite" hidden></div>
   </div>
 
-  <div id="startBar">
-    <button id="startBtn" type="button" disabled>Start transmission</button>
-    <button id="stopBtn" type="button" disabled aria-label="Stop transmission" title="Stop transmission">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>
-    </button>
-  </div>
   <div class="start-at" id="startAtRow" hidden>
     <label for="startSegment">Start at segment</label>
-    <input type="number" class="side-input" id="startSegment" min="1" step="1" value="1"/>
+    <input type="number" class="side-input" id="startSegment" min="1" step="1" value="1" required aria-describedby="segmentTotal"/>
+    <span id="segmentTotal"></span>
     <span class="start-at-hint" id="lastSentHint" hidden></span>
   </div>
-  <div class="shortcut-hint"><kbd>Space</kbd> start or stop &middot; <kbd>Esc</kbd> cancel</div>
-  <div class="calibration-controls">
-    <p id="calibrationHint" role="status">Not calibrated. Calibrate here and on the receiver, then press Enter.</p>
-    <button id="recalibrateBtn" type="button">Calibrate</button>
+  <div id="startBar">
+    <button id="startBtn" type="button" disabled>Start transmission</button>
   </div>
+  <div class="shortcut-hint"><kbd>Space</kbd> start or stop &middot; <kbd>Esc</kbd> cancel</div>
 </div>
 
 <!-- Right: settings sidebar -->
 <div id="side">
-  <div class="sender-pc" id="senderPcBlock" hidden>
+  <header id="senderPanelHead">
+    <button class="icon-btn" id="toggleSenderPanel" type="button" aria-controls="side" aria-expanded="true" aria-label="Hide sender settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button>
+  </header>
+  <div class="sender-pc" id="senderPcBlock">
     <div class="side-head">
       <label class="side-label" for="senderPcSelect">Sender PC</label>
-      <span class="help-tip" tabindex="0">?
-        <span class="help-bubble">The settings saved on the receiver for this PC. Start uses them and arms the receiver by itself: no Calibrate or Enter needed.</span>
-      </span>
     </div>
-    <select class="side-select" id="senderPcSelect"></select>
-    <form class="pc-new" id="newPcForm" hidden>
-      <input class="side-input" id="newPcName" maxlength="60" required placeholder="Name, for example Work laptop" autocomplete="off" aria-label="New sender PC name"/>
-      <div class="pc-new-actions">
-        <button class="side-btn" id="newPcCancel" type="button">Cancel</button>
-        <button class="side-btn primary" id="newPcSave" type="submit">Add sender PC</button>
-      </div>
-    </form>
-    <div class="side-note" id="senderPcInfo"></div>
-    <button class="side-btn" id="tuneBtn" type="button" disabled>Find best settings</button>
-    <button class="side-btn" id="testFileBtn" type="button" disabled hidden>Send a test file</button>
-    <details class="tune-details" id="tuneDetails" hidden>
-      <summary>Last measurement</summary>
-      <ul class="tune-results" id="tuneResults" aria-live="polite"></ul>
-    </details>
+    <div class="pc-options" id="senderPcOptions" hidden>
+      <select class="side-select" id="senderPcSelect"></select>
+      <form class="pc-new" id="newPcForm" hidden>
+        <input class="side-input" id="newPcName" maxlength="60" required placeholder="Name, for example Work laptop" autocomplete="off" aria-label="New sender PC name"/>
+        <div class="pc-new-actions">
+          <button class="side-btn" id="newPcCancel" type="button">Cancel</button>
+          <button class="side-btn primary" id="newPcSave" type="submit">Add sender PC</button>
+        </div>
+      </form>
+      <div class="side-note" id="senderPcInfo"></div>
+      <button class="side-btn" id="tuneBtn" type="button" disabled>Find best settings</button>
+      <button class="side-btn" id="testFileBtn" type="button" disabled hidden>Send a test file</button>
+      <details class="tune-details" id="tuneDetails" hidden>
+        <summary>Last measurement</summary>
+        <ul class="tune-results" id="tuneResults" aria-live="polite"></ul>
+      </details>
+    </div>
+    <button class="side-btn" id="recalibrateBtn" type="button">Calibrate</button>
   </div>
   <div class="callout mode-callout" id="modeCallout" hidden></div>
   <div>

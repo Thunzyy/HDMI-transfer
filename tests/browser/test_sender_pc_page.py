@@ -7,12 +7,11 @@ import threading
 import urllib.request
 
 import pytest
+from hdmi_transfer.interfaces.web.app_factory import create_app
 from selenium import webdriver
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 from werkzeug.serving import make_server
-
-from hdmi_transfer.interfaces.web.app_factory import create_app
 
 pytestmark = pytest.mark.browser
 
@@ -264,3 +263,40 @@ def test_settings_add_form_still_creates(browser, server):
     browser.find_element(By.ID, "pfName").send_keys("Created from Settings")
     browser.find_element(By.ID, "pfSave").click()
     WebDriverWait(browser, 10).until(lambda d: "Created from Settings" in js(d, "document.getElementById('senderProfileList').textContent"))
+
+
+@pytest.mark.parametrize("measured", [False, True])
+def test_speed_only_in_settings_and_receiver(browser, server, measured):
+    pc = new_pc(server, **({"tuned_at": 1765000000, "tuned_kbps": 1280} if measured else {}))
+    pc_id = pc["id"]
+    expected = "1.25 MB/s" if measured else ""
+    wait = WebDriverWait(browser, 10)
+    browser.get(f"{server}/settings")
+    row = wait.until(lambda d: d.find_element(By.CSS_SELECTOR, f"a[href='/settings/sender-pcs/{pc_id}']"))
+    assert [el.text for el in row.find_elements(By.CSS_SELECTOR, ".profile-tuned")] == (
+        [expected] if measured else []
+    )
+    api(server, "POST", f"/api/sender-profiles/{pc_id}/activate", {"id": pc_id})
+    browser.get(f"{server}/")
+    browser.execute_script("window.__status.active_profile_id = arguments[0]", pc_id)
+    wait.until(lambda d: d.find_element(By.ID, "senderProfileSelect").get_attribute("value") == str(pc_id))
+    hint = browser.find_element(By.ID, "senderProfileTuned")
+    assert hint.get_attribute("textContent") == expected
+    assert hint.get_property("hidden") is not measured
+
+
+def test_profile_keeps_manual_hdmi_resume_by_default(browser, server, tmp_path):
+    pc = new_pc(server)
+    browser.get(f"{server}/sender/app?pc={pc['id']}&segmentSize=65536")
+    wait = WebDriverWait(browser, 10)
+    wait.until(lambda d: d.find_element(By.ID, "senderPcSelect").get_attribute("value") == str(pc["id"]))
+    payload = tmp_path / "resume.bin"
+    payload.write_bytes(bytes(140000))
+    browser.find_element(By.ID, "fileInput").send_keys(str(payload))
+    field = wait.until(lambda d: d.find_element(By.ID, "startSegment"))
+    wait.until(lambda _: field.is_displayed())
+    assert field.get_attribute("max") == "3"
+    assert not browser.find_elements(By.ID, "linkReceiver")
+    field.clear()
+    field.send_keys("2")
+    assert browser.find_element(By.ID, "startBtn").text == "Resume transmission"

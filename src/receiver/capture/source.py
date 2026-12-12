@@ -225,31 +225,6 @@ def open_capture(
     return _try_open(source, backend, width, height, fps)
 
 
-def _try_open_validated(
-    source: int | str,
-    backend: int,
-    width: int,
-    height: int,
-    fps: int,
-) -> cv2.VideoCapture | None:
-    """Open and validate a device can actually read frames.
-
-    Like ``_try_open`` but additionally reads a test frame to confirm
-    the device is fully functional.  Used by device detection.
-    """
-    cap = _try_open(source, backend, width, height, fps)
-    if cap is None:
-        return None
-
-    # Quick validation: try to read one frame
-    ret, frame = cap.read()
-    if not ret or not isinstance(frame, np.ndarray):
-        cap.release()
-        return None
-
-    return cap
-
-
 class CaptureSource:
     """Cross-platform video capture with automatic backend selection.
 

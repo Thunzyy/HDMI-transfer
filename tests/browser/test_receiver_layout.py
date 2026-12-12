@@ -2,18 +2,18 @@
 that are never clipped, no visible side scrollbars, and the completed-transfer line."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 
-from tests.browser.test_receiver_segments import (  # noqa: F401  (fixtures)
-    _emit,
-    _open,
-    _wait_stream,
-    browser,
-    server,
-)
+from tests.browser import test_receiver_segments as segments
+from tests.browser.test_receiver_segments import _emit, _open, _wait_stream
+
+browser = segments.browser
+server = segments.server
 
 pytestmark = pytest.mark.browser
 
@@ -27,7 +27,7 @@ def _open_receiver(browser, server):
     _wait_stream(browser)
 
 
-@pytest.mark.parametrize("page", ["/", "/history", "/settings", "/sender", "/settings/sender-pcs/1"])
+@pytest.mark.parametrize("page", ["/", "/history", "/settings", "/sender", "/sender/test", "/settings/sender-pcs/1"])
 def test_brand_is_centered_in_the_header(browser, server, page):
     _open(browser, server + page, NO_PARTIALS)
     brand, header = browser.execute_script("""
@@ -36,6 +36,15 @@ def test_brand_is_centered_in_the_header(browser, server, page):
         return [b.left + b.width / 2, h.left + h.width / 2];
     """)
     assert abs(brand - header) <= 2
+    assert browser.execute_script("""
+        return getComputedStyle(document.querySelector('#header')).backgroundColor
+            === getComputedStyle(document.body).backgroundColor;
+    """)
+    assert browser.execute_script("return getComputedStyle(document.querySelector('#header')).borderBottomWidth") == "0px"
+    if page.startswith("/settings"):
+        assert browser.execute_script(
+            "return getComputedStyle(document.querySelector('.center-top')).borderBottomWidth"
+        ) == "0px"
     assert browser.find_element(By.CSS_SELECTOR, "#header .h-brand").text == "HDMI Transfer"
 
 
@@ -72,9 +81,23 @@ def test_collapse_buttons_live_in_the_side_panels(browser, server):
             message=f"{panel_id} width wrong: {state(panel_id)}",
         )
 
+    def assert_panel_headers():
+        assert browser.execute_script("""
+            const rect = sel => document.querySelector(sel).getBoundingClientRect();
+            const left = rect('#toggleLeftPanel'), right = rect('#toggleRightPanel');
+            const pill = rect('.h-pill');
+            return left.top === right.top && rect('#panel').top === 0 && rect('#sidebar').top === 0
+                && (pill.right <= right.left || right.right <= pill.left)
+                && document.elementFromPoint(pill.left + 5, pill.top + 10).closest('.h-pill') !== null
+                && [...document.querySelectorAll('.sidebar-head')].every(head =>
+                    getComputedStyle(head).borderBottomWidth === '1px');
+        """)
+
+    assert_panel_headers()
     # Collapsed panels stay as rails that keep their button, so they can be reopened.
     toggle(left, "sidebar", True)
     toggle(right, "panel", True)
+    assert_panel_headers()
     assert left.is_displayed() and right.is_displayed()
     assert not browser.find_element(By.ID, "senderProfileSelect").is_displayed()
     toggle(left, "sidebar", False)
@@ -207,3 +230,71 @@ def test_segmented_panel_names_the_file_while_receiving_and_keeps_segment_counts
                                 "duration_s": 3, "speed_mbps": 1})
     assert browser.find_element(By.ID, "fountainRcvd").text == "Done 4 / 4"
     assert "Decoded" not in browser.find_element(By.ID, "panel").text
+
+
+def test_sidebar_follows_header_across_tabs(browser, server):
+    _open_receiver(browser, server)
+    browser.execute_script("localStorage.removeItem('hdmi_transfer_sidebar_collapsed')")
+    for page in ["/", "/sender", "/history", "/settings", "/settings/sender-pcs/1", "/sender/test"]:
+        _open(browser, server + page, NO_PARTIALS)
+        button = browser.find_element(By.CSS_SELECTOR, "#sidebar #toggleLeftPanel")
+        assert button.get_attribute("aria-expanded") == ("true" if page == "/" else "false")
+        if page != "/":
+            button.click()
+        for width in (232, 52):
+            WebDriverWait(browser, 5).until(lambda d, expected=width: d.execute_script("""
+                const rect = selector => document.querySelector(selector).getBoundingClientRect();
+                const b = rect('#toggleLeftPanel'), h = rect('#header'), s = rect('#sidebar');
+                return s.width === arguments[0] && b.left >= s.left && b.right <= s.right
+                    && b.top >= s.top && Math.abs(b.top + b.height/2 - h.top - h.height/2) < 1;
+            """, expected), message=f"{page} sidebar width {width}")
+            if width == 232:
+                button.click()
+    original = browser.get_window_size()
+    try:
+        browser.set_window_size(600, 800)
+        WebDriverWait(browser, 5).until(lambda _: not button.is_displayed())
+        assert browser.find_element(By.CSS_SELECTOR, "#sidebar .nav a").text == "Receive"
+    finally:
+        browser.set_window_size(original["width"], original["height"])
+        browser.execute_script("localStorage.removeItem('hdmi_transfer_sidebar_collapsed')")
+
+
+@pytest.mark.parametrize("embedded", [True, False])
+def test_sender_settings_collapse_and_reopen(browser, server, embedded):
+    url = server + "/sender" if embedded else (Path(__file__).resolve().parents[2] / "sender.html").as_uri()
+    browser.get(url)
+    original = browser.get_window_size()
+
+    def toggle():
+        return browser.find_element(By.ID, "toggleSenderPanel")
+
+    def width():
+        return browser.execute_script("""
+            const doc = document.querySelector('#sender-frame')?.contentDocument || document;
+            return doc.querySelector('#side').offsetWidth;
+        """)
+
+    try:
+        assert width() == 296
+        assert browser.execute_script("""
+            const head = document.querySelector('#senderPanelSlot, #senderPanelHead');
+            return getComputedStyle(head).borderBottomWidth;
+        """) == "1px"
+        if embedded:
+            assert toggle().rect["y"] == browser.find_element(By.ID, "toggleLeftPanel").rect["y"]
+        toggle().click()
+        WebDriverWait(browser, 5).until(lambda _: width() == 52)
+        browser.refresh()
+        assert toggle().get_attribute("aria-expanded") == "false"
+        assert width() == 52
+        browser.set_window_size(600, 800)
+        WebDriverWait(browser, 5).until(lambda _: not toggle().is_displayed() and width() > 296)
+        browser.set_window_size(original["width"], original["height"])
+        WebDriverWait(browser, 5).until(lambda _: toggle().is_displayed() and width() == 52)
+        toggle().click()
+        WebDriverWait(browser, 5).until(lambda _: width() == 296)
+        assert toggle().get_attribute("aria-expanded") == "true"
+    finally:
+        browser.set_window_size(original["width"], original["height"])
+        browser.execute_script("localStorage.removeItem('hdmi_transfer_sender_panel_collapsed')")

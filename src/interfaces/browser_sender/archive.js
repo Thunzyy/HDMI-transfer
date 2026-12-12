@@ -103,11 +103,12 @@ const zipArchive = (() => {
   }
 
   // Walk dropped FileSystemEntry items into zip entries, keeping empty folders.
-  async function collectDropped(fsEntries) {
+  async function collectDropped(fsEntries, onFile = () => {}) {
     const out = [];
     async function walk(entry, prefix) {
       if (entry.isFile) {
         const file = await entryFile(entry);
+        onFile();
         out.push({ path: prefix + entry.name, file, lastModified: file.lastModified });
       } else if (entry.isDirectory) {
         const path = prefix + entry.name + "/";

@@ -4,7 +4,7 @@
 
 <h1 align="center"> HDMI Transfer</h1>
 
-<p align="center"><strong>File Transfer over HDMI , turn a file into a video signal. Rebuild it on another computer with a capture card.</strong></p>
+<p align="center"><strong>Send files and folders over HDMI. Resume interrupted transfers without a shared network.</strong></p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&amp;logoColor=white" alt="Python 3.11 or later" />
@@ -13,6 +13,8 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Thunzyy/HDMI-transfer/releases/latest/download/sender.html">Download sender.html</a> ·
+  <a href="#resume-an-interrupted-transfer">Resume a transfer</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#transfer-speeds">Transfer speeds</a> ·
   <a href="docs/getting-started.md">Installation guide</a> ·
@@ -21,12 +23,9 @@
   <a href="#faq">FAQ</a>
 </p>
 
+**HDMI Transfer** turns files into video frames on the sending PC. On the other PC, a USB capture card reads the HDMI signal and the receiver reconstructs the files. The two computers can stay on separate networks or entirely offline.
 
-**HDMI Transfer** encodes files into video frames displayed through an HDMI output. On the receiving computer, an **HDMI-to-USB capture card** captures those frames so the software can reconstruct the original file. The file payload travels through video; no network file share is required.
-
-A browser-based sender, a USB capture-card receiver, fountain codes and a local Python/Flask web interface work together to move files between two computers.
-
-> **Proof of concept (POC):** this is an experimental project for demonstrating file transfer over HDMI video.
+The screenshots follow a 95 MiB example file. The receiver has saved the first of three segments and shows **Resume at segment 2** under **Partial transfers**.
 
 <p align="center">
   <img src="docs/images/receiver.png" alt="HDMI Transfer receiver: capture device selection, Balanced profile, video preview and file progress" width="1100" />
@@ -42,24 +41,19 @@ A browser-based sender, a USB capture-card receiver, fountain codes and a local 
 2. **Display** the encoded frames full-screen on the HDMI output connected to the capture card.
 3. **Receive** through the local interface, then download the reconstructed file.
 
-
-
-
 ## Why HDMI Transfer?
 
 - **Video transport**: move a file between two computers using HDMI and a USB capture card.
 - **Standalone sender**: open `sender.html` locally in a browser, with no Python installation on the sending computer.
-- **Any size, folders, resume**: Fountain sends files of any size, and folders (kept as folders, empty ones included), in verified 32 MiB segments. An interrupted transfer resumes at the missing segments, automatically when the sender is linked to the receiver or from a segment number offline.
+- **Large files and folders**. Fountain streams files larger than 4 GiB in verified segments of up to 32 MiB. Drop a folder to keep its structure, including empty folders. The sender shows the file count while scanning and reports read errors.
 - **Browser-based reception**: select a capture device, preview the signal, track progress, download files and browse history.
 - **Fountain codes**: reconstruct a file from enough packets, even when some video frames are lost.
 - **Explicit settings**: choose Balanced, Speed or Quality profiles and configure the encoding.
 - **CLI tools**: send, receive, calibrate and benchmark for reproducible experiments.
 
-
 ## Quick start
 
 ### Docker
-
 
 ```bash
 docker compose up --build -d --wait
@@ -82,7 +76,6 @@ Install [Git](https://git-scm.com/downloads) and [uv](https://docs.astral.sh/uv/
 git clone https://github.com/Thunzyy/HDMI-transfer.git
 cd HDMI-transfer
 ```
-
 
 ### 2. Launch
 
@@ -115,22 +108,54 @@ uv run --no-sync hdmi-web
 ### 3. Transfer your first file
 
 1. Connect **sender PC HDMI output → capture card HDMI input → receiver PC USB port**.
-2. Copy [`sender.html`](sender.html) to the sending computer using an authorized method, then open it in a browser. It runs in offline mode by default.
+2. Download [`sender.html`](https://github.com/Thunzyy/HDMI-transfer/releases/latest/download/sender.html) and copy it to the sending computer using an authorized method, then open it in a browser. It runs in offline mode by default.
 3. On the receiver, open **Receive**, choose the capture card and select **Fountain · Balanced · 2 bpc · Preview Low**.
 4. On the sender, choose a small test file and match the receiver’s protocol, profile and encoding settings.
 5. Move the sender window to the display connected to the capture card. Click **Start** on the receiver, then **Start transmission** on the sender. The signal must fill the captured display. On the first offline transfer, wait for **Calibration saved** on the receiver, then press **Enter on the sender** to send the file. The confirmed setup is remembered; later transfers use a short verification pattern.
-6. Once reception is complete, use **Download** on the receiver. Stop the sender if it is still transmitting.
+6. Once reception is complete, use **Download** on the receiver. Press **Esc** or **Space** in the sender to stop the repeating stream.
 
 **Need to load the sender over a LAN or test on a single PC?** The [step-by-step guide](docs/getting-started.md) covers both options, display settings and common problems.
 
 See [calibration and saved setups](docs/calibration.md) for automatic confirmation in local test mode, forced recalibration, CLI options and persistent settings.
+
+![Standalone sender ready to send the example file from segment 1](docs/images/offline.png)
+
+## Resume an interrupted transfer
+
+Use **Fountain** for resumable transfers. HDMI carries the signal in one direction. Only the receiver knows which segments it saved.
+
+1. On **Receive**, find your file under **Partial transfers**. Read **Resume at segment N** and keep the partial transfer on disk.
+2. On the sender, select the same unchanged file or folder in the same way as before. If you dragged a folder, drag it again. Keep the same segment size and encoding settings.
+3. Enter **N** in **Start at segment** above the send button. In the example below, enter **2**. The sender's **Last sent** value records transmission only.
+4. Start reception, then click **Resume transmission**. After calibration, 12 extra header frames precede the selected segment. The sender repeats from N through the end until you stop it.
+5. Check completion on the receiver, then press **Esc** or **Space** on the sender. If an earlier segment is missing, use its number on the next pass.
+
+![Sender with Start at segment set to 2 of 3 and Resume transmission ready](docs/images/sender.png)
+
+| Goal | Sender setting |
+| --- | --- |
+| Start from the beginning | Enter **1** and click **Start transmission**. The receiver keeps verified segments. |
+| Resume offline | Enter the first missing segment shown on the receiver. Numbering starts at **1**. |
+| Reduce the amount to repeat after an interruption | Before the first transfer, open `sender.html?segmentSize=1048576` for 1 MiB segments. Keep that value on resume. |
+| Debug automatic feedback on one machine | Open `/sender?receiverApi=1` on the receiver server. The sender can ask for missing segments over HTTP. |
+
+The standalone file and the server's `/sender/app` use the same HTML and JavaScript. The hosted page adds navigation and access to server profiles. Offline sending, manual calibration and segment selection work from the local file. **Sequential** reads the file or ZIP into memory and has no segment resume.
+
+<details>
+<summary>Receiver settings and sender profiles</summary>
+
+Use **Settings** on the receiver to manage sender PCs, preview preferences and notifications. Use **Calibrate** in the sender's right sidebar to repeat the signal check.
+
+![Receiver settings for sender profiles, capture preferences and notifications](docs/images/settings.png)
+
+</details>
 
 ## Choose your setup
 
 | Goal | Setup |
 | --- | --- |
 | Two PCs with no shared network | Local `sender.html` + local web receiver |
-| Load the sender from the receiver on a trusted LAN | Start the server, then open the `Sender` address it prints (`http://RECEIVER_IP:5000/sender`) |
+| Load the sender from the receiver on a trusted LAN | Start the server, then open the `Sender` address it prints |
 | Test on one PC with an HDMI capture card | `/sender/test` — explicit local test mode |
 | Automate sending or receiving | [CLI commands](docs/getting-started.md#command-line-usage) |
 
@@ -155,8 +180,6 @@ The following are **theoretical encoded-payload ceilings**, not measured file-tr
 | **Balanced** | 1920 × 1080 / 60 | 24,284 bytes | **1.46** | **11.66** |
 | Speed | 1920 × 1080 / 240 | 24,284 bytes | 5.83 | 46.63 |
 | Quality | 3840 × 2160 / 30 | 97,184 bytes | 2.92 | 23.32 |
-
-
 
 Actual useful-file throughput is lower because of Fountain redundancy, frame loss, calibration, decoding and file reconstruction. The browser caps sending to the detected display refresh rate: **Speed on a 60 Hz path has the same theoretical ceiling as Balanced at 60 FPS**. The capture card and receiver must also keep up. HDMI link bandwidth is not the file-transfer speed.
 
@@ -196,7 +219,6 @@ See [Transfer speeds](#transfer-speeds): the recommended Balanced configuration 
 ### Why is the preview black, or why does decoding fail?
 
 Check the capture source, close other applications using the card, verify the correct HDMI display and return to **Fountain + Balanced + 2 bpc** on both sides. See [troubleshooting](docs/getting-started.md#troubleshooting).
-
 
 ## License
 

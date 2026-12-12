@@ -7,7 +7,8 @@
 
   /* Neutral scale (Supabase Studio dark) */
   --surface-0:#121212;     /* page */
-  --surface-75:#171717;    /* shell: header, sidebars */
+  --header-height:48px;
+  --surface-75:#171717;    /* sidebars */
   --surface-100:#1c1c1c;   /* panels, cards */
   --surface-200:#232323;   /* raised controls, row hover */
   --surface-300:#2a2a2a;   /* pressed controls */
@@ -76,8 +77,8 @@ button:disabled,select:disabled{cursor:not-allowed}
 /* Shell */
 #header{
   display:grid;grid-template-columns:1fr auto 1fr;align-items:center;
-  padding:0 16px;height:48px;
-  background:var(--surface-75);border-bottom:1px solid var(--border);
+  padding:0 16px;height:var(--header-height);
+  background:var(--surface-0);
   flex-shrink:0;
 }
 .h-brand{grid-column:2;display:flex;align-items:center;gap:10px}
@@ -104,6 +105,26 @@ button:disabled,select:disabled{cursor:not-allowed}
 .nav a:hover svg{color:var(--fg-light)}
 .nav a.active{color:var(--fg);background:var(--surface-200);box-shadow:inset 0 0 0 1px var(--border)}
 .nav a.active svg{color:var(--accent)}
+
+/* The sidebar extends into the header row, independently of the centered brand. */
+.sidebar-head{display:none}
+@media (min-width:761px){
+  #layout{overflow:visible}
+  #sidebar,#panel{position:relative;margin-top:calc(-1 * var(--header-height))}
+  .sidebar-head{
+    position:sticky;top:0;z-index:2;flex:0 0 var(--header-height);
+    display:flex;align-items:center;justify-content:flex-end;padding:0 10px;
+    background:var(--surface-75);border-bottom:1px solid var(--border);
+  }
+  body.left-collapsed #sidebar{width:52px}
+  body.left-collapsed #sidebar .sidebar-head{justify-content:center;padding:0}
+  body.left-collapsed #sidebar .config{display:none}
+  body.left-collapsed #sidebar .nav{padding:12px 6px}
+  body.left-collapsed #sidebar .nav a{justify-content:center;padding:0}
+  body.left-collapsed #sidebar .nav a span{
+    position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;
+  }
+}
 
 /* Page header */
 .page-title{font-size:18px;font-weight:600;color:var(--fg);letter-spacing:-0.015em;line-height:1.3}
@@ -262,5 +283,5 @@ select.ui-field option{background:var(--surface-100);color:var(--fg)}
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important}
+  *,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition:none !important}
 }
