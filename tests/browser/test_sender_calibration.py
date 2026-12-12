@@ -506,8 +506,15 @@ URL_RECEIVER = """
 TUNING_GRID = """
   Object.defineProperty(window.screen, 'width', {value:1920});
   Object.defineProperty(window.screen, 'height', {value:1080});
-  const tick = window.requestAnimationFrame.bind(window);
-  window.requestAnimationFrame = cb => tick(() => tick(cb));
+  // Skipping every other native frame only gives 30 Hz on a 60 Hz host.
+  // Schedule each callback at the next virtual refresh, in real time.
+  const frameMs = 1000 / 30;
+  window.requestAnimationFrame = cb => {
+    const now = performance.now();
+    const next = (Math.floor(now / frameMs) + 1) * frameMs;
+    return setTimeout(() => cb(next), Math.ceil(next - now));
+  };
+  window.cancelAnimationFrame = id => clearTimeout(id);
   const draw = CanvasRenderingContext2D.prototype.putImageData;
   CanvasRenderingContext2D.prototype.putImageData = function(image, ...args) {
     draw.call(this, image, ...args);
