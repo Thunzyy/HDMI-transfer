@@ -113,9 +113,16 @@ class FountainDecoder:
             idx = prng.next() % self.K
             indices.add(idx)
 
+        # A new systematic droplet is already solved. Its immutable source
+        # can be retained without a copy, including when it unblocks GE.
+        if len(indices) == 1 and next(iter(indices)) in self.chunks:
+            return
+        current_data = np.frombuffer(data, dtype=np.uint8)
+        if len(indices) > 1 or not isinstance(data, bytes):
+            current_data = current_data.copy()
+
         # On-the-fly peeling: XOR out already-known chunks
         new_indices: set[int] = set()
-        current_data = np.frombuffer(data, dtype=np.uint8).copy()
 
         for idx in indices:
             if idx in self.chunks:
@@ -162,13 +169,9 @@ class FountainDecoder:
 
     def get_file_data(self) -> bytearray:
         """Concatenate recovered chunks in order, zero-filling gaps."""
-        out = bytearray()
-        for i in range(self.K):
-            if i in self.chunks:
-                out.extend(self.chunks[i].tobytes())
-            else:
-                out.extend(b"\x00" * self.payload_size)
-        return out
+        # join accepts contiguous NumPy buffers directly and allocates once.
+        missing = b"" if self.is_complete() else bytes(self.payload_size)
+        return bytearray().join(self.chunks.get(i, missing) for i in range(self.K))
 
     # -- Gaussian elimination fallback ---------------------------------------
 

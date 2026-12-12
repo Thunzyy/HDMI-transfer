@@ -80,7 +80,7 @@ class TrialSegments:
     def done(self) -> frozenset[int]:
         return frozenset(range(len(self.samples)))
 
-    def write_segment(self, index: int, content: bytes) -> None:
+    def write_segment(self, index: int, content: bytes | memoryview) -> None:
         if index != len(self.samples):
             raise ValueError("Missing segment during tuning")
         seeds = self._seeds.pop(index)

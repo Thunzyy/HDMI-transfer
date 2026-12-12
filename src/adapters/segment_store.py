@@ -119,7 +119,7 @@ def _retry_sharing(operation: Callable[[], object]):
     return operation()
 
 
-def _fsync_write(path: Path, data: bytes) -> None:
+def _fsync_write(path: Path, data: bytes | memoryview) -> None:
     with open(path, "wb") as f:
         f.write(data)
         f.flush()
@@ -244,7 +244,7 @@ class PartialTransfer:
         h = self.header
         return min(h.segment_size, h.total_size - index * h.segment_size)
 
-    def write_segment(self, index: int, content: bytes) -> None:
+    def write_segment(self, index: int, content: bytes | memoryview) -> None:
         h = self.header
         if not 0 <= index < h.segment_count:
             raise ValueError(f"segment index {index} out of range")
@@ -328,7 +328,7 @@ class PartialTransfer:
             self._entries = decode_manifest(self._manifest_path.read_bytes())
         return self._entries
 
-    def _place(self, index: int, content: bytes) -> None:
+    def _place(self, index: int, content: bytes | memoryview) -> None:
         h = self.header
         entries = self._entries if self._entries is not None else self._load_entries()
         seg_start = index * h.segment_size
@@ -337,7 +337,7 @@ class PartialTransfer:
             offset = span.stream_offset - seg_start
             with _retry_sharing(lambda: open(target, "r+b")) as f:
                 f.seek(span.file_offset)
-                f.write(content[offset:offset + span.length])
+                f.write(memoryview(content)[offset:offset + span.length])
                 f.flush()
                 os.fsync(f.fileno())
 
@@ -366,20 +366,17 @@ class PartialTransfer:
                 and "/" not in entries[0].path
             # A folder reports the SHA-256 of the whole stream (manifest + files);
             # a single file reports its own content's SHA-256, the value a user
-            # gets from Get-FileHash. Both come from the same read.
-            stream_digest = hashlib.sha256()
-            stream_digest.update(self._manifest_path.read_bytes())
-            file_digest = hashlib.sha256() if single_file else None
+            # gets from Get-FileHash. Hash each byte on disk exactly once.
+            digest = hashlib.sha256()
+            if not single_file:
+                digest.update(self._manifest_path.read_bytes())
             for e in files:
                 target = self._target(e)
                 if target.stat().st_size != e.size:
                     raise RuntimeError(f"{e.path} has the wrong size on disk")
                 with open(target, "rb") as f:
                     while chunk := f.read(_HASH_CHUNK):
-                        stream_digest.update(chunk)
-                        if file_digest is not None:
-                            file_digest.update(chunk)
-            digest = file_digest if file_digest is not None else stream_digest
+                        digest.update(chunk)
             self._restore_mtimes(entries)
 
             output_dir = self._dir.parent.parent

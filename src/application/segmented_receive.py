@@ -1,7 +1,7 @@
 """Segmented (v3) receive state machine.
 
 Each segment is fountain-decoded on its own, checked against its SHA-256
-(``unwrap_segment``) and handed to a segment store that keeps progress on
+(``verified_segment_view``) and handed to a segment store that keeps progress on
 disk.  The store is reached only through :class:`SegmentStorePort`, so this
 layer never imports adapters.  Any exception a store call raises becomes an
 ``error`` status.  A permanent one (:class:`PermanentTransferError` raised by
@@ -26,7 +26,7 @@ from hdmi_transfer.core.protocols.segmented import (
     SegmentedFrame,
     TransferHeader,
     segment_k,
-    unwrap_segment,
+    verified_segment_view,
 )
 
 # Unfinished per-segment decoders kept, least recently used evicted first.  An
@@ -67,7 +67,7 @@ class PartialTransferPort(Protocol):
     @property
     def done(self) -> frozenset[int]: ...
 
-    def write_segment(self, index: int, content: bytes) -> None: ...
+    def write_segment(self, index: int, content: bytes | memoryview) -> None: ...
 
     def is_complete(self) -> bool: ...
 
@@ -268,7 +268,7 @@ class SegmentedReceive:
             return []
 
         del self._decoders[key]
-        content = unwrap_segment(bytes(live.decoder.get_file_data()))
+        content = verified_segment_view(live.decoder.get_file_data())
         if content is None:
             return []  # SHA-256 mismatch: the next frame starts a fresh decoder
         if partial is None:
@@ -294,13 +294,15 @@ class SegmentedReceive:
         return found
 
     def _hold(self, key: tuple[int, int], segment_count: int, segment_size: int,
-              content: bytes) -> None:
+              content: bytes | memoryview) -> None:
         if key not in self._held and len(self._held) >= MAX_HELD_SEGMENTS:
             self._held.popitem(last=False)
-        self._held[key] = _HeldSegment(content, segment_count, segment_size)
+        # A deferred write outlives the decode call. Keep only the exact
+        # bytes of the segment, without retaining its padded backing buffer.
+        self._held[key] = _HeldSegment(bytes(content), segment_count, segment_size)
 
     def _store_segment(
-        self, partial: PartialTransferPort, index: int, content: bytes,
+        self, partial: PartialTransferPort, index: int, content: bytes | memoryview,
     ) -> list[ReceiveEvent]:
         tid = partial.header.transfer_id
         try:

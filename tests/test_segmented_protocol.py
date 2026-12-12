@@ -23,8 +23,29 @@ from hdmi_transfer.core.protocols.segmented import (
     segment_count,
     segment_k,
     unwrap_segment,
+    verified_segment_view,
     wrap_segment,
 )
+
+
+def test_verified_content_reuses_the_owned_segment_buffer():
+    wrapped = bytearray(wrap_segment(b"abc") + b"padding")
+    view = verified_segment_view(wrapped)
+    assert view == b"abc" and view.obj is wrapped and view.readonly
+    wrapped[36] ^= 1
+    assert verified_segment_view(wrapped) is None
+
+
+def test_systematic_droplet_keeps_only_immutable_sources():
+    source = b"abc"
+    decoder = FountainDecoder(1, len(source))
+    decoder.add_droplet(1, source)
+    assert decoder.chunks[0].base is source
+    mutable = bytearray(source)
+    decoder = FountainDecoder(1, len(source))
+    decoder.add_droplet(1, mutable)
+    mutable[0] = 0
+    assert decoder.get_file_data() == source
 
 
 def test_data_frame_roundtrip_and_crc():

@@ -222,9 +222,16 @@ def wrap_segment(content: bytes) -> bytes:
 
 
 def unwrap_segment(wrapped: bytes) -> bytes | None:
-    """Return the content, or ``None`` if length or SHA-256 is wrong.
+    """Return the content, or ``None`` if length or SHA-256 is wrong."""
+    content = verified_segment_view(wrapped)
+    return bytes(content) if content is not None else None
 
-    Trailing bytes (zero padding of the last chunk) are ignored.
+
+def verified_segment_view(wrapped: bytes | bytearray) -> memoryview | None:
+    """Verify once and expose the content without copying a whole segment.
+
+    The caller owns the backing buffer and must leave it unchanged.
+    Padding after the declared length is outside the segment hash.
     """
     if len(wrapped) < WRAP_PREFIX_SIZE:
         return None
@@ -232,7 +239,7 @@ def unwrap_segment(wrapped: bytes) -> bytes | None:
     if len(wrapped) < WRAP_PREFIX_SIZE + length:
         return None
     digest = bytes(wrapped[4:WRAP_PREFIX_SIZE])
-    content = bytes(wrapped[WRAP_PREFIX_SIZE:WRAP_PREFIX_SIZE + length])
+    content = memoryview(wrapped)[WRAP_PREFIX_SIZE:WRAP_PREFIX_SIZE + length].toreadonly()
     if hashlib.sha256(content).digest() != digest:
         return None
     return content

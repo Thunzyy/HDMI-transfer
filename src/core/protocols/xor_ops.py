@@ -29,3 +29,5 @@ def warmup() -> None:
     """
     _dummy = np.zeros(16, dtype=np.uint8)
     xor_into(_dummy, np.zeros(16, dtype=np.uint8))
+    # Immutable systematic frames use a distinct read-only Numba signature.
+    xor_into(_dummy, np.frombuffer(bytes(16), dtype=np.uint8))

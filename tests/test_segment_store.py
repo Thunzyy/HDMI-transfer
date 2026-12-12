@@ -139,6 +139,31 @@ def test_folder_tree_exact(tmp_path):
     assert not (tmp_path / ".partial" / f"{header.transfer_id:016x}").exists()
 
 
+def test_finalize_hashes_each_byte_once(tmp_path, monkeypatch):
+    data = os.urandom(1100)
+    header, _, segs = build({"note.txt": data}, seg=512, name="note.txt")
+    partial = SegmentStore(tmp_path).open(header)
+    for i, segment in enumerate(segs):
+        partial.write_segment(i, segment)
+    hashed = []
+    sha256 = hashlib.sha256
+
+    class CountingHash:
+        def __init__(self):
+            self.digest = sha256()
+
+        def update(self, block):
+            hashed.append(len(block))
+            self.digest.update(block)
+
+        def hexdigest(self):
+            return self.digest.hexdigest()
+
+    monkeypatch.setattr(hashlib, "sha256", CountingHash)
+    assert partial.finalize().sha256 == sha256(data).hexdigest()
+    assert sum(hashed) == len(data)
+
+
 def test_single_file(tmp_path):
     data = os.urandom(100)
     header, stream, segs = build({"note.txt": data}, name="note.txt")

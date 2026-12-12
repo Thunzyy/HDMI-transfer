@@ -847,14 +847,6 @@ class ReceiverWorker(threading.Thread):
 
             self._maybe_publish_preview(frame)
             now = time.time()
-            low_signal_streak, low_signal_since, low_signal_duration_s = (
-                self._update_low_signal_state(
-                    frame,
-                    low_signal_streak,
-                    low_signal_since,
-                    now,
-                )
-            )
             if session.detected_protocol is None and (now - last_waiting_emit) >= 1.0:
                 last_waiting_emit = now
                 self._publish("status", {
@@ -879,6 +871,11 @@ class ReceiverWorker(threading.Thread):
             )
 
             if result is None or not result.is_valid or result.data is None:
+                # Valid CRC-checked data already proves the signal is present.
+                # Reserve the full-frame grayscale scan for failed decodes.
+                low_signal_streak, low_signal_since, low_signal_duration_s = (
+                    self._update_low_signal_state(frame, low_signal_streak, low_signal_since, now)
+                )
                 if self._direct_start and not session.has_progress:
                     if low_signal_streak:
                         picture_since = None
