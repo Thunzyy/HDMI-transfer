@@ -1302,6 +1302,16 @@ class ReceiverWorker(threading.Thread):
             self._request_capture_fallback(
                 "Current DSHOW source is black or low-signal.",
             )
+        # A visible desktop can precede the sender by minutes. Opening the
+        # same card via FFmpeg on a timer can lose 1 px colour detail.
+        next_source, _ = self._fallback_targets[0]
+        if (
+            (protocol_name == "preflight" or self._awaiting_payload)
+            and isinstance(self._active_device, int)
+            and isinstance(next_source, str)
+            and next_source.startswith("ffmpeg-dshow:")
+        ):
+            return
         if no_progress_duration_s >= _RUNTIME_FALLBACK_NO_PROGRESS_AFTER_S or frames_captured >= 360:
             self._request_capture_fallback(
                 f"No decodable {protocol_name} frames found on current DSHOW source.",

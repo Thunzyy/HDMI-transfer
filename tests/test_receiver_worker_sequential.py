@@ -576,3 +576,25 @@ def test_runtime_state_says_whether_the_run_is_a_trial() -> None:
     profile = PROFILES["balanced"]
     assert ReceiverWorker(device=0, profile=profile, trial=True).get_runtime_state()["trial"] is True
     assert ReceiverWorker(device=0, profile=profile).get_runtime_state()["trial"] is False
+
+
+@pytest.mark.parametrize(("stage", "waiting"), [("preflight", False), ("fountain", True)])
+def test_idle_card_keeps_directshow_until_sender_starts(stage, waiting):
+    worker = ReceiverWorker(device=0, profile=PROFILES["hd1"], mode="fountain", backend=cv2.CAP_DSHOW)
+    worker._fallback_targets = [("ffmpeg-dshow:Elgato 4K X", cv2.CAP_DSHOW)]
+    worker._awaiting_payload = waiting
+    worker._maybe_request_runtime_fallback(
+        protocol_name=stage, frames_captured=3600, has_progress=False,
+        low_signal_streak=0, no_progress_duration_s=60,
+    )
+    with pytest.raises(_CaptureFallbackRequested, match="black or low-signal"):
+        worker._maybe_request_runtime_fallback(
+            protocol_name=stage, frames_captured=3600, has_progress=False,
+            low_signal_streak=180, low_signal_duration_s=3,
+        )
+    worker._awaiting_payload = False
+    with pytest.raises(_CaptureFallbackRequested, match="No decodable fountain"):
+        worker._maybe_request_runtime_fallback(
+            protocol_name="fountain", frames_captured=3600, has_progress=False,
+            low_signal_streak=0, no_progress_duration_s=60,
+        )
