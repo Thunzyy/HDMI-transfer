@@ -152,6 +152,10 @@
                     <option value="25">25 fps</option>
                   </select>
                 </div>
+                <div class="field">
+                  <label for="pcRedundancy">Redundancy (%)</label>
+                  <input class="ui-field" type="number" id="pcRedundancy" min="0" max="400" step="1" required/>
+                </div>
               </div>
               <div class="form-actions">
                 <p class="form-status" id="pcFormStatus" role="status" aria-live="polite"></p>
@@ -167,7 +171,7 @@
               <p class="best-meta" id="bestMeta"></p>
               <table class="tune-table" id="tuneTable" hidden>
                 <caption class="sr-only">Last measurement</caption>
-                <thead><tr><th scope="col">Encoding</th><th scope="col">Frame rate</th><th scope="col">Result</th></tr></thead>
+                <thead><tr><th scope="col">Encoding</th><th scope="col">Frame rate</th><th scope="col">Redundancy</th><th scope="col">Result</th></tr></thead>
                 <tbody></tbody>
               </table>
             </div>
@@ -208,7 +212,7 @@
   const form = $("pcForm");
   const status = $("pcFormStatus");
   const fields = {name: $("pcName"), device: $("pcDevice"), profile: $("pcProfile"),
-                  mode: $("pcMode"), bpc: $("pcBpc"), fps: $("pcFps")};
+                  mode: $("pcMode"), bpc: $("pcBpc"), fps: $("pcFps"), redundancy: $("pcRedundancy")};
   const HEADERS = {"Content-Type": "application/json"};
   const POLL_MS = 1500;
   let pc = null;
@@ -258,6 +262,7 @@
     const fps = pc.fps ? String(pc.fps) : "";
     if (fps && ![...fields.fps.options].some(o => o.value === fps)) fields.fps.add(new Option(fps + " fps", fps));
     fields.fps.value = fps;
+    fields.redundancy.value = String(pc.redundancy_pct ?? 50);
     fillDevices();
   }
 
@@ -268,8 +273,8 @@
 
   function renderBest() {
     const results = Array.isArray(pc.tuning_json) ? pc.tuning_json : [];
-    const measured = results.filter(r => r.ok);
-    const best = measured.reduce((top, r) => (!top || r.kbps > top.kbps ? r : top), null);
+    const measured = results.filter(r => r.ok && !r.probe);
+    const best = measured.find(r => r.selected) || measured.reduce((top, r) => (!top || r.kbps > top.kbps ? r : top), null);
     const rate = $("bestRate");
     const table = $("tuneTable");
     if (!pc.tuned_at) {
@@ -281,7 +286,9 @@
     rate.hidden = false;
     rate.textContent = fmtRate(pc.tuned_kbps);
     const chosen = best || pc;
-    $("bestMeta").textContent = [chosen.bpc + " bpc", fpsLabel(chosen.fps), fmtDate(pc.tuned_at)].join(" · ");
+    const extra = Number.isInteger(chosen.redundancy_pct) ? chosen.redundancy_pct + "% redundancy" : "";
+    $("bestMeta").textContent = [chosen.bpc + " bpc", fpsLabel(chosen.fps), extra, fmtDate(pc.tuned_at)]
+      .filter(Boolean).join(" · ");
     const body = table.tBodies[0];
     body.innerHTML = "";
     results.forEach(r => {
@@ -289,8 +296,9 @@
       row.className = r === best ? "best" : (r.ok ? "" : "fail");
       row.insertCell().textContent = r.bpc + " bpc";
       row.insertCell().textContent = fpsLabel(r.fps);
+      row.insertCell().textContent = Number.isInteger(r.redundancy_pct) ? r.redundancy_pct + "%" : "—";
       const result = row.insertCell();
-      result.textContent = r.ok ? fmtRate(r.kbps) : r.skipped ? "Skipped" : (r.reason ? r.reason[0].toUpperCase() + r.reason.slice(1) : "Failed");
+      result.textContent = r.ok ? (r.probe ? "Probe · " : "") + fmtRate(r.kbps) : r.skipped ? "Skipped" : (r.reason ? r.reason[0].toUpperCase() + r.reason.slice(1) : "Failed");
       if (r === best) {
         const badge = document.createElement("span");
         badge.className = "ui-badge ui-badge-accent";
@@ -386,6 +394,7 @@
       device_name: device ? device.name : (saved ? pc.device_name : null),
       device_index: device ? device.index : (saved ? pc.device_index : null),
       profile: fields.profile.value, mode: fields.mode.value,
+      redundancy_pct: fields.redundancy.valueAsNumber,
       bpc: +fields.bpc.value, fps: fields.fps.value ? +fields.fps.value : null,
     };
     $("pcSave").disabled = true;

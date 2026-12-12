@@ -41,6 +41,7 @@ _SCHEMA = (
 # Columns added after the first release: (name, SQL type). Older files get them
 # through ALTER TABLE on open.
 _ADDED_COLUMNS = (
+    ("redundancy_pct", "INTEGER NOT NULL DEFAULT 50"),
     ("fps", "INTEGER"),          # sender frame rate; NULL = the profile's rate
     ("tuned_at", "REAL"),        # when "Find best settings" last chose this setup
     ("tuned_kbps", "REAL"),      # measured goodput of the chosen setup
@@ -52,11 +53,11 @@ _COLUMNS = (
 )
 _EDITABLE = (
     "name", "device_name", "device_index", "profile", "mode", "bpc", "preview_quality",
-    "fps", "tuned_at", "tuned_kbps", "tuning_json",
+    "redundancy_pct", "fps", "tuned_at", "tuned_kbps", "tuning_json",
 )
 _DEFAULTS = {"device_name": None, "device_index": None, "profile": "balanced",
              "mode": "fountain", "bpc": 2, "preview_quality": 45,
-             "fps": None, "tuned_at": None, "tuned_kbps": None, "tuning_json": None}
+             "redundancy_pct": 50, "fps": None, "tuned_at": None, "tuned_kbps": None, "tuning_json": None}
 _MODES = ("fountain", "sequential", "auto")
 _BPC = (1, 2, 3)
 _PREVIEW_QUALITIES = (45, 60, 75, 90)
@@ -104,6 +105,9 @@ def _validated(data: dict) -> dict:
         fps = _int(fps, "frame rate")
         if not 1 <= fps <= 360:
             raise ProfileError("Frame rate must be between 1 and 360")
+    redundancy = data["redundancy_pct"]
+    if type(redundancy) is not int or not 0 <= redundancy <= 400:
+        raise ProfileError("Redundancy must be an integer between 0 and 400 percent")
     tuned_at = _optional_float(data.get("tuned_at"), "tuning date")
     tuned_kbps = _optional_float(data.get("tuned_kbps"), "tuned speed")
     tuning_json = data.get("tuning_json")
@@ -116,7 +120,7 @@ def _validated(data: dict) -> dict:
         "device_name": str(device_name).strip() or None if device_name is not None else None,
         "device_index": None if device_index is None else _int(device_index, "device"),
         "profile": data["profile"], "mode": data["mode"], "bpc": bpc, "preview_quality": preview,
-        "fps": fps, "tuned_at": tuned_at, "tuned_kbps": tuned_kbps, "tuning_json": tuning_json,
+        "redundancy_pct": redundancy, "fps": fps, "tuned_at": tuned_at, "tuned_kbps": tuned_kbps, "tuning_json": tuning_json,
     }
 
 

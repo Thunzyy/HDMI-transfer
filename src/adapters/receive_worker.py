@@ -31,6 +31,7 @@ from hdmi_transfer.adapters.calibration_store import CalibrationStore, calibrati
 from hdmi_transfer.adapters.history_store import HistoryStore
 from hdmi_transfer.adapters.notifier import TransferNotifier
 from hdmi_transfer.adapters.segment_store import SegmentStore
+from hdmi_transfer.adapters.trial_segments import TrialSegments
 from hdmi_transfer.application.receive_geometry import (
     build_geometry_candidates,
     decode_with_sampling_fallbacks,
@@ -113,6 +114,7 @@ class ReceiverWorker(threading.Thread):
         calibrate_only: bool = False,
         on_calibrated: Callable[[int | None, int], None] | None = None,
         trial: bool = False,
+        trial_transfer_id: str | None = None,
         segment_store: SegmentStore | None = None,
         is_transfer_completed: Callable[[int], bool] | None = None,
     ) -> None:
@@ -120,12 +122,14 @@ class ReceiverWorker(threading.Thread):
         # Trial: a test payload sent by "Find best settings". It is decoded and
         # verified like a file, then dropped: no output file, no history entry.
         self._trial = bool(trial)
-        # Segmented (v3) transfers persist their segments under the output
-        # folder so a later receive resumes them. Trials stay on v2/Sequential.
-        self._segment_store: SegmentStore | None = (
-            None if self._trial else (segment_store or SegmentStore(output_dir))
+        self.trial_transfer_id = trial_transfer_id if self._trial else None
+        self._trial_segments = (
+            TrialSegments(int(self.trial_transfer_id, 16)) if self.trial_transfer_id else None
         )
-        self._is_transfer_completed = is_transfer_completed
+        self._segment_store = (
+            self._trial_segments if self._trial else (segment_store or SegmentStore(output_dir))
+        )
+        self._is_transfer_completed = None if self._trial else is_transfer_completed
         # True while receiving on a saved geometry without a calibration pattern.
         self._direct_start = False
         # Calibrate only: validate and save the HDMI geometry, report the
@@ -250,6 +254,13 @@ class ReceiverWorker(threading.Thread):
         completed transfer ids before they are received again).
         """
         filename = str(data["filename"])
+        if data.get("segmented") and self._trial_segments is not None:
+            data.pop("save_path", None)
+            data.update(trial=True, trial_segments=self._trial_segments.samples,
+                        trial_projection=self._trial_segments.project_full_segment(),
+                        speed_kbps=round(int(data["size"]) / max(0.01, float(data["duration_s"])) / 1024, 1))
+            self._publish("complete", data)
+            return data
         if data.get("segmented"):
             self.completed_identity = (filename, int(data["size"]), str(data["sha256"]))
             data["duplicate"] = False
@@ -419,6 +430,10 @@ class ReceiverWorker(threading.Thread):
                     if not self._receive_from(cap):
                         return
 
+                # Keep auto-receive from rearming on the trial's redundant tail.
+                # Sender releases this worker by transfer id, even on cancellation.
+                if self._trial_segments and self.get_runtime_state()["state"] == "complete":
+                    self._stop_event.wait(15)
                 if keep_alive and self._on_cap_return is not None:
                     raw = cap.detach()
                     if raw is not None and raw.isOpened():
@@ -809,6 +824,10 @@ class ReceiverWorker(threading.Thread):
             low_signal_streak = 0
             low_signal_since = None
             self._awaiting_payload = False
+            if self._trial_segments and (
+                result.segmented is None or not self._trial_segments.observe(result.segmented)
+            ):
+                continue
             protocol_name = "segmented" if result.segmented is not None else "fountain"
             events = session.feed_frame_result(protocol_name, result)
             for event in events:

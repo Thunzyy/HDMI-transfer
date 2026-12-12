@@ -139,5 +139,18 @@ def test_old_database_gets_new_columns(tmp_path):
     connection.close()
     store = ProfileStore(path)
     [old] = store.list()
+    assert old["redundancy_pct"] == 50
     assert old["name"] == "Old PC" and old["fps"] is None
     assert store.update(old["id"], {"fps": 30})["fps"] == 30
+
+
+def test_redundancy_is_per_pc_and_survives_partial_updates(store):
+    left = store.create(profile("Left"))
+    right = store.create(profile("Right", redundancy_pct=25))
+    assert left["redundancy_pct"] == 50
+    assert store.update(right["id"], {"fps": 30})["redundancy_pct"] == 25
+    assert store.update(left["id"], {"redundancy_pct": 0})["redundancy_pct"] == 0
+    for invalid in [True, -1, 401, 2.5, None]:
+        with pytest.raises(ProfileError):
+            store.update(right["id"], {"redundancy_pct": invalid})
+    assert store.get(right["id"])["redundancy_pct"] == 25

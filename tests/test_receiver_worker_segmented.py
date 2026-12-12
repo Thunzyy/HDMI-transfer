@@ -491,3 +491,59 @@ def test_restart_then_linked_header_frames_finalize(tmp_path):
     assert Path(complete[0]["save_path"]).read_bytes() == content
     assert history.is_completed_transfer(enc.header.transfer_id)
     assert app.test_client().get(f"/api/receive/transfers/{hex_id}").status_code == 404
+
+
+def test_segment_trial_verifies_and_discards_without_history(tmp_path):
+    content, stream, manifest_size = _file_stream()
+    enc, images = _segmented_images(stream, "hello.bin", manifest_size)
+    history = HistoryStore(tmp_path / "history.sqlite3")
+    tid = f"{enc.header.transfer_id:016x}"
+    worker = _worker(tmp_path, trial=True, trial_transfer_id=tid, history_store=history)
+    # Frames from a previous run must never confirm the current trial.
+    stale_enc, stale = _segmented_images(os.urandom(len(stream)), "other.bin", manifest_size)
+    assert stale_enc.header.transfer_id != enc.header.transfer_id
+    worker._run_fountain(_ListCap(stale + images, worker))
+    result = worker.get_runtime_state()
+    assert result["state"] == "complete"
+    assert result["trial"] and result["sha256_ok"]
+    assert result["sha256"] == hashlib.sha256(content).hexdigest()
+    assert result["transfer_id"] == tid and result["size"] == len(content)
+    projection = result["trial_projection"]
+    assert projection["chunks"] == 2770  # balanced test fixture uses 1 bpc
+    assert projection["chunks"] <= projection["last_seed"] <= 1.5 * projection["chunks"]
+    assert len(result["trial_segments"]) == enc.segment_count
+    assert all(r["last_seed"] >= r["unique"] >= r["chunks"] for r in result["trial_segments"])
+    assert "download_url" not in result and "save_path" not in result
+    assert not (tmp_path / "out").exists()
+    assert not history.is_completed_transfer(enc.header.transfer_id)
+
+
+def test_trial_end_does_not_stop_a_replacement_or_pause_auto_receive(app_client, monkeypatch):
+    app, client = app_client
+    app._device_registry = _FakeRegistry()
+    app._capture_manager = _FakeCaptureManager()
+    started = []
+    stopped = []
+
+    class FakeWorker:
+        def __init__(self, **options):
+            self.trial_transfer_id = options["trial_transfer_id"]
+
+        def start(self):
+            started.append(self.trial_transfer_id)
+
+        def stop(self, reason):
+            stopped.append(reason)
+
+    monkeypatch.setattr("hdmi_transfer.adapters.receive_worker.ReceiverWorker", FakeWorker)
+    tid = "aa1234567890cdef"
+    body = {"device": 4, "trial": True, "trial_transfer_id": tid, "mode": "fountain"}
+    assert client.post("/api/receive/start", json={**body, "trial": False}).status_code == 400
+    assert client.post("/api/receive/start", json={**body, "trial_transfer_id": "bad"}).status_code == 400
+    assert client.post("/api/receive/start", json=body).status_code == 200
+    assert started == [tid]
+    client.post("/api/receive/trial/end", json={"trial_transfer_id": "a" * 16})
+    assert not stopped
+    client.post("/api/receive/trial/end", json={"trial_transfer_id": tid})
+    assert stopped == ["replaced"]
+    assert not app._auto_receive.status()["paused"]

@@ -114,6 +114,7 @@ def test_shows_settings_and_best_settings(browser, server):
     assert js(browser, "document.getElementById('pcTitle').textContent") == pc["name"]
     assert js(browser, "document.getElementById('pcBpc').value") == "2"
     assert js(browser, "document.getElementById('pcFps').value") == "60"
+    assert js(browser, "document.getElementById('pcRedundancy').value") == "50"
     assert js(browser, "document.getElementById('pcDevice').selectedOptions[0].textContent").startswith("Elgato 4K X")
     assert js(browser, "document.getElementById('bestRate').textContent") == "1.21 MB/s"
     assert js(browser, "document.querySelectorAll('#tuneTable tbody tr').length") == 3
@@ -137,12 +138,16 @@ def test_edit_saves_via_put(browser, server):
     name = browser.find_element(By.ID, "pcName")
     name.clear()
     name.send_keys("Renamed PC")
+    extra = browser.find_element(By.ID, "pcRedundancy")
+    extra.clear()
+    extra.send_keys("25")
     browser.execute_script("const s = document.getElementById('pcBpc'); s.value = '3';"
                            "s.dispatchEvent(new Event('change'));")
     browser.find_element(By.ID, "pcSave").click()
     wait.until(lambda d: api(server, "GET", f"/api/sender-profiles/{pc['id']}")[1]["bpc"] == 3)
     saved = api(server, "GET", f"/api/sender-profiles/{pc['id']}")[1]
     assert saved["name"] == "Renamed PC"
+    assert saved["redundancy_pct"] == 25
     assert saved["device_name"] == "Elgato 4K X"
     wait.until(lambda d: js(d, "document.getElementById('pcTitle').textContent") == "Renamed PC")
 

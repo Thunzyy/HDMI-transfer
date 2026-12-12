@@ -1,0 +1,113 @@
+"""Single-pass sink for a synthetic tuning transfer. Never touches user files."""
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+
+from hdmi_transfer.core.protocols.fountain import FountainDecoder
+from hdmi_transfer.core.protocols.segmented import (
+    DEFAULT_SEGMENT_SIZE, SegmentedFrame, TransferHeader, segment_k,
+)
+
+
+@dataclass(frozen=True)
+class TrialResult:
+    name: str
+    size: int
+    sha256: str
+    save_path: str = ""
+    is_folder: bool = False
+    file_count: int = 1
+
+
+class TrialSegments:
+    """Segment store and partial for exactly one expected transfer.
+
+    The normal decoder verifies each wrapped segment before write_segment.
+    Measure the last seed needed, excluding the redundant tail, duplicates,
+    and time waiting for the sender to poll the receiver.
+    """
+
+    def __init__(self, transfer_id: int) -> None:
+        self.transfer_id = transfer_id
+        self.header: TransferHeader
+        self._digest = hashlib.sha256()
+        self._size = 0
+        self._seeds: dict[int, set[int]] = {}
+        self._chunks: dict[int, int] = {}
+        self.samples: list[dict[str, int]] = []
+        self._worst: set[int] = set()
+        self._payload_size = 0
+
+    def observe(self, frame: SegmentedFrame) -> bool:
+        meta = frame.data or frame.header
+        if not meta or meta.transfer_id != self.transfer_id or not 1 <= meta.segment_count <= 8:
+            return False
+        d = frame.data
+        if d and d.segment_index >= len(self.samples):
+            if d.segment_index >= d.segment_count or not 1 <= d.seed <= 20000:
+                return False
+            self._payload_size = len(frame.payload)
+            self._chunks[d.segment_index] = d.k
+            self._seeds.setdefault(d.segment_index, set()).add(d.seed)
+        return True
+
+    def open(self, header: TransferHeader) -> TrialSegments:
+        self.header = header
+        return self
+
+    def find(self, transfer_id: int) -> None:
+        return None
+
+    def list_complete(self) -> list:
+        return []
+
+    @property
+    def done(self) -> frozenset[int]:
+        return frozenset(range(len(self.samples)))
+
+    def write_segment(self, index: int, content: bytes) -> None:
+        if index != len(self.samples):
+            raise ValueError("Missing segment during tuning")
+        seeds = self._seeds.pop(index)
+        if not self._worst or len(seeds) / max(seeds) < len(self._worst) / max(self._worst):
+            self._worst = seeds
+        self.samples.append({"chunks": self._chunks.pop(index), "last_seed": max(seeds),
+                             "unique": len(seeds)})
+        # Exclude the stream manifest from the file checksum and useful rate.
+        offset = max(0, self.header.manifest_size - index * self.header.segment_size)
+        payload = memoryview(content)[offset:]
+        self._digest.update(payload)
+        self._size += len(payload)
+
+    def is_complete(self) -> bool:
+        return len(self.samples) == self.header.segment_count
+
+    def next_missing(self) -> int | None:
+        return None if self.is_complete() else len(self.samples)
+
+    def project_full_segment(self) -> dict[str, int] | None:
+        """Replay the worst observed loss pattern at the production chunk count.
+
+        Only the seeds and K determine matrix rank. A one-byte payload
+        exercises the same peeling and elimination rules without allocating
+        a second 32 MiB file. This estimates overhead, never throughput.
+        """
+        if not self._worst or not self._payload_size:
+            return None
+        chunks = segment_k(DEFAULT_SEGMENT_SIZE, self._payload_size)
+        if chunks > 4096:
+            return None
+        decoder = FountainDecoder(chunks, 1)
+        period = max(self._worst)
+        for seed in range(1, 2 * chunks + 1):
+            if (seed - 1) % period + 1 in self._worst:
+                decoder.add_droplet(seed, b"\x00")
+                if decoder.is_complete():
+                    return {"chunks": chunks, "last_seed": seed}
+        return None
+
+    def finalize(self) -> TrialResult:
+        if not self.is_complete() or self._size != self.header.total_size - self.header.manifest_size:
+            raise ValueError("Incomplete trial")
+        return TrialResult(self.header.name, self._size, self._digest.hexdigest())

@@ -66,6 +66,12 @@ def start_receiver_worker(
     from hdmi_transfer.adapters.receive_worker import ReceiverWorker
     from hdmi_transfer.adapters.segment_store import SegmentStore
 
+    trial_id = settings.get("trial_transfer_id")
+    if trial_id is not None and (
+        not trial or settings.get("mode") != "fountain" or not isinstance(trial_id, str)
+        or len(trial_id) != 16 or any(c not in "0123456789abcdef" for c in trial_id)
+    ):
+        raise ValueError("Invalid trial transfer id")
     old_worker = app._receiver_worker
     if old_worker is not None and old_worker.is_alive():
         log.info("Auto-stopping previous worker before new START")
@@ -168,7 +174,7 @@ def start_receiver_worker(
         fallback_profile_ids=fallback_profile_ids,
         skip_identity=skip_identity,
         trial=trial,
-        # Trials ("Find best settings") stay on v2/Sequential: no segment store.
+        trial_transfer_id=trial_id,
         segment_store=None if trial else SegmentStore(output),
         is_transfer_completed=app._history_store.is_completed_transfer,
     )
@@ -276,6 +282,17 @@ def register_receive_routes(app: Flask) -> None:
                 return jsonify({"error": str(exc)}), 400
         app._auto_receive.clear_pause()
         return jsonify({"status": "started"})
+
+    @app.route("/api/receive/trial/end", methods=["POST"])
+    def end_trial():
+        # A late cancellation must never interrupt a different transfer or
+        # pause the receiver's automatic listening mode.
+        trial_id = request.get_json(force=True).get("trial_transfer_id")
+        with app._receiver_control_lock:
+            worker = app._receiver_worker
+            if trial_id and getattr(worker, "trial_transfer_id", None) == trial_id:
+                worker.stop(reason="replaced")
+        return jsonify({"status": "released"})
 
     @app.route("/api/receive/stop", methods=["POST"])
     def api_receive_stop():
