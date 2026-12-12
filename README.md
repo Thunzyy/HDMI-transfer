@@ -27,7 +27,7 @@
 
 **Fastest verified transfer during development on SentitoPC → Elgato 4K X → PCFIXE**
 
-[157.78 MiB/s (165.45 MB/s) for a 10 GiB file](#measured-file-transfers) at native 1080p60, with **89.00 MiB/s at 30 Hz** on the same link. Both used 5 bpc, 1 px blocks and 16-zone Reed-Solomon with aligned segments interleaved in pairs. Both verified all 346 segments and the file SHA-256 in one pass. A second 60 Hz run needed a repair and averaged 116.85 MiB/s.
+[160.96 MiB/s (168.77 MB/s) for a 10 GiB file](#measured-file-transfers) at native 1080p60, with **89.00 MiB/s at 30 Hz** on the same link. Both used 5 bpc, 1 px blocks and 16-zone Reed-Solomon with aligned segments interleaved in pairs. Both verified all 346 segments and the file SHA-256 in one pass. The 60 Hz repeat fell to 66.12 MiB/s after a burst of losses.
 
 The screenshots follow a 95 MiB example file. The receiver has saved the first of three segments and shows **Resume at segment 2** under **Partial transfers**.
 
@@ -230,6 +230,22 @@ On **Send** or in **sender.html**, select **Fountain**, **5 bpc** and **1080p ·
 
 To try the fastest 10 GiB runs on this setup, open **Receiver code** and apply `5-60-35-1-zai2` for 60 Hz or `5-30-20-1-zai2` for 30 Hz. Both codes enable **Align segments** and set **Interleaving** to **2 segments**. Match the frame rate to the HDMI signal. Use an updated receiver for either Reed-Solomon option. Older senders and existing Fountain transfers remain supported.
 
+**After the repair update** · Each run sent 10 GiB at 1080p60 without deliberate losses. Initial gaps count incomplete segments after the first pass.
+
+| Sender code | Initial gaps | Receiver time | From Start | Useful rate |
+| --- | ---: | ---: | ---: | ---: |
+| `5-60-35-1-zai2` | 0 of 346 | 63.62 s | 65.42 s | **160.96 MiB/s** |
+| `5-60-35-1-zai2` (repeat) | 41 of 346 | 154.88 s | 156.66 s | 66.12 MiB/s |
+| `5-60-25-1-zai2` | 50 of 346 | 161.82 s | 163.75 s | 63.28 MiB/s |
+
+The fastest transfer needed no repairs. The short pass on the repeat recovered 28 of 41 missing segments. The sender began another full pass to recover the remaining 13. Conditions varied between runs, so the peak alone does not measure the effect of the repair update.
+
+At 25%, the receiver was one row short on the first segment, which contains the file manifest. It had to stage 296 other segments before it recovered the manifest. Writing that first segment and placing the staged data took 29.92 seconds.
+
+**Controlled loss tests** · With interleaving off at 35%, the receiver was given only seven of the nine required rows for segment 5 of a 1 GiB file and segment 93 of a 10 GiB file. In both tests, rows 14 and 15 recovered the segment during the short pass. Segment 72 in the 10 GiB run was also three rows short due to natural losses. Row 16 arrived 29.4 seconds after row 15. Both files passed independent SHA-256 checks.
+
+**Earlier runs with incremental verification**, including 30 Hz measurements
+
 | File | Sender code | Recovery | Receiver time | From Start | Useful rate |
 | --- | --- | --- | ---: | ---: | ---: |
 | 10 GiB | `5-60-35-1-zai2` | One pass | 64.90 s | 66.69 s | **157.78 MiB/s** |
@@ -247,7 +263,7 @@ To try the fastest 10 GiB runs on this setup, open **Receiver code** and apply `
 | 1 GiB | `5-30-20-1-zai2` | One pass | 11.52 s | 13.43 s | 88.89 MiB/s |
 | 1 GiB | `5-30-20-1-z` | One pass | 11.74 s | 15.63 s | 87.22 MiB/s |
 
-Each row represents one transfer with incremental verification. These measurements predate the sender's repair hash cache and the second repair row with interleaving off. In the fastest 10 GiB run, the receiver read back the file during capture and took 4.92 ms to finalize it after writing the last segment. On the repeat, one zone of segment 151 was short of a frame. A short repair recovered it.
+Each row represents one transfer with incremental verification. These measurements predate the sender's repair hash cache and the second repair row with interleaving off. In the 157.78 MiB/s run, the receiver read back the file during capture and took 4.92 ms to finalize it after writing the last segment. On the repeat, one zone of segment 151 was short of a frame. A short repair recovered it.
 
 With interleaving and alignment off at 35%, segments 52 and 93 were incomplete. Segment 93 needed two more frames and the short repair supplied only one, so another full pass started. The 40% run needed repairs for 19 segments between 40 and 83. Losses varied between trials, so the results do not isolate the effect of redundancy.
 
@@ -255,7 +271,7 @@ In a separate 1 GiB recovery test we deliberately skipped segment 5 of 33. We en
 
 **How close to the limit?** At 1080p with 5 bpc and 1 px blocks, a frame carries 3,888,000 bytes before headers. For this file, eight aligned source frames carry 31,102,964 bytes. The 60 Hz profile sends 11 frames per full segment, for a steady-state ceiling of **161.79 MiB/s**. The 30 Hz profile sends 10, for **88.99 MiB/s**. Rounding and the shorter final segment can slightly change a whole-file result.
 
-Dropping one parity frame per segment would raise the 60 Hz ceiling to 177.97 MiB/s. In a replay of the two 35% aligned runs, discarding the last scheduled frame in each of the 345 full segments increased the number needing repairs from 0 to 6 and from 1 to 13. This calculation holds the observed losses fixed. Timing on a live link can change.
+Dropping one parity frame per segment would raise the 60 Hz ceiling to 177.97 MiB/s. In a replay of the earlier 157.78 and 116.85 MiB/s runs, discarding the last scheduled frame in each of the 345 full segments increased the number needing repairs from 0 to 6 and from 1 to 13. This calculation holds the observed losses fixed. Timing on a live link can change.
 
 #### Earlier runs before incremental verification · 12 December 2026
 
@@ -447,7 +463,7 @@ Video encoding and fountain codes are not encryption. Encrypt the file before se
 
 ### What throughput should I expect?
 
-The [measured transfers](#measured-file-transfers) range from 1.77 MiB/s on the 8 px grid at 3 bpc to 157.78 MiB/s on the 1 px grid at 5 bpc for a 10 GiB file. Your capture card, resolution, refresh rate and error rate determine which settings work.
+The [measured transfers](#measured-file-transfers) range from 1.77 MiB/s on the 8 px grid at 3 bpc to 160.96 MiB/s on the 1 px grid at 5 bpc for a 10 GiB file. Your capture card, resolution, refresh rate and error rate determine which settings work.
 
 ### Why is the preview black, or why does decoding fail?
 
