@@ -168,6 +168,8 @@
                   <option value="balanced" selected>Balanced</option>
                   <option value="hd6">1080p · 6 px</option>
                   <option value="hd4">1080p · 4 px</option>
+                  <option value="hd2">1080p · 2 px</option>
+                  <option value="hd1">1080p · 1 px</option>
                   <option value="quality">Quality</option>
                 </select>
               </div>
@@ -185,6 +187,7 @@
                   <option value="1">1 bpc</option>
                   <option value="2" selected>2 bpc</option>
                   <option value="3">3 bpc</option>
+                  <option value="4">4 bpc</option>
                 </select>
               </div>
               <div class="pf-field">
@@ -359,6 +362,8 @@
               <option value="balanced" selected>Balanced</option>
               <option value="hd6">1080p · 6 px</option>
               <option value="hd4">1080p · 4 px</option>
+              <option value="hd2">1080p · 2 px</option>
+              <option value="hd1">1080p · 1 px</option>
               <option value="quality">Quality (4K, cleaner)</option>
             </select>
           </div>
@@ -390,6 +395,7 @@
               <option value="1">1 bpc (safest fallback)</option>
               <option value="2" selected>2 bpc</option>
               <option value="3">3 bpc (very clean HDMI only)</option>
+              <option value="4">4 bpc</option>
             </select>
           </div>
         </details>
@@ -689,7 +695,7 @@
     fps: document.getElementById("pfFps"),
   };
   const HEADERS = {"Content-Type": "application/json"};
-  const LABELS = {speed: "Speed", balanced: "Balanced", hd6: "1080p · 6 px", hd4: "1080p · 4 px", quality: "Quality", fountain: "Fountain", auto: "Auto-detect", sequential: "Sequential"};
+  const LABELS = {speed: "Speed", balanced: "Balanced", hd6: "1080p · 6 px", hd4: "1080p · 4 px", hd2: "1080p · 2 px", hd1: "1080p · 1 px", quality: "Quality", fountain: "Fountain", auto: "Auto-detect", sequential: "Sequential"};
   // Disclosure mark at the end of each row: the row opens the PC's page.
   const GO = '<svg class="profile-go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
   let profiles = [];

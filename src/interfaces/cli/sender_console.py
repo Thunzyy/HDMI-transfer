@@ -68,7 +68,7 @@ def _show_main_menu() -> str:
 
 def _saved_bpc(cfg: dict) -> int:
     value = cfg.get("bpc", DEFAULT_BITS_PER_CHANNEL)
-    return value if value in (1, 2, 3) else DEFAULT_BITS_PER_CHANNEL
+    return value if value in (1, 2, 3, 4) else DEFAULT_BITS_PER_CHANNEL
 
 
 def _action_send_python() -> None:
@@ -89,6 +89,8 @@ def _action_send_python() -> None:
         {"name": "balanced (1080p @ 60fps)", "value": "balanced"},
         {"name": "hd6 (1080p @ 60fps, 6 px)", "value": "hd6"},
         {"name": "hd4 (1080p @ 60fps, 4 px)", "value": "hd4"},
+        {"name": "hd2 (1080p @ 60fps, 2 px)", "value": "hd2"},
+        {"name": "hd1 (1080p @ 60fps, 1 px)", "value": "hd1"},
         {"name": "quality (4K @ 30fps)", "value": "quality"},
     ]
     profile_name = inquirer.select(
@@ -288,7 +290,7 @@ def _action_settings() -> None:
         print(f"  Saved: mode = {picked}")
     elif action == "Change encoding":
         picked = inquirer.select(
-            message="Bits per color channel:", choices=[1, 2, 3], default=_saved_bpc(cfg),
+            message="Bits per color channel:", choices=[1, 2, 3, 4], default=_saved_bpc(cfg),
         ).execute()
         settings.set_value("sender", "bpc", picked)
         print(f"  Saved: encoding = {picked} bpc")

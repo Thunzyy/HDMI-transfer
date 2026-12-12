@@ -175,6 +175,15 @@ def _run_node_snippet(body: str):
     return json.loads(result.stdout)
 
 
+def test_wire_seed_matches_trial_positions() -> None:
+    from hdmi_transfer.adapters.trial_segments import trial_seed
+    got = _run_node_snippet("""
+      console.log(JSON.stringify([10,11,12].map(k =>
+        Array.from({length: 400}, (_, i) => segmentWireSeed(k, i+1)))));
+    """)
+    assert got == [[trial_seed(k, i) for i in range(1, 401)] for k in (10, 11, 12)]
+
+
 def test_segment_first_seed_per_pass() -> None:
     got = _run_node_snippet("""
       process.stdout.write(JSON.stringify([
@@ -289,7 +298,8 @@ def test_tuning_filters_by_physical_display_refresh_and_profile():
       }
       console.log(JSON.stringify([
         candidates(1920,1080,30), candidates(1280,720,30,1.5),
-        candidates(3840,2160,120), candidates(1280,720,30), candidates(1920,1080,24)
+        candidates(3840,2160,120), candidates(1280,720,30), candidates(1920,1080,24),
+        (config.bpc = 4, candidates(1920,1080,30)), candidates(1920,1080,60)
       ]));
     """)
     assert result[0] == result[1] == [[bpc, 30, block] for block in (4, 6, 8) for bpc in (3, 2)]
@@ -299,3 +309,45 @@ def test_tuning_filters_by_physical_display_refresh_and_profile():
     ]
     assert result[3] == [[3, 30, 8], [2, 30, 8], [1, 30, 8]]
     assert result[4] == [[3, 24, 8], [2, 24, 8], [1, 24, 8]]
+    assert result[5][:3] == [[4, 30, block] for block in (1, 2, 4)]
+    assert len(result[6]) == 9
+    for fps in (60, 30):
+        assert [4, fps, 1] in result[6] and [4, fps, 2] in result[6]
+        assert [2, fps, 8] in result[6]
+
+
+def test_crc32_matches_zlib_for_dense_unaligned_views():
+    import zlib
+
+    got = _run_node_snippet("""
+      const bytes = Uint8Array.from({ length: 3110400 }, (_, i) => i * 19 + 3);
+      console.log(JSON.stringify([0, 1, 63, 64, 65, 127, 3110371].map(n =>
+        crc32(bytes.subarray(29, 29+n), crc32(bytes.subarray(0, 29))))));
+    """)
+    data = bytes((i * 19 + 3) & 255 for i in range(256)) * 12150
+    assert got == [zlib.crc32(data[:29 + n]) for n in (0, 1, 63, 64, 65, 127, 3110371)]
+
+
+def test_rgb444_render_matches_the_reference_packer():
+    source = (SENDER / "app.js").read_text(encoding="utf-8")
+    helpers = source[source.index("  const rgb444 ="):source.index("  function bytesToValues")]
+    assert _run_node_snippet(helpers + """
+      const ctx = { putImageData() {} }, imageData = {};
+      const config = { rows: 2, cols: 256 };
+      const bytes = Uint8Array.from({length: 768}, (_, i) => i * 29 + 7);
+      const nibbles = Array.from(bytes).flatMap(b => [b >> 4, b & 15]);
+      let buf;
+      for (const block of [1, 2, 4, 6, 8]) {
+        config.blockSize = block;
+        config.width = config.cols * block;
+        buf = new Uint32Array(config.rows * block * config.width);
+        drawBytes(bytes, 4);
+        for (let i = 0; i < buf.length; i++) {
+          const y = Math.floor(i / config.width / block), x = Math.floor((i % config.width) / block);
+          const j = (y * config.cols + x) * 3;
+          const expected = 0xff000000 + 17 * (nibbles[j] + 256 * nibbles[j + 1] + 65536 * nibbles[j + 2]);
+          if (buf[i] !== expected) throw Error(block + "/" + i);
+        }
+      }
+      console.log(true);
+    """)

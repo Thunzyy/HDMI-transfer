@@ -176,6 +176,10 @@ def decode_with_sampling_fallbacks(
         result = decode_frame(sample_grid(frame, profile, candidate))
         if getattr(result, "is_valid", False):
             return result, geometry_cursor, candidate
+    # A one-pixel signal has no repeated pixels. A crop or downscale
+    # discards symbols and cannot be recovered by scanning more offsets.
+    if profile.block_size == 1:
+        return None, geometry_cursor, None
     batch.clear()
 
     dynamic_sampling = estimate_sampling_from_frame(frame, profile)

@@ -5,7 +5,7 @@ import json
 import math
 import re
 
-from hdmi_transfer.adapters.trial_segments import TrialSegments
+from hdmi_transfer.adapters.trial_segments import TrialSegments, trial_seed
 from hdmi_transfer.application.segmented_receive import SegmentedReceive
 from hdmi_transfer.core.config import PROFILES, ResolutionProfile
 from hdmi_transfer.core.protocols.encoding import pixels_to_bytes
@@ -52,7 +52,7 @@ class OfflineTuning:
         frame = parse_frame_bytes(raw, len(raw) - DATA_HEADER_SIZE, magic=TRIAL_MAGIC)
         if not frame or not frame.data or frame.data.k != self._k:
             return None
-        if frame.data.seed > self._target or not self._store.observe(frame):
+        if trial_seed(frame.data.k, frame.data.seed) > self._target or not self._store.observe(frame):
             return None
         for event in self._session.feed(frame):
             if event.kind == "complete":
@@ -86,7 +86,7 @@ class OfflineTuning:
         if not self.index < index < count:
             return None
         bpc, fps, digest = (meta.get(k) for k in ("bpc", "fps", "hash"))
-        if type(bpc) is not int or bpc not in (1, 2, 3) or type(fps) is not int or not 1 <= fps <= 360:
+        if type(bpc) is not int or bpc not in (1, 2, 3, 4) or type(fps) is not int or not 1 <= fps <= 360:
             return None
         if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
             return None
@@ -98,7 +98,7 @@ class OfflineTuning:
             return None
         if profile_name == self.control_profile.name:
             profile = self.control_profile
-        elif self.control_profile.name == "balanced" and profile_name in ("hd4", "hd6"):
+        elif self.control_profile.name == "balanced" and profile_name in ("hd1", "hd2", "hd4", "hd6"):
             profile = PROFILES[profile_name]
             symbols = profile.blocks_per_frame * 3
         else:
@@ -131,7 +131,9 @@ class OfflineTuning:
             # verified seed count plus the same headroom as connected tuning.
             ratio = max(s["last_seed"] / s["chunks"] for s in [*store.samples, projection])
             required = (ratio - 1) * 100
-            extra = max(15, 5 * math.ceil((required + 10 - 1e-8) / 5))
+            # Keep all 16 protected positions for the 11-chunk RGB444 grid.
+            floor = 40 if projection["chunks"] == 11 else 15
+            extra = max(floor, 5 * math.ceil((required + 10 - 1e-8) / 5))
             if extra > 65:
                 row["reason"] = "low margin"
                 continue

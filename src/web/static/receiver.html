@@ -310,6 +310,8 @@ a.tb-file:hover svg{color:var(--accent)}
           <option value="balanced" selected>Balanced</option>
           <option value="hd6">1080p · 6 px</option>
           <option value="hd4">1080p · 4 px</option>
+          <option value="hd2">1080p · 2 px</option>
+          <option value="hd1">1080p · 1 px</option>
           <option value="quality">Quality (4K, cleaner)</option>
         </select>
       </div>
@@ -337,6 +339,7 @@ a.tb-file:hover svg{color:var(--accent)}
           <option value="1">1 bpc (safest fallback)</option>
           <option value="2" selected>2 bpc</option>
           <option value="3">3 bpc (very clean HDMI only)</option>
+          <option value="4">4 bpc</option>
         </select>
       </div>
       <div class="config-field">
@@ -913,7 +916,7 @@ a.tb-file:hover svg{color:var(--accent)}
   }
 
   function updateBadge() {
-    const m = {speed:"1920×1080 · 240 fps", balanced:"1920×1080 · 60 fps", hd6:"1920×1080 · 6 px", hd4:"1920×1080 · 4 px", quality:"3840×2160 · 30 fps"};
+    const m = {speed:"1920×1080 · 240 fps", balanced:"1920×1080 · 60 fps", hd6:"1920×1080 · 6 px", hd4:"1920×1080 · 4 px", hd2:"1920×1080 · 2 px", hd1:"1920×1080 · 1 px", quality:"3840×2160 · 30 fps"};
     badgeRes.textContent = m[profileSelect.value] || profileSelect.value;
   }
   profileSelect.addEventListener("change", updateBadge);
@@ -1219,7 +1222,7 @@ a.tb-file:hover svg{color:var(--accent)}
     sse.addEventListener("calibrated", e => {
       const d = JSON.parse(e.data);
       const bpc = Number(d.transfer_bpc);
-      if ([1, 2, 3].includes(bpc)) bpcSelect.value = String(bpc);
+      if ([1, 2, 3, 4].includes(bpc)) bpcSelect.value = String(bpc);
       const pc = activeProfile();
       const savedFor = d.sender_profile_id != null && pc ? " Saved for " + pc.name + "." : "";
       calibrationStatus.textContent = "Calibrated at " + bpc + " bpc." + savedFor
@@ -1236,7 +1239,7 @@ a.tb-file:hover svg{color:var(--accent)}
         const best = d.best;
         if (best) {
           const fields = [best.bpc, best.fps, best.redundancy_pct];
-          if (best.profile === "hd4" || best.profile === "hd6") fields.push(best.block_size);
+          if (["hd1", "hd2", "hd4", "hd6"].includes(best.profile)) fields.push(best.block_size);
           const code = fields.join("-");
           if (best.profile) {
             profileSelect.value = best.profile;
@@ -1880,7 +1883,7 @@ a.tb-file:hover svg{color:var(--accent)}
   const cProf   = document.getElementById("cfgChipProfile");
   const cMode   = document.getElementById("cfgChipMode");
   const cBpc    = document.getElementById("cfgChipBpc");
-  const profLbl = {speed:"Speed", balanced:"Balanced", hd6:"1080p · 6 px", hd4:"1080p · 4 px", quality:"Quality"};
+  const profLbl = {speed:"Speed", balanced:"Balanced", hd6:"1080p · 6 px", hd4:"1080p · 4 px", hd2:"1080p · 2 px", hd1:"1080p · 1 px", quality:"Quality"};
   const modeLbl = {auto:"Auto", fountain:"Fountain", sequential:"Sequential"};
   function sync(){
     cProf.textContent = profLbl[profile.value] || profile.value;

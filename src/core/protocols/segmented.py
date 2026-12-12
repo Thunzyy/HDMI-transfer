@@ -129,7 +129,7 @@ def parse_frame_bytes(raw: bytes, payload_size: int, *, magic: int = SEGMENTED_M
         pre = raw[:DATA_HEADER_PRE_CRC]
         (stored_crc,) = struct.unpack(">I", raw[DATA_HEADER_PRE_CRC:DATA_HEADER_SIZE])
         payload = bytes(raw[DATA_HEADER_SIZE:end])
-        if zlib.crc32(pre + payload) & 0xFFFFFFFF != stored_crc:
+        if zlib.crc32(payload, zlib.crc32(pre)) & 0xFFFFFFFF != stored_crc:
             return None
         _, _, tid, seg_idx, seg_count, seg_size, seed, k = struct.unpack(
             DATA_HEADER_FMT, pre,

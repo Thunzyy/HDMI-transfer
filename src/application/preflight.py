@@ -82,6 +82,14 @@ def build_calibration_frame(profile: ResolutionProfile, frame_index: int) -> np.
     return frame[:profile.height, :profile.width, ::-1]
 
 
+def has_calibration_tag(sampled_bgr: np.ndarray, profile: ResolutionProfile) -> bool:
+    """Reject idle video using only the top rows of very dense grids."""
+    if profile.block_size > 2:
+        return True
+    prefix = pixels_to_bytes(sampled_bgr[:2, :, ::-1], profile.bits_per_channel)
+    return prefix[:2] == SEQ_MAGIC.to_bytes(2, "big")
+
+
 def is_calibration_frame_valid(
     sampled_bgr: np.ndarray, profile: ResolutionProfile, result: FrameResult | None,
 ) -> bool:

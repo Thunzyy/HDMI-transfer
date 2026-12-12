@@ -169,6 +169,15 @@ function segmentsChooseIndices(seed, K) {
   return indices;
 }
 
+// The v3 receiver already accepts arbitrary seeds. Swap positions so a
+// repeat pass never reuses any of the systematic or parity droplets.
+function segmentWireSeed(k, position) {
+  if (k !== 11) return position;
+  if (position <= SEG_SEEDS_11.length) return SEG_SEEDS_11[position - 1];
+  const index = SEG_SEEDS_11.indexOf(position);
+  return index < 0 ? position : index + 1;
+}
+
 function buildSegmentedDroplet(chunks, seed, payload = new Uint8Array(chunks[0].length)) {
   // Payload offsets are not word-aligned. DataView still lets us combine
   // four bytes per XOR without changing the chunk layout on the wire.

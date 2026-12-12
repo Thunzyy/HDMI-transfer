@@ -15,6 +15,7 @@ const SEG_DEFAULT_SEGMENT_SIZE = 33554432;
 const SEG_MAX_CHUNKS = 60000;
 const SEG_HEADER_INTERVAL_FRAMES = 60;
 const SEG_WRAP_PREFIX_LEN = 36;
+const SEG_SEEDS_11 = [207, 298, 322, 27, 101, 88, 174, 238, 119, 42, 36, 63202, 37873, 13998, 53142, 727];
 
 const SEQ_MAGIC = 0xDA7A;
 const SEQ_HEADER_PRE_CRC = 13;
@@ -40,5 +41,7 @@ const PROFILES = {
   balanced: { name: "balanced", width: 1920, height: 1080, blockSize: 8, targetFps: 60 },
   hd6: { name: "hd6", width: 1920, height: 1080, blockSize: 6, targetFps: 60 },
   hd4: { name: "hd4", width: 1920, height: 1080, blockSize: 4, targetFps: 60 },
+  hd2: { name: "hd2", width: 1920, height: 1080, blockSize: 2, targetFps: 60 },
+  hd1: { name: "hd1", width: 1920, height: 1080, blockSize: 1, targetFps: 60 },
   quality: { name: "quality", width: 3840, height: 2160, blockSize: 8, targetFps: 30 },
 };

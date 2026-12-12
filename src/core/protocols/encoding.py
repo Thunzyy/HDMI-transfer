@@ -6,6 +6,7 @@ Shared by both sequential and fountain protocols.
 from __future__ import annotations
 
 import numpy as np
+from numba import njit
 
 # Pre-computed encode levels and decode thresholds for each bpc setting.
 # Encode levels: the pixel values used to represent each N-bit symbol.
@@ -15,12 +16,14 @@ ENCODE_LEVELS: dict[int, np.ndarray] = {
     1: np.array([0, 255], dtype=np.uint8),
     2: np.array([0, 85, 170, 255], dtype=np.uint8),
     3: np.array([0, 36, 73, 109, 146, 182, 219, 255], dtype=np.uint8),
+    4: np.arange(0, 256, 17, dtype=np.uint8),
 }
 
 DECODE_THRESHOLDS: dict[int, np.ndarray] = {
     1: np.array([128], dtype=np.uint8),
     2: np.array([43, 128, 213], dtype=np.uint8),
     3: np.array([18, 55, 91, 128, 164, 200, 237], dtype=np.uint8),
+    4: np.arange(9, 255, 17, dtype=np.uint8),
 }
 
 
@@ -82,14 +85,44 @@ def bytes_to_pixels(
     return pixel_values
 
 
+@njit(nogil=True, cache=True)
+def _pack_rgb444(grid: np.ndarray, symbols: np.ndarray) -> np.ndarray:
+    """Pack two adjacent RGB pixels into three bytes, even on a strided BGR view."""
+    rows, cols = grid.shape[:2]
+    packed = np.empty(rows * cols * 3 // 2, dtype=np.uint8)
+    i = 0
+    for y in range(rows):
+        for x in range(0, cols, 2):
+            packed[i] = (symbols[grid[y, x, 0]] << 4) | symbols[grid[y, x, 1]]
+            packed[i + 1] = (symbols[grid[y, x, 2]] << 4) | symbols[grid[y, x + 1, 0]]
+            packed[i + 2] = (symbols[grid[y, x + 1, 1]] << 4) | symbols[grid[y, x + 1, 2]]
+            i += 3
+    return packed
+
+
+def warmup_rgb444() -> None:
+    """Compile the strided capture path before the first dense frame arrives."""
+    _pack_rgb444(np.zeros((2, 2, 3), dtype=np.uint8)[..., ::-1], np.zeros(256, dtype=np.uint8))
+
+
 def pixels_to_bytes(sampled_grid: np.ndarray, bpc: int) -> bytes:
     """Convert a (rows, cols, 3) uint8 sampled pixel grid back to bytes.
 
     Applies multi-level quantization based on bpc, then packs to bytes.
     The input grid should already be in RGB order (caller flips BGR→RGB).
     """
-    flat = sampled_grid.reshape(-1)
     thresholds = DECODE_THRESHOLDS[bpc]
+    if bpc == 4 and sampled_grid.size:
+        # Estimate range on a subgrid. Expanding a full 1080p image into
+        # individual bits would cost 24 MiB of scratch space per frame.
+        step = max(1, sampled_grid.shape[1] // 240)
+        levels = _channel_levels(sampled_grid[::step, ::step].reshape(-1))
+        lut = np.digitize(levels, thresholds).astype(np.uint8)
+        if sampled_grid.ndim == 3 and sampled_grid.shape[2] == 3 and not sampled_grid.shape[1] % 2:
+            return _pack_rgb444(sampled_grid, lut).tobytes()
+        values = lut[sampled_grid.reshape(-1)]
+        return ((values[::2] << 4) | np.pad(values[1::2], (0, len(values) % 2))).tobytes()
+    flat = sampled_grid.reshape(-1)
     if bpc == 1:
         return np.packbits(flat > thresholds[0]).tobytes()
     if not flat.size:

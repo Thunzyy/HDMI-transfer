@@ -586,7 +586,7 @@ def test_trial_end_does_not_stop_a_replacement_or_pause_auto_receive(app_client,
 
 
 @pytest.mark.parametrize("corrupt_hash", [False, True])
-@pytest.mark.parametrize("grid", ["balanced", "hd6", "hd4"])
+@pytest.mark.parametrize("grid", ["balanced", "hd6", "hd4", "hd2", "hd1"])
 def test_offline_tune_capture_falls_back_after_unreadable_pass(
     app_client, monkeypatch, tmp_path, corrupt_hash, grid,
 ):
@@ -613,7 +613,8 @@ def test_offline_tune_capture_falls_back_after_unreadable_pass(
     assert response.status_code == 200
     worker = app._receiver_worker
     control = SegmentedProtocol(PROFILE)
-    data_profile = replace(PROFILES[grid], bits_per_channel=2)
+    bpc = 4 if grid in ("hd2", "hd1") else 2
+    data_profile = replace(PROFILES[grid], bits_per_channel=bpc)
     proto = SegmentedProtocol(data_profile)
     _, _, prefix = _file_stream()
     content, stream, prefix = _file_stream(size=2 * SEGMENT_SIZE - prefix)
@@ -640,7 +641,7 @@ def test_offline_tune_capture_falls_back_after_unreadable_pass(
     first = marker(0, bpc=3, fps=30, hash=digest)
     # Older senders omit the grid and always use the control profile.
     opts = {} if grid == "balanced" else {"profile": grid}
-    second = marker(1, bpc=2, fps=30, hash=digest, **opts)
+    second = marker(1, bpc=bpc, fps=30, hash=digest, **opts)
     images.extend([first, second])
     for part in range(2):
         images.extend([second, first])  # Repeated or stale control frames must not reset the pass.
@@ -656,8 +657,10 @@ def test_offline_tune_capture_falls_back_after_unreadable_pass(
         assert status["best"] is None
         assert saved == pc
     else:
-        assert status["best"]["bpc"] == 2 and status["best"]["segments"] == 2
-        assert status["profile_saved"] and saved["bpc"] == 2 and saved["fps"] == 30
+        assert status["best"]["bpc"] == bpc and status["best"]["segments"] == 2
+        assert status["profile_saved"] and saved["bpc"] == bpc and saved["fps"] == 30
+        if grid == "hd1":
+            assert saved["redundancy_pct"] >= 40
         assert saved["profile"] == status["best"]["profile"] == grid
         assert status["best"]["block_size"] == data_profile.block_size
         assert saved["redundancy_pct"] == status["best"]["redundancy_pct"]

@@ -260,6 +260,23 @@ def test_kiosk_with_reserved_taskbar_requests_native_fullscreen(browser, tmp_pat
     stop(browser)
 
 
+@pytest.mark.parametrize("button", ["startBtn", "tuneBtn", "recalibrateBtn"])
+def test_f11_does_not_request_a_second_fullscreen(browser, tmp_path, button):
+    prepare(browser, tmp_path, with_file=button == "startBtn")
+    simulate_native_fullscreen(browser)
+    browser.execute_script("""
+      Object.defineProperty(screen, 'width', {configurable:true, value:innerWidth});
+      Object.defineProperty(screen, 'height', {configurable:true, value:innerHeight});
+      Object.defineProperty(screen, 'availHeight', {configurable:true, value:innerHeight-48});
+      const media = window.matchMedia.bind(window);
+      window.matchMedia = q => q === "(display-mode: fullscreen)" ? {matches:true} : media(q);
+    """)
+    click_ready(browser, button)
+    assert browser.execute_script("return window.fullscreenRequests") == 0
+    assert not browser.execute_script("return !!document.fullscreenElement")
+    stop(browser)
+
+
 def test_already_fullscreen_skips_native_request_and_keeps_short_saved_check(browser, tmp_path):
     wait = prepare(browser, tmp_path)
     browser.execute_script("""
@@ -780,6 +797,13 @@ def test_offline_tune_1080p30_canvas_to_receiver_without_network(browser):
           blocks.dispatchEvent(new Event('change'));
         """)
         assert browser.find_element(By.ID, "profileSelect").get_attribute("value") == "hd6"
+        browser.find_element(By.CSS_SELECTOR, "#tuningCodeDetails summary").click()
+        entry.clear()
+        entry.send_keys("4-30-45-1", Keys.ENTER)
+        assert browser.find_element(By.ID, "profileSelect").get_attribute("value") == "hd1"
+        assert browser.find_element(By.ID, "bpcSelect").get_attribute("value") == "4"
+        assert browser.find_element(By.ID, "blockSizeSelect").get_attribute("value") == "1"
+        assert browser.find_element(By.ID, "fountainRedundancyInput").get_attribute("value") == "45"
         assert browser.execute_script("return window.calls") == []
     finally:
         browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)

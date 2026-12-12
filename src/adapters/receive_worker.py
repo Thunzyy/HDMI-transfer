@@ -27,7 +27,9 @@ from typing import Callable
 import cv2
 
 from hdmi_transfer.adapters.fountain_pipeline import FountainPipeline
-from hdmi_transfer.application.preflight import is_calibration_frame_valid, is_preflight_start_result
+from hdmi_transfer.application.preflight import (
+    has_calibration_tag, is_calibration_frame_valid, is_preflight_start_result,
+)
 from hdmi_transfer.adapters.calibration_store import CalibrationStore, calibration_key
 from hdmi_transfer.adapters.history_store import HistoryStore
 from hdmi_transfer.adapters.notifier import TransferNotifier
@@ -46,6 +48,8 @@ from hdmi_transfer.core.config import (
 )
 from hdmi_transfer.core.file_handling.writer import write_output
 from hdmi_transfer.core.protocols import get_protocol
+from hdmi_transfer.core.protocols.encoding import warmup_rgb444
+from hdmi_transfer.core.protocols.xor_ops import warmup as warmup_xor
 from hdmi_transfer.receiver.capture.source import CaptureSource
 
 log = logging.getLogger(__name__)
@@ -413,6 +417,9 @@ class ReceiverWorker(threading.Thread):
                     "state": "opening",
                     "message": "Opening capture device...",
                 })
+                if self._offline_tune or self._profile.bits_per_channel == 4:
+                    warmup_xor()
+                    warmup_rgb444()
                 keep_alive = self._on_cap_return is not None and len(pending_targets) == 1
                 cap = CaptureSource(
                     device,
@@ -609,7 +616,7 @@ class ReceiverWorker(threading.Thread):
         """
         selected_bpc = int(self._profile.bits_per_channel)
         probe_candidates = []
-        for bpc in [selected_bpc] + [b for b in (1, 2, 3) if b != selected_bpc]:
+        for bpc in [selected_bpc] + [b for b in (1, 2, 3, 4) if b != selected_bpc]:
             profile = replace(self._profile, bits_per_channel=bpc)
             probe_candidates.append((bpc, profile, get_protocol("sequential", profile=profile)))
         geometry_candidates = self._build_geometry_candidates(self._profile)
@@ -678,6 +685,8 @@ class ReceiverWorker(threading.Thread):
                 self._sampling = current[key]
 
                 def decode_calibration(sampled):
+                    if not has_calibration_tag(sampled, profile):
+                        return None
                     decoded = protocol.decode_frame(sampled)
                     return decoded if is_calibration_frame_valid(sampled, profile, decoded) else None
 
@@ -993,7 +1002,7 @@ class ReceiverWorker(threading.Thread):
 
     def _run_auto(self, cap: CaptureSource) -> None:
         selected_bpc = int(self._profile.bits_per_channel)
-        candidate_bpcs = [selected_bpc] + [b for b in (1, 2, 3) if b != selected_bpc]
+        candidate_bpcs = [selected_bpc] + [b for b in (1, 2, 3, 4) if b != selected_bpc]
         probe_candidates: list[tuple[int, ResolutionProfile, object, object, object]] = []
         for bpc in candidate_bpcs:
             profile = (

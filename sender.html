@@ -493,6 +493,7 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
       <option value="1">1 bpc</option>
       <option value="2">2 bpc</option>
       <option value="3">3 bpc</option>
+      <option value="4">4 bpc</option>
     </select>
   </div>
 
@@ -508,6 +509,8 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
       <option value="balanced" selected>Balanced</option>
       <option value="hd6">1080p · 6 px</option>
       <option value="hd4">1080p · 4 px</option>
+      <option value="hd2">1080p · 2 px</option>
+      <option value="hd1">1080p · 1 px</option>
       <option value="quality">Quality (4K)</option>
       <option value="custom">Custom</option>
     </select>
@@ -528,6 +531,8 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
       <div class="side-row">
         <span class="side-key">Block size <span class="help-tip" tabindex="0">?<span class="help-bubble">Smaller blocks carry more data. Use Find best settings to check which sizes your capture device can read.</span></span></span>
         <select class="side-select" id="blockSizeSelect">
+          <option value="1">1 px</option>
+          <option value="2">2 px</option>
           <option value="4">4 px</option>
           <option value="6">6 px</option>
           <option value="8" selected>8 px</option>
@@ -624,6 +629,7 @@ const SEG_DEFAULT_SEGMENT_SIZE = 33554432;
 const SEG_MAX_CHUNKS = 60000;
 const SEG_HEADER_INTERVAL_FRAMES = 60;
 const SEG_WRAP_PREFIX_LEN = 36;
+const SEG_SEEDS_11 = [207, 298, 322, 27, 101, 88, 174, 238, 119, 42, 36, 63202, 37873, 13998, 53142, 727];
 
 const SEQ_MAGIC = 0xDA7A;
 const SEQ_HEADER_PRE_CRC = 13;
@@ -649,6 +655,8 @@ const PROFILES = {
   balanced: { name: "balanced", width: 1920, height: 1080, blockSize: 8, targetFps: 60 },
   hd6: { name: "hd6", width: 1920, height: 1080, blockSize: 6, targetFps: 60 },
   hd4: { name: "hd4", width: 1920, height: 1080, blockSize: 4, targetFps: 60 },
+  hd2: { name: "hd2", width: 1920, height: 1080, blockSize: 2, targetFps: 60 },
+  hd1: { name: "hd1", width: 1920, height: 1080, blockSize: 1, targetFps: 60 },
   quality: { name: "quality", width: 3840, height: 2160, blockSize: 8, targetFps: 30 },
 };
 
@@ -985,6 +993,15 @@ function segmentsChooseIndices(seed, K) {
   return indices;
 }
 
+// The v3 receiver already accepts arbitrary seeds. Swap positions so a
+// repeat pass never reuses any of the systematic or parity droplets.
+function segmentWireSeed(k, position) {
+  if (k !== 11) return position;
+  if (position <= SEG_SEEDS_11.length) return SEG_SEEDS_11[position - 1];
+  const index = SEG_SEEDS_11.indexOf(position);
+  return index < 0 ? position : index + 1;
+}
+
 function buildSegmentedDroplet(chunks, seed, payload = new Uint8Array(chunks[0].length)) {
   // Payload offsets are not word-aligned. DataView still lets us combine
   // four bytes per XOR without changing the chunk layout on the wire.
@@ -1113,7 +1130,8 @@ function tuningPlan(payload, fps, seconds, redundancy, probe) {
   const ratio = 1 + redundancy / 100;
   const maxK = Math.ceil((SEG_DEFAULT_SEGMENT_SIZE + SEG_WRAP_PREFIX_LEN) / payload);
   const frames = fps * seconds * (1 - 1 / SEG_HEADER_INTERVAL_FRAMES);
-  const count = probe ? 1 : Math.min(8, Math.max(2, Math.ceil(frames / (ratio * maxK))));
+  // Limit each dense synthetic file to three full segments (96 MiB).
+  const count = probe ? 1 : Math.min(maxK <= 16 ? 3 : 8, Math.max(2, Math.ceil(frames / (ratio * maxK))));
   const chunks = Math.max(1, Math.min(maxK, Math.floor(frames / (ratio * count))));
   const segmentSize = Math.min(SEG_DEFAULT_SEGMENT_SIZE, chunks * payload - SEG_WRAP_PREFIX_LEN);
   return { count, segmentSize, chunks, target: Math.ceil(chunks * ratio) };
@@ -1143,7 +1161,8 @@ function tuningMeasurement(status, trial) {
       || large.last_seed < largeK || large.last_seed > 2 * largeK) return null;
   peak = Math.max(peak, large.last_seed / largeK);
   const required = (peak - 1) * 100;
-  const recommended = Math.max(15, Math.ceil((required + 10 - 1e-8) / 5) * 5);
+  // For eleven chunks send all sixteen protected frames (ceil(11 * 1.4)).
+  const recommended = Math.max(largeK === 11 ? 40 : 15, Math.ceil((required + 10 - 1e-8) / 5) * 5);
   const headers = Math.ceil(plan.target / (SEG_HEADER_INTERVAL_FRAMES - 1));
   const seconds = Math.max(elapsedMs / 1000, plan.count * (plan.target + headers) / fps,
     Number(status.duration_s) || 0);
@@ -1204,6 +1223,7 @@ function tuningMeasurement(status, trial) {
     1: [0, 255],
     2: [0, 85, 170, 255],
     3: [0, 36, 73, 109, 146, 182, 219, 255],
+    4: Array.from({ length: 16 }, (_, i) => i * 17),
   };
 
   const config = {
@@ -1279,9 +1299,24 @@ function tuningMeasurement(status, trial) {
     for (let j = 0; j < 8; j++) c = (c & 1) ? ((c >>> 1) ^ 0xEDB88320) : (c >>> 1);
     CRC32_TABLE[i] = c >>> 0;
   }
+  // Slicing by eight removes the byte-at-a-time dependency on dense frames.
+  const crcLanes = [CRC32_TABLE];
+  for (let n = 1; n < 8; n++) {
+    crcLanes.push(crcLanes[n - 1].map(c => CRC32_TABLE[c & 255] ^ (c >>> 8)));
+  }
   function crc32(bytes, previous = 0) {
     let crc = previous ^ 0xFFFFFFFF;
-    for (let i = 0; i < bytes.length; i++) crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+    let i = 0;
+    if (bytes.length >= 64 && bytes instanceof Uint8Array) {
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+      const [t0, t1, t2, t3, t4, t5, t6, t7] = crcLanes;
+      for (; i + 8 <= bytes.length; i += 8) {
+        const a = crc ^ view.getUint32(i, true), b = view.getUint32(i + 4, true);
+        crc = t7[a & 255] ^ t6[(a >>> 8) & 255] ^ t5[(a >>> 16) & 255] ^ t4[a >>> 24]
+            ^ t3[b & 255] ^ t2[(b >>> 8) & 255] ^ t1[(b >>> 16) & 255] ^ t0[b >>> 24];
+      }
+    }
+    for (; i < bytes.length; i++) crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
     return (crc ^ 0xFFFFFFFF) >>> 0;
   }
   async function computeSHA256(uint8Array) {
@@ -1541,7 +1576,7 @@ function tuningMeasurement(status, trial) {
       if (d.defaultMode === "fountain" || d.defaultMode === "sequential") {
         config.protocol = d.defaultMode;
       }
-      if (d.defaultBpc && [1, 2, 3].includes(Number(d.defaultBpc))) {
+      if (d.defaultBpc && [1, 2, 3, 4].includes(Number(d.defaultBpc))) {
         config.bpc = Number(d.defaultBpc);
       }
       if (d.defaultProfile && PROFILES[d.defaultProfile]) {
@@ -1564,7 +1599,7 @@ function tuningMeasurement(status, trial) {
       const d = JSON.parse(raw);
       const isLegacySettings = Number(d.settingsVersion || 0) < 2;
       if (d.protocol) config.protocol = d.protocol;
-      if (d.bpc && [1,2,3].includes(d.bpc)) config.bpc = d.bpc;
+      if (d.bpc && [1,2,3,4].includes(d.bpc)) config.bpc = d.bpc;
       if (d.profileName && PROFILES[d.profileName]) {
         const p = PROFILES[d.profileName];
         Object.assign(config, { profileName: d.profileName, width: p.width, height: p.height, blockSize: p.blockSize, targetFps: p.targetFps });
@@ -1604,7 +1639,7 @@ function tuningMeasurement(status, trial) {
     }
 
     const bpc = Number(params.get("bpc"));
-    if ([1, 2, 3].includes(bpc)) config.bpc = bpc;
+    if ([1, 2, 3, 4].includes(bpc)) config.bpc = bpc;
 
     const profileName = params.get("profile");
     if (profileName && PROFILES[profileName]) {
@@ -1769,7 +1804,7 @@ function tuningMeasurement(status, trial) {
   function updateChips() {
     const fps = getEffectiveFps();
     const kbps = getDisplayedThroughputKbps().toFixed(1);
-    const names = { speed: "Speed", balanced: "Balanced", hd6: "1080p · 6 px", hd4: "1080p · 4 px", quality: "Quality", custom: "Custom" };
+    const names = { speed: "Speed", balanced: "Balanced", hd6: "1080p · 6 px", hd4: "1080p · 4 px", hd2: "1080p · 2 px", hd1: "1080p · 1 px", quality: "Quality", custom: "Custom" };
     const protoNames = { fountain: "Fountain", sequential: "Sequential" };
     document.getElementById("chipProtocol").textContent = protoNames[config.protocol] || config.protocol;
     chipProfile.textContent = names[config.profileName] || config.profileName;
@@ -1928,7 +1963,7 @@ function tuningMeasurement(status, trial) {
         // Checked before "active": a calibrate-only receiver stops right after success.
         if (status.preflight_state === "ok" && state.preflightFrames >= 3) {
           const negotiated = Number(status.transfer_bpc);
-          if ([1, 2, 3].includes(negotiated)) return { ok: true, transferBpc: negotiated };
+          if ([1, 2, 3, 4].includes(negotiated)) return { ok: true, transferBpc: negotiated };
         }
         // A receiver that finished this very transfer when it started (every
         // segment was already on disk) has ended: that is a success.
@@ -1964,7 +1999,7 @@ function tuningMeasurement(status, trial) {
   }
 
   function applyNegotiatedTransferBpc(transferBpc) {
-    if (![1, 2, 3].includes(transferBpc) || transferBpc === config.bpc) {
+    if (![1, 2, 3, 4].includes(transferBpc) || transferBpc === config.bpc) {
       return;
     }
     config.bpc = transferBpc;
@@ -2148,6 +2183,41 @@ function tuningMeasurement(status, trial) {
   }
 
   // ── Encoding ───────────────────────────
+  // Two RGB444 pixels fit in three bytes. Expand nibbles directly into
+  // canvas colours without a 6 MiB intermediate buffer at 1 px.
+  const rgb444 = Uint32Array.from({ length: 4096 }, (_, rgb) =>
+    0xff000000 | ((rgb & 15) * 17 << 16) | (((rgb >> 4) & 15) * 17 << 8) | ((rgb >> 8) * 17));
+
+  function drawBytes(bytes, bpc) {
+    if (bpc !== 4 || config.cols % 2 !== 0) {
+      bytesToValues(bytes, bpc);
+      drawValues(state.vals, bpc);
+      return;
+    }
+    const block = config.blockSize, width = config.width;
+    let pos = 0;
+    for (let row = 0; row < config.rows; row++) {
+      const start = row * block * width;
+      for (let dst = start; dst < start + width; dst += 2 * block) {
+        const a = bytes[pos++], b = bytes[pos++], c = bytes[pos++];
+        const left = rgb444[(a << 4) | (b >> 4)];
+        const right = rgb444[((b & 15) << 8) | c];
+        if (block === 1) {
+          buf[dst] = left;
+          buf[dst + 1] = right;
+        } else if (block === 2) {
+          buf[dst] = buf[dst + 1] = left;
+          buf[dst + 2] = buf[dst + 3] = right;
+        } else {
+          buf.fill(left, dst, dst + block);
+          buf.fill(right, dst + block, Math.min(dst + 2 * block, start + width));
+        }
+      }
+      for (let y = 1; y < block; y++) buf.copyWithin(start + y * width, start, start + width);
+    }
+    ctx.putImageData(imageData, 0, 0);
+  }
+
   function bytesToValues(bytes, bpc = config.bpc) {
     let p = 0;
     if (bpc === 1) {
@@ -2216,7 +2286,7 @@ function tuningMeasurement(status, trial) {
     crcData.set(frameBytes.subarray(0, FOUNTAIN_HEADER_PRE_CRC));
     crcData.set(payload, FOUNTAIN_HEADER_PRE_CRC);
     view.setUint32(FOUNTAIN_HEADER_PRE_CRC, crc32(crcData), false);
-    bytesToValues(frameBytes, config.bpc); drawValues(state.vals, config.bpc);
+    drawBytes(frameBytes, config.bpc);
     state.seed = (state.seed + 1) >>> 0; if (state.seed === 0) state.seed = 1;
   }
 
@@ -2246,14 +2316,14 @@ function tuningMeasurement(status, trial) {
         state.seqPhase = "start"; state.seqRepeat = 0;
       }
     }
-    bytesToValues(frameBytes, config.bpc); drawValues(state.vals, config.bpc);
+    drawBytes(frameBytes, config.bpc);
   }
 
   function renderPreflightFrame() {
     if (!state.preflightPayload) return;
     const preflightBpc = Math.max(
       PREFLIGHT_BITS_PER_CHANNEL,
-      Math.min(3, state.preflightRenderBpc | 0),
+      Math.min(4, state.preflightRenderBpc | 0),
     );
     const preflightBytesPerFrame = bytesPerFrameForBpc(preflightBpc);
     if (!state.preflightPayloads[preflightBpc]) {
@@ -2275,8 +2345,7 @@ function tuningMeasurement(status, trial) {
       frameBytes,
       SEQ_HEADER_LEN + payload.length,
     );
-    bytesToValues(frameBytes, preflightBpc);
-    drawValues(state.vals, preflightBpc);
+    drawBytes(frameBytes, preflightBpc);
   }
 
   // ── Segmented (v3) sending ─────────────
@@ -2520,7 +2589,7 @@ function tuningMeasurement(status, trial) {
   function renderSegmentedFrame() {
     const leading = !state.segLinked && state.segQueue[0] > 0 && state.frame < RESUME_LEAD_FRAMES;
     if (leading || state.segHeaderOnly) {
-      bytesToValues(segmentHeaderFrame(), config.bpc); drawValues(state.vals, config.bpc);
+      drawBytes(segmentHeaderFrame(), config.bpc);
       return true;
     }
     let seg = state.seg;
@@ -2535,15 +2604,16 @@ function tuningMeasurement(status, trial) {
       frameBytes = segmentHeaderFrame();
     } else {
       droplet = true;
+      const seed = segmentWireSeed(seg.K, seg.seed);
       frameBytes = buildSegmentedDataFrame(config.bytesPerFrame, {
         transferId: t.id, segmentIndex: seg.index, segmentCount: t.segmentCount,
-        segmentSize: t.segmentSize, seed: seg.seed, K: seg.K,
-      }, buildSegmentedDroplet(seg.chunks, seg.seed, seg.payload), seg.frame);
+        segmentSize: t.segmentSize, seed, K: seg.K,
+      }, buildSegmentedDroplet(seg.chunks, seed, seg.payload), seg.frame);
       seg.seed = ((seg.seed + 1) >>> 0) || 1;
       seg.sent += 1;
     }
     seg.pos += 1;
-    bytesToValues(frameBytes, config.bpc); drawValues(state.vals, config.bpc);
+    drawBytes(frameBytes, config.bpc);
     if (droplet && seg.sent === seg.target) onSegmentTargetReached(seg);
     return true;
   }
@@ -2675,10 +2745,11 @@ function tuningMeasurement(status, trial) {
   // ── Start / Stop ───────────────────────
   function hasFullscreenViewport() {
     if (document.fullscreenElement) return true;
-    // A kiosk viewport can fill the monitor behind the Windows taskbar.
-    // Ask for native fullscreen whenever the OS reserves any screen area.
+    // F11 is browser fullscreen, so document.fullscreenElement stays null.
+    // A second DOM request would bring back the file:// exit notification.
     const { width, height, availWidth, availHeight } = window.screen;
-    return width > 0 && height > 0 && availWidth === width && availHeight === height
+    const browserFullscreen = window.matchMedia("(display-mode: fullscreen)").matches;
+    return width > 0 && height > 0 && (browserFullscreen || (availWidth === width && availHeight === height))
       && Math.abs(window.innerWidth - width) <= 2
       && Math.abs(window.innerHeight - height) <= 2;
   }
@@ -3382,7 +3453,7 @@ function tuningMeasurement(status, trial) {
   function matchGridProfile() {
     // Keep the receiver's preset and the advanced block control in sync.
     const name = config.width === 1920 && config.height === 1080
-      ? ({ 4: "hd4", 6: "hd6", 8: "balanced" })[config.blockSize] : null;
+      ? ({ 1: "hd1", 2: "hd2", 4: "hd4", 6: "hd6", 8: "balanced" })[config.blockSize] : null;
     profileSelect.value = config.profileName = name || "custom";
     if (name) config.targetFps = PROFILES[name].targetFps;
     applyConfig();
@@ -3657,7 +3728,7 @@ function tuningMeasurement(status, trial) {
     const width = Math.round(window.screen.width * window.devicePixelRatio);
     const height = Math.round(window.screen.height * window.devicePixelRatio);
     const hd = width >= 1920 && height >= 1080 && top >= 30;
-    const profile = ["hd4", "hd6"].includes(config.profileName) ? "balanced" : config.profileName;
+    const profile = ["hd1", "hd2", "hd4", "hd6"].includes(config.profileName) ? "balanced" : config.profileName;
     const candidates = [];
     function add(bpc, fps, name = profile) {
       const { width, height, blockSize } = PROFILES[name];
@@ -3665,6 +3736,21 @@ function tuningMeasurement(status, trial) {
       candidates.push({ bpc, fps, profile: name, block_size: blockSize, ceilingKbps: bytes * fps / 1024 });
     }
     const density = hd && profile === "balanced";
+    if (density && (config.bpc === 4 || ["hd1", "hd2"].includes(config.profileName))) {
+      // Opt in to pixel-accurate trials while retaining a robust fallback.
+      for (const fps of top >= 50 ? [top, Math.floor(top / 2)] : [top]) {
+        add(4, fps, "hd1");
+        add(4, fps, "hd2");
+        add(3, fps, "hd4");
+        add(2, fps);
+      }
+      add(4, top, "hd4");
+      if (top < 50) {
+        add(4, top, "hd6");
+        add(2, top, "hd4");
+      }
+      return candidates.sort((a, b) => b.ceilingKbps - a.ceilingKbps);
+    }
     if (density) {
       add(3, top, "hd4");
       add(2, top, "hd4");
@@ -3861,7 +3947,7 @@ function tuningMeasurement(status, trial) {
     const candidates = tuningCandidates();
     const count = candidates.length;
     const originalBlock = config.blockSize;
-    const controlBlock = ["hd4", "hd6"].includes(config.profileName) ? 8 : originalBlock;
+    const controlBlock = ["hd1", "hd2", "hd4", "hd6"].includes(config.profileName) ? 8 : originalBlock;
     function setSweepGrid(block) {
       if (block === config.blockSize) return;
       config.blockSize = block;
@@ -3880,10 +3966,7 @@ function tuningMeasurement(status, trial) {
       } while (now - last < 950 / fps);
       last = now;
     }
-    const show = (raw, bpc) => {
-      bytesToValues(raw, bpc);
-      drawValues(state.vals, bpc);
-    };
+    const show = drawBytes;
     async function marker(header, index, info) {
       setSweepGrid(controlBlock);
       const name = JSON.stringify({ run, index, count, ...info });
@@ -3929,13 +4012,14 @@ function tuningMeasurement(status, trial) {
           if (part + 1 < plan.count) read = readWrappedSegment(stream, transfer, part + 1);
           const { K, chunks } = segmentChunks(wrapped, payload);
           const meta = { ...header, segmentIndex: part, K, seed: 1 };
-          for (let pos = 0; meta.seed <= plan.target; pos++) {
+          let position = 1;
+          for (let pos = 0; position <= plan.target; pos++) {
             await tick(fps);
             if (pos % SEG_HEADER_INTERVAL_FRAMES === 0) show(signature, bpc);
             else {
+              meta.seed = segmentWireSeed(K, position++);
               const data = buildSegmentedDroplet(chunks, meta.seed, scratch);
               show(buildSegmentedDataFrame(frameSize, meta, data, frame, TUNE_DATA), bpc);
-              meta.seed++;
             }
           }
         }
@@ -3985,9 +4069,9 @@ function tuningMeasurement(status, trial) {
   codeForm.addEventListener("submit", (event) => {
     event.preventDefault();
     if (state.tuning || state.running || runtimeOptions.senderPc) return;
-    const match = /^([123])-(\d{1,3})-(\d{1,2})(?:-([468]))?$/.exec(codeInput.value.trim());
+    const match = /^([1234])-(\d{1,3})-(\d{1,2})(?:-([12468]))?$/.exec(codeInput.value.trim());
     const block = Number(match?.[4] || 8);
-    const useBalanced = match?.[4] || ["hd4", "hd6"].includes(config.profileName);
+    const useBalanced = match?.[4] || ["hd1", "hd2", "hd4", "hd6"].includes(config.profileName);
     const profile = block !== 8 ? `hd${block}` : (useBalanced ? "balanced" : config.profileName);
     if (!match || +match[2] < 1 || +match[2] > topTuningFps(profile) || +match[3] < 15 || +match[3] > 65) {
       offlineStatus.textContent = "Check the code and display refresh rate.";

@@ -5,9 +5,19 @@ import hashlib
 from dataclasses import dataclass
 
 from hdmi_transfer.core.protocols.fountain import FountainDecoder
+from hdmi_transfer.domain.protocol_manifest import SEG_SEEDS_11
 from hdmi_transfer.core.protocols.segmented import (
     DEFAULT_SEGMENT_SIZE, SegmentedFrame, TransferHeader, segment_k,
 )
+
+
+# The same permutation maps a wire seed back to its one-based position.
+_SEED_SWAP = {i: seed for i, seed in enumerate(SEG_SEEDS_11, 1)}
+_SEED_SWAP.update({seed: i for i, seed in enumerate(SEG_SEEDS_11, 1)})
+
+
+def trial_seed(k: int, value: int) -> int:
+    return _SEED_SWAP.get(value, value) if k == 11 else value
 
 
 @dataclass(frozen=True)
@@ -45,11 +55,12 @@ class TrialSegments:
             return False
         d = frame.data
         if d and d.segment_index >= len(self.samples):
-            if d.segment_index >= d.segment_count or not 1 <= d.seed <= 20000:
+            position = trial_seed(d.k, d.seed)
+            if d.segment_index >= d.segment_count or not 1 <= position <= 20000:
                 return False
             self._payload_size = len(frame.payload)
             self._chunks[d.segment_index] = d.k
-            self._seeds.setdefault(d.segment_index, set()).add(d.seed)
+            self._seeds.setdefault(d.segment_index, set()).add(position)
         return True
 
     def open(self, header: TransferHeader) -> TrialSegments:
@@ -102,7 +113,7 @@ class TrialSegments:
         period = max(self._worst)
         for seed in range(1, 2 * chunks + 1):
             if (seed - 1) % period + 1 in self._worst:
-                decoder.add_droplet(seed, b"\x00")
+                decoder.add_droplet(trial_seed(chunks, seed), b"\x00")
                 if decoder.is_complete():
                     return {"chunks": chunks, "last_seed": seed}
         return None

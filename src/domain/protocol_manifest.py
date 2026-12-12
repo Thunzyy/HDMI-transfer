@@ -17,6 +17,13 @@ from hdmi_transfer.domain.models import (
     SEQUENTIAL_HEADER_SIZE,
 )
 
+# A full 32 MiB segment at 1080p, 1 px, 4 bpc has 11 chunks. These
+# ordinary LT seeds encode the eleven unit vectors, the four Hamming
+# parity equations and overall parity. No change to the frame format.
+# Each value is >16 and unique so swapping with 1..16 is reversible.
+SEG_SEEDS_11 = (207, 298, 322, 27, 101, 88, 174, 238, 119, 42, 36,
+                63202, 37873, 13998, 53142, 727)
+
 SEQ_HEADER_FMT = ">HBIIH"
 SEQ_HEADER_PRE_CRC = struct.calcsize(SEQ_HEADER_FMT)
 SEQ_CRC_SIZE = 4
@@ -37,6 +44,8 @@ def get_protocol_manifest() -> ProtocolManifest:
         "balanced": ResolutionProfile("balanced", 1920, 1080, 8, 60),
         "hd6": ResolutionProfile("hd6", 1920, 1080, 6, 60),
         "hd4": ResolutionProfile("hd4", 1920, 1080, 4, 60),
+        "hd2": ResolutionProfile("hd2", 1920, 1080, 2, 60),
+        "hd1": ResolutionProfile("hd1", 1920, 1080, 1, 60),
         "quality": ResolutionProfile("quality", 3840, 2160, 8, 30),
     }
 

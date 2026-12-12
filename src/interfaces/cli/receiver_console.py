@@ -285,7 +285,7 @@ def _action_settings() -> None:
 
     elif action == "Change encoding":
         picked = inquirer.select(
-            message="Bits per colour channel:", choices=[1, 2, 3],
+            message="Bits per colour channel:", choices=[1, 2, 3, 4],
             default=int(cfg.get("bpc", DEFAULT_BITS_PER_CHANNEL)),
         ).execute()
         settings.set_value("receiver", "bpc", picked)

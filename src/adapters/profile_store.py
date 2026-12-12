@@ -59,7 +59,7 @@ _DEFAULTS = {"device_name": None, "device_index": None, "profile": "balanced",
              "mode": "fountain", "bpc": 2, "preview_quality": 45,
              "redundancy_pct": 50, "fps": None, "tuned_at": None, "tuned_kbps": None, "tuning_json": None}
 _MODES = ("fountain", "sequential", "auto")
-_BPC = (1, 2, 3)
+_BPC = (1, 2, 3, 4)
 _PREVIEW_QUALITIES = (45, 60, 75, 90)
 _LOCK = threading.Lock()
 
@@ -94,7 +94,7 @@ def _validated(data: dict) -> dict:
         raise ProfileError(f"Unknown mode: {data['mode']}")
     bpc = _int(data["bpc"], "encoding")
     if bpc not in _BPC:
-        raise ProfileError("Encoding must be 1, 2 or 3 bpc")
+        raise ProfileError("Encoding must be 1, 2, 3 or 4 bpc")
     preview = _int(data["preview_quality"], "preview quality")
     if preview not in _PREVIEW_QUALITIES:
         raise ProfileError("Unknown preview quality")

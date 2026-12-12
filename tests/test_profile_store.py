@@ -35,7 +35,7 @@ def test_name_is_required_and_unique(store):
 
 
 @pytest.mark.parametrize("field, value", [
-    ("profile", "x"), ("mode", "fast"), ("bpc", 4), ("preview_quality", 50),
+    ("profile", "x"), ("mode", "fast"), ("bpc", 5), ("preview_quality", 50),
 ])
 def test_invalid_values_rejected(store, field, value):
     with pytest.raises(ProfileError):

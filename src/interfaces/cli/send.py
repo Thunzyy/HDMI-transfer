@@ -65,10 +65,10 @@ def _build_parser() -> argparse.ArgumentParser:
         "--profile",
         choices=list(PROFILES.keys()),
         default=DEFAULT_PROFILE_NAME,
-        help="Resolution profile: speed (1080p@240fps), balanced, hd6, hd4 (1080p@60fps), quality (4K@30fps)",
+        help="Resolution profile: speed (1080p@240fps), balanced, hd6, hd4, hd2, hd1 (1080p@60fps), quality (4K@30fps)",
     )
     parser.add_argument(
-        "--bpc", type=int, choices=[1, 2, 3], default=DEFAULT_BITS_PER_CHANNEL,
+        "--bpc", type=int, choices=[1, 2, 3, 4], default=DEFAULT_BITS_PER_CHANNEL,
         help="Bits per color channel (default: 2; must match the receiver)",
     )
     calibration = parser.add_mutually_exclusive_group()
