@@ -156,11 +156,13 @@ The receiver takes the larger requirement from the replay and the measured
 segments, adds ten percentage points, rounds up to a multiple of five and
 sets a minimum of 15%. When a full segment has eleven chunks, the minimum
 is 40%. This schedules eleven source frames and five parity frames,
-enough to recover any three missing frames from that group. The sender
-can still use a lower manual value. A pass requiring more than 65% is
-rejected. Ranking
-uses estimated useful speed at the recommended redundancy. The measured
-speed includes the full 65% budget, headers and the redundant tail.
+enough to recover any three missing frames from that group. For 44 chunks,
+25% schedules 44 source frames and eleven parity frames with the same
+three-frame guarantee. The sender can still use a lower manual value.
+A pass requiring more than 65% is rejected. Ranking uses estimated useful
+speed at the recommended redundancy. The measured speed includes the
+full 65% budget and any separate header frames. At 4 bpc or on the 1 and
+2 px grids each data frame carries its own transfer header.
 The default manual setting remains 50%. Trial data stays out of the
 output directory and history.
 

@@ -110,14 +110,28 @@ a segment needs at most 60 000 chunks). Each segment is wrapped as
 Fountain code with `K = ceil(len(wrapped) / payload_size)`. A segment is
 accepted only when its SHA-256 matches.
 
-**Frames.** Two kinds, both ending their header with a CRC32 (zlib):
-- data (kind 1): magic, kind, `transfer_id` u64, segment index, segment count,
-  segment size, seed, K, CRC32, then one droplet (33-byte header);
-- header (kind 2): magic, kind, `transfer_id`, total size, manifest size,
-  segment size, segment count, name, CRC32.
+**Frames.** The receiver accepts three frame kinds.
 
-The sender emits one header frame first in each segment and then every 60 frames.
-The header frame is how the receiver learns the geometry without a handshake.
+- Kind 1 carries the magic, kind, `transfer_id` u64, segment index, segment count,
+  segment size, seed, K, CRC32 and one droplet (33-byte header).
+- Kind 2 carries the magic, kind, `transfer_id`, total size, manifest size,
+  segment size, segment count, name length, UTF-8 name and CRC32.
+- Kind 3 combines the fixed fields of kind 2 through the name length with the
+  segment index u32, seed u32, K u16, UTF-8 name, CRC32 and one droplet.
+  Its prefix takes 47 bytes plus the name. The CRC covers the entire frame
+  except the CRC field. Every droplet can start a reception.
+
+At 4 bpc or on the 1 and 2 px grids, matched browser and receiver builds
+use kind 3. Other grids retain a kind 2 header at each segment boundary
+and every 60 frames. Manual resume keeps its twelve header frames. The
+sender fills unused header space with a reproducible full-range pattern
+to avoid black flashes and preserve the receiver’s range calibration.
+
+At 1080p and 4 bpc a full segment has 11 chunks on the 1 px grid and
+44 on the 2 px grid. A reversible permutation of LT seeds sends each
+source chunk once, followed by parity equations. The first 16 or 55
+frames respectively recover any three erasures. Other seeds remain
+available for later passes.
 
 **Identity.** `transfer_id` is the first 8 bytes of
 `SHA-256(manifest bytes + SHA-256 of segment 0)`, shown as 16 lowercase hex
@@ -176,11 +190,13 @@ final location: on Windows, deep folders need `LongPathsEnabled`.
   nothing missing gets header frames until the receiver reports `complete`
   (or 5 minutes pass). The sender stops on an `error` status for its
   `transfer_id` unless `retrying` is true, and on `already_received`.
-- Offline mode: the sender has no feedback channel. Each segment gets
-  `ceil(K x redundancy)` droplets, and after the last segment the
-  sender loops from its start segment. Pass `p` of a segment starts at seed
-  `p x target + 1` (pass 0 at seed 1), so every pass sends new droplets. The
-  receiver keeps up to 8 unfinished segment decoders, least recently used
+- In offline mode, a full pass sends `ceil(K × (1 + percentage / 100))`
+  droplets per segment. Multi-segment kind 3 transfers alternate full
+  passes and short repair passes over the selected suffix. A repair pass
+  sends `max(4, ceil(K / 10))` fresh droplets per segment, capped at its
+  full budget. No receiver feedback is required. The next full pass lets
+  late receivers and evicted decoders start again with new equations.
+  The receiver keeps up to 8 unfinished segment decoders, least recently used
   evicted first, so the passes add up (worst case about 8 x segment size of
   memory). The user sets **Start at segment** from the receiver's "resume at
   segment N". The receiver ignores segments it already has.
