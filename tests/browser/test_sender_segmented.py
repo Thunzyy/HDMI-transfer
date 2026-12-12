@@ -157,6 +157,49 @@ def test_folder_in_fountain_mode_is_not_zipped(browser, tmp_path):
     }
 
 
+@pytest.mark.parametrize("depth", [2, 4, 8])
+def test_offline_targeted_interleaved_repair(browser, depth):
+    wait = open_sender(browser, "&profile=hd2&bpc=4&segmentSize=2097152")
+    browser.execute_script("""
+        for (const [id, value] of [["codecSelect", "zones"], ["interleave", arguments[0]]]) {
+          const el = document.getElementById(id);
+          el.value = value;
+          el.dispatchEvent(new Event("change"));
+        }
+    """, depth)
+    info = drop_fake_file(browser, wait, 24 << 20)
+    prefix = info["transfer"]["hex"][:6]
+    field = browser.find_element(By.ID, "startSegment")
+    field.clear()
+    field.send_keys(f"R{prefix}:2,5-12")
+    assert text(browser, "startBtn") == "Repair transfer"
+    browser.execute_script("""
+        window.rows = [];
+        const proto = CanvasRenderingContext2D.prototype, put = proto.putImageData;
+        proto.putImageData = function(...args) {
+          const {seg} = window.__senderDebug();
+          if (seg?.sent && this.canvas.id === "canvas") window.rows.push([seg.index, seg.pass, seg.sent]);
+          return put.apply(this, args);
+        };
+        window.fetch = () => { throw Error("offline"); };
+    """)
+    browser.find_element(By.ID, "startBtn").click()
+    wait.until(lambda d: label(d) == "Receiver ready? Press Enter")
+    browser.find_element(By.TAG_NAME, "body").send_keys(Keys.ENTER)
+    try:
+        wait.until(lambda d: d.execute_script("return window.rows.some(row => row[1] === 2)"))
+        actual = debug(browser)
+        rows = browser.execute_script("return window.rows")
+        wanted = [1, *range(4, 12)]
+        assert actual["segQueue"] == wanted and actual["interleave"] == depth
+        assert [i for i, _, _ in rows[:depth]] == wanted[:depth]
+        assert {i for i, _, _ in rows} == set(wanted)
+        for i in wanted:
+            assert [n for j, p, n in rows if i == j and p == 1] == [1, 2]
+    finally:
+        stop(browser)
+
+
 def test_start_segment_field_offline(browser):
     wait = open_sender(browser)
     drop_fake_file(browser, wait, 9 * GIB)

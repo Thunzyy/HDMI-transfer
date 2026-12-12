@@ -175,6 +175,40 @@ def _run_node_snippet(body: str, *, extra: str = ""):
     return json.loads(result.stdout)
 
 
+def test_targeted_repair_codes_validate_transfer_and_preserve_missing_ranges():
+    from hdmi_transfer.application.segmented_receive import repair_code
+
+    tid = 0x1234ABCDEF567890
+    code = repair_code(tid, 12, frozenset({0, 2, 3, 7, 8, 10}), 1)
+    assert code == "R1234ab:2,5-7,10,12"
+    assert repair_code(tid, 12, frozenset(range(10)), 10) is None
+    assert repair_code(tid, 12, frozenset(range(12)), None) is None
+    assert repair_code(tid, 5000, frozenset({1}), 0) is None
+    values = [code, "4", "0", "13", "Rabcdef:2", "R1234ab:3,2", "R1234ab:1-3,3",
+              "R1234ab:1-13", "R1234ab:2,5-", "R1234ab:0", "R1234ab:3-1"]
+    result = _run_node_snippet(
+        (SENDER / "segmented_sender.js").read_text(encoding="utf-8")
+        + "const values = " + json.dumps(values) + ";"
+        + 'console.log(JSON.stringify(values.map(x => offlineSelection(x, {hex:"1234abcdef567890",segmentCount:12}))));'
+    )
+    assert result[:2] == [{"indices": [1, 4, 5, 6, 9, 11]}, {"start": 4}]
+    assert not any(result[2:])
+
+
+def test_interleaving_staggers_parity_and_never_starves_a_short_last_segment():
+    rows = _run_node_snippet((SENDER / "segmented_sender.js").read_text(encoding="utf-8") + """
+      const group = [9, 9, 1].map(K => ({K, pass: 0, sent: 0, target: Math.ceil(K * 1.25)}));
+      const rows = [];
+      for (let lane = 0; lane >= 0; lane = nextLane(group, lane)) {
+        rows.push(lane);
+        group[lane].sent++;
+        if (rows.length > 26) throw Error("non-terminating group");
+      }
+      console.log(JSON.stringify(rows));
+    """)
+    assert rows == [0] * 8 + [1] * 8 + [2] + [0] * 4 + [1] * 4 + [2]
+
+
 def test_worker_frames_match_synchronous_encoder_on_full_and_repair_passes():
     assert _run_node_snippet((SENDER / "segmented_sender.js").read_text(encoding="utf-8") + """
       const name = "vidéo.bin", payload = 511, frameSize = payload + inlinePrefixSize(name);
@@ -525,6 +559,65 @@ def test_rs_browser_wasm_and_js_recover_missing_rows(codec):
         decoder.add_droplet(frame.data.seed, frame.payload, frame.data.zones)
     assert decoder.is_complete()
     assert verified_segment_view(decoder.get_file_data()) == bytes(i * 19 % 256 for i in range(11 * 519 - 63))
+
+
+@pytest.mark.parametrize("depth", [2, 4, 8])
+def test_interleaved_rs_repair_roundtrip_to_disk(tmp_path, depth):
+    from hdmi_transfer.adapters.segment_store import SegmentStore
+    from hdmi_transfer.application.segmented_receive import SegmentedReceive
+    from hdmi_transfer.core.protocols.segmented import (
+        DATA_HEADER_SIZE,
+        parse_frame_bytes,
+    )
+
+    width = 512
+    segment_size = 9 * width - 36
+    payload = bytes((n * 17 + 3) % 256 for n in range(segment_size * depth - 100))
+    manifest = encode_manifest([ManifestEntry("dense.bin", "file", len(payload), 1700000000000)])
+    stream = manifest + payload
+    source = "\n".join((SENDER / f).read_text(encoding="utf-8") for f in (
+        "wasm.generated.js", "rs.js", "segmented_sender.js",
+    ))
+    setup = json.dumps([stream.hex(), len(manifest), segment_size, depth, width])
+    frames = _run_node_snippet("const [hex,manifestSize,segmentSize,depth,width]=" + setup + ";\n" + """
+      const name = "dense.bin", codec = "zones", blob = new Blob([Buffer.from(hex,"hex")]);
+      const frameSize = width + inlinePrefixSize(name, codec);
+      const header = { name, transferId: 0xabcdef0000000031n, segmentSize, totalSize: blob.size,
+                       manifestSize, segmentCount: depth };
+      const result = [];
+      for (const pass of [0,1]) {
+        const {target, seed} = offlinePassPlan(9,12,pass,true,true,depth);
+        const group = Array.from({length:depth}, (_, index) => ({index, sent:0, K:9, pass, target}));
+        for (const lane of group) {
+          const index = lane.index;
+          lane.frames = await prepareInlineFrames({
+            blob: blob.slice(index*segmentSize,(index+1)*segmentSize), header, index,
+            frameSize, target, seed, codec
+          });
+        }
+        for (let lane=0; lane>=0; lane=nextLane(group,lane)) {
+          const part = group[lane], bytes = part.frames[part.sent++];
+          if (pass === 0 && lane === 0 && part.sent <= 5) continue;
+          result.push(Buffer.from(bytes).toString("hex"));
+        }
+      }
+      console.log(JSON.stringify(result));
+    """, extra=source)
+    receiver = SegmentedReceive(SegmentStore(tmp_path), progress_due=lambda _: True)
+    events = []
+    try:
+        for encoded in frames:
+            raw = bytes.fromhex(encoded)
+            frame = parse_frame_bytes(raw, len(raw) - DATA_HEADER_SIZE)
+            events.extend(receiver.feed(frame))
+            if events and events[-1].kind == "complete":
+                break
+    finally:
+        receiver.close()
+    assert any(e.data.get("repair_code") == "Rabcdef:1" for e in events)
+    assert events[-1].kind == "complete"
+    assert events[-1].data["sha256"] == hashlib.sha256(payload).hexdigest()
+    assert (tmp_path / "dense.bin").read_bytes() == payload
 
 
 def test_mixed_14_bit_sender_roundtrips_with_5_bpc_receiver():

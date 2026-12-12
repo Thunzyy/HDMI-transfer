@@ -53,13 +53,15 @@ class TrialSegments:
         self._payload_size = 0
         self._rs = False
         self.aligned = False
+        self.paired = False
+        self._second: bytes | None = None
 
     def observe(self, frame: SegmentedFrame) -> bool:
         meta = frame.data or frame.header
         if not meta or meta.transfer_id != self.transfer_id or not 1 <= meta.segment_count <= 8:
             return False
         d = frame.data
-        if d and d.segment_index >= len(self.samples):
+        if d and d.segment_index not in self.done:
             self._rs = d.rs
             position = d.seed if d.rs else trial_seed(d.k, d.seed)
             if d.segment_index >= d.segment_count or not 1 <= position <= 20000:
@@ -81,9 +83,14 @@ class TrialSegments:
 
     @property
     def done(self) -> frozenset[int]:
-        return frozenset(range(len(self.samples)))
+        complete = frozenset(range(len(self.samples)))
+        return complete if self._second is None else complete | {1}
 
     def write_segment(self, index: int, content: bytes | memoryview) -> None:
+        if self.paired and index == 1 and not self.samples:
+            # At most one verified segment waits for the file prefix.
+            self._second = bytes(content)
+            return
         if index != len(self.samples):
             raise ValueError("Missing segment during tuning")
         seeds = self._seeds.pop(index)
@@ -96,6 +103,9 @@ class TrialSegments:
         payload = memoryview(content)[offset:]
         self._digest.update(payload)
         self._size += len(payload)
+        if self._second is not None:
+            second, self._second = self._second, None
+            self.write_segment(1, second)
 
     def is_complete(self) -> bool:
         return len(self.samples) == self.header.segment_count

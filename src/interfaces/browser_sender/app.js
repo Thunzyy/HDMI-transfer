@@ -299,6 +299,7 @@
   const resolutionSelect = document.getElementById("resolutionSelect");
   const rgb545 = document.getElementById("rgb545");
   const gpuRender = document.getElementById("gpuRender");
+  const interleave = document.getElementById("interleave");
   const alignSegments = document.getElementById("alignSegments");
   const codecSelect = document.getElementById("codecSelect");
   const blockSizeSelect = document.getElementById("blockSizeSelect");
@@ -397,7 +398,7 @@
     selection: null, loadToken: 0,
     stream: null, transfer: null,
     segmented: false, // the current run sends v3 frames
-    segQueue: [], segPos: 0,
+    segQueue: [], segPos: 0, depth: 1, group: null, pendingGroup: null,
     seg: null, // { index, K, chunks, sent, target, pos, seed, pass, payloadSize, wrappedLength }
     segLinked: false, // the run asks the receiver which segments it has
     segPasses: new Map(), // offline: segment index -> passes started, for fresh seeds
@@ -444,7 +445,7 @@
   function saveSettings() {
     if (state.tuning) return;
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      settingsVersion: 2, codec: codecSelect.value, aligned: alignSegments.checked, gpu: gpuRender.checked, rgb545: rgb545.checked,
+      settingsVersion: 2, interleave: +interleave.value, codec: codecSelect.value, aligned: alignSegments.checked, gpu: gpuRender.checked, rgb545: rgb545.checked,
       protocol: config.protocol, bpc: config.bpc,
       profileName: config.profileName, width: config.width, height: config.height,
       blockSize: config.blockSize, fpsMode: config.fpsMode, manualFps: config.manualFps,
@@ -486,6 +487,7 @@
       alignSegments.checked = d.aligned === true;
       gpuRender.checked = d.gpu === true;
       rgb545.checked = d.rgb545 === true;
+      interleave.value = String([2, 4, 8].includes(d.interleave) ? d.interleave : 1);
       if (["rs", "zones"].includes(d.codec)) codecSelect.value = d.codec;
       if (d.protocol) config.protocol = d.protocol;
       if (d.bpc && [1,2,3,4,5].includes(d.bpc)) config.bpc = d.bpc;
@@ -694,6 +696,7 @@
     rgb545.parentElement.hidden = !supports545(config.bpc, config.blockSize);
     gpuRender.parentElement.hidden = config.blockSize !== 1 || config.bpc < 4 || use545();
     alignSegments.parentElement.hidden = config.protocol !== "fountain" || segmentCodec() === "fountain";
+    interleave.parentElement.hidden = alignSegments.parentElement.hidden || runtimeOptions.receiverApi;
     codecSelect.parentElement.hidden = config.protocol !== "fountain" || !supportsRS(config.bpc, config.blockSize);
     const fps = getEffectiveFps();
     const kbps = getDisplayedThroughputKbps().toFixed(1);
@@ -714,6 +717,7 @@
       blockSizeSelect,
       codecSelect,
       alignSegments,
+      interleave,
       gpuRender,
       rgb545,
       fountainAutoStopInput,
@@ -1354,11 +1358,14 @@
   function updateStartSegmentUi() {
     const loaded = isSegmentedLoaded();
     const show = loaded && !runtimeOptions.receiverApi;
-    startBtn.textContent = show && Number(startSegmentInput.value) > 1
+    const repair = show && /^R/i.test(startSegmentInput.value.trim());
+    startSegmentInput.classList.toggle("repair", repair);
+    startSegmentInput.setCustomValidity(show && !offlineSelection(startSegmentInput.value, state.transfer)
+      ? "Enter a segment number or a repair code for this transfer." : "");
+    startBtn.textContent = repair ? "Repair transfer" : show && Number(startSegmentInput.value) > 1
       ? "Resume transmission" : "Start transmission";
     startAtRow.hidden = !show;
     if (!show) return;
-    startSegmentInput.max = String(state.transfer.segmentCount);
     segmentTotal.textContent = "of " + state.transfer.segmentCount;
     let last = null;
     try { last = localStorage.getItem(LAST_SEGMENT_KEY + state.transfer.hex); } catch {}
@@ -1378,7 +1385,7 @@
     const inline = inlineEnabled() ? inlineSegmentFrame(segmentFrameSize(), state.transfer.header, index, K, undefined, segmentCodec()) : null;
     const frame = inline ? inline.frame : new Uint8Array(segmentFrameSize());
     const repair = !!inline && !state.segLinked && state.segQueue.length > 1;
-    const { target, seed } = offlinePassPlan(K, segmentTarget(K), pass, repair, segmentCodec() !== "fountain");
+    const { target, seed } = offlinePassPlan(K, segmentTarget(K), pass, repair, segmentCodec() !== "fountain", state.depth);
     // The wrap length and SHA-256 exclude the unused tail. Fill it
     // even on the last, often nearly empty, systematic frame.
     if (inline) fillSegmentPadding(chunks[K - 1], wrapped.length - (K - 1) * payloadSize);
@@ -1419,10 +1426,11 @@
     const perSegment = (target) => inlineEnabled() ? target
       : target + Math.ceil(target / (SEG_HEADER_INTERVAL_FRAMES - 1));
     const fullK = Math.ceil((state.transfer.segmentSize + SEG_WRAP_PREFIX_LEN) / segPayloadSize());
-    const current = state.seg ? perSegment(Math.max(0, state.seg.target - state.seg.sent)) : 0;
-    const after = Math.max(0, state.segQueue.length - state.segPos - 1);
+    const active = state.group || (state.seg ? [state.seg] : []);
+    const current = active.reduce((n, seg) => n + perSegment(Math.max(0, seg.target - seg.sent)), 0);
+    const after = Math.max(0, state.segQueue.length - state.segPos - active.length);
     const plan = offlinePassPlan(fullK, segmentTarget(fullK), state.seg?.pass || 0,
-      inlineEnabled() && !state.segLinked && state.segQueue.length > 1, segmentCodec() !== "fountain");
+      inlineEnabled() && !state.segLinked && state.segQueue.length > 1, segmentCodec() !== "fountain", state.depth);
     return current + after * perSegment(plan.target);
   }
 
@@ -1466,7 +1474,7 @@
       const end = Math.min(start + transfer.segmentSize, stream.totalSize);
       const payloadSize = segPayloadSize(), frameSize = segmentFrameSize();
       const K = Math.ceil((end - start + SEG_WRAP_PREFIX_LEN) / payloadSize);
-      const { target, seed } = offlinePassPlan(K, segmentTarget(K), pass, true, segmentCodec() !== "fountain");
+      const { target, seed } = offlinePassPlan(K, segmentTarget(K), pass, true, segmentCodec() !== "fountain", state.depth);
       const frames = await prepareBatch(frameWorker, stream, transfer.header, index, frameSize, target, seed);
       if (state.runId !== runId) return null;
       if (frames && payloadSize === segPayloadSize()) {
@@ -1477,9 +1485,46 @@
     return state.runId === runId ? chunkSegment(index, wrapped, pass) : null;
   }
 
+  // A worker accepts one job at a time. Keep batches in wire order and
+  // serialize each lane's reads, even when workers finish out of order.
+  async function prepareGroup(pos, runId) {
+    const indices = state.segQueue.slice(pos, pos + state.depth);
+    const group = new Array(indices.length);
+    const workers = state.frameWorkers.length ? state.frameWorkers : [null];
+    await Promise.all(workers.map(async (worker, lane) => {
+      for (let i = lane; i < indices.length; i += workers.length) {
+        if (!state.running || runId !== state.runId) return;
+        group[i] = await readForPass(indices[i], runId, worker);
+      }
+    }));
+    return group;
+  }
+
+  function activateGroup(runId) {
+    const read = state.pendingGroup || prepareGroup(state.segPos, runId);
+    state.pendingGroup = state.seg = state.group = null;
+    read.then(group => {
+      if (!state.running || runId !== state.runId) return;
+      state.group = group;
+      state.seg = group[0];
+      updateSegmentHud();
+      // Keep at most one group ahead, never wrap a group onto itself.
+      if (group.length < state.segQueue.length) {
+        const pos = (state.segPos + group.length) % state.segQueue.length;
+        state.pendingGroup = prepareGroup(pos, runId);
+        state.pendingGroup.catch(() => {}); // reported when activated
+      }
+    }).catch(error => {
+      if (state.running && state.runId === runId) {
+        stopSending({ saveHistory: false, statusText: "Read failed", warningText: error.message });
+      }
+    });
+  }
+
   // A fixed FIFO preserves wire order even if the second worker wins.
   // Never queue a second copy of the active segment or wrap a linked run.
   function activateSegment(runId) {
+    if (state.depth > 1) return activateGroup(runId);
     const index = state.segQueue[state.segPos];
     const read = state.ahead.shift() || readForPass(index, runId, state.frameWorkers[0]);
     state.seg = null;
@@ -1617,7 +1662,7 @@
   // Inline droplets also carry the transfer header. Legacy grids keep
   // periodic headers. Hold the previous frame while reading ahead.
   function renderSegmentedFrame() {
-    const leading = !state.segLinked && state.segQueue[0] > 0 && state.frame < RESUME_LEAD_FRAMES;
+    const leading = !state.segLinked && (state.segQueue[0] > 0 || state.segQueue.length < state.transfer.segmentCount) && state.frame < RESUME_LEAD_FRAMES;
     if (leading || state.segHeaderOnly) {
       drawBytes(segmentHeaderFrame(), config.bpc);
       return true;
@@ -1649,7 +1694,17 @@
     }
     seg.pos += 1;
     drawBytes(frameBytes, config.bpc);
-    if (droplet && seg.sent === seg.target) onSegmentTargetReached(seg);
+    if (state.group) {
+      const next = nextLane(state.group, state.group.indexOf(seg));
+      if (next >= 0) {
+        state.seg = state.group[next];
+      } else {
+        const end = state.segPos + state.group.length;
+        try { localStorage.setItem(LAST_SEGMENT_KEY + t.hex, String(state.segQueue[end - 1] + 1)); } catch {}
+        state.segPos = end % state.segQueue.length;
+        activateGroup(state.runId);
+      }
+    } else if (droplet && seg.sent === seg.target) onSegmentTargetReached(seg);
     return true;
   }
 
@@ -1674,7 +1729,11 @@
 
   async function planSegmentQueue(linked) {
     const t = state.transfer;
-    if (!linked) return offlineSegmentQueue(t.segmentCount, Number(startSegmentInput.value));
+    if (!linked) {
+      const selection = offlineSelection(startSegmentInput.value, t);
+      if (!selection) throw new Error("Check the segment number or repair code.");
+      return selection.indices || offlineSegmentQueue(t.segmentCount, selection.start);
+    }
     const manifest = manifestSegmentIndices(state.stream.manifestSize, t.segmentSize);
     let missing = null;
     try {
@@ -1796,6 +1855,7 @@
     if ((!calibrateOnly && !hasPayload()) || !validateConfig() || state.running) {
       return { started: false };
     }
+    if (!calibrateOnly && !options.trial) updateStartSegmentUi();
     if (!calibrateOnly && !options.trial && !startAtRow.hidden && !startSegmentInput.reportValidity()) {
       return { started: false };
     }
@@ -1806,6 +1866,8 @@
     // A saved PC profile alone must never enable network feedback for file resume.
     state.segLinked = state.trial || (state.segmented ? runtimeOptions.receiverApi : isReceiverApiEnabled());
     state.segQueue = []; state.segPos = 0; state.seg = null; state.ahead = [];
+    state.depth = 1;
+    state.group = state.pendingGroup = null;
     state.segPasses = new Map();
     state.segHeaderOnly = false;
     segmentRow.hidden = !state.segmented;
@@ -1936,6 +1998,9 @@
         state.segPos = 0;
         if (!state.segLinked) {
           state.frameWorkers = frameWorkersFor(queue.length, config.blockSize, getEffectiveFps());
+          if (inlineEnabled() && segmentCodec() !== "fountain" && queue.length > 1) {
+            state.depth = Math.min(+interleave.value || 1, queue.length);
+          }
         }
       }
       state.receiverDrivenFountainStop = !state.segmented && receiverConnected
@@ -2075,6 +2140,7 @@
     state.segmented = false;
     state.segHeaderOnly = false;
     state.seg = null;
+    state.group = state.pendingGroup = null;
     state.ahead = [];
     updateStartSegmentUi();
     state.phase = "idle";
@@ -2507,6 +2573,7 @@
     matchGridProfile();
   });
   codecSelect.addEventListener("change", applyConfig);
+  interleave.addEventListener("change", saveSettings);
   alignSegments.addEventListener("change", applyConfig);
   gpuRender.addEventListener("change", saveSettings);
   rgb545.addEventListener("change", applyConfig);
@@ -2629,6 +2696,7 @@
     applyingSenderPc = true;
     try {
       if (settings.codec) codecSelect.value = settings.codec;
+      if ([1, 2, 4, 8].includes(settings.interleave)) interleave.value = String(settings.interleave);
       if (typeof settings.align_segments === "boolean") alignSegments.checked = settings.align_segments;
       if (typeof settings.gpu === "boolean") gpuRender.checked = settings.gpu;
       if (typeof settings.rgb545 === "boolean") rgb545.checked = settings.rgb545;
@@ -2755,7 +2823,7 @@
     if (!pc || applyingSenderPc || state.tuning || state.running) return;
     window.clearTimeout(senderPcSaveTimer);
     const changes = {
-      codec: codecSelect.value, align_segments: alignSegments.checked, gpu: gpuRender.checked, rgb545: rgb545.checked,
+      codec: codecSelect.value, interleave: +interleave.value, align_segments: alignSegments.checked, gpu: gpuRender.checked, rgb545: rgb545.checked,
       mode: config.protocol, bpc: config.bpc, redundancy_pct: redundancyPercent(),
       fps: config.fpsMode === "manual" ? config.manualFps : null,
     };
@@ -3004,7 +3072,7 @@
 
   async function sendOfflineSweep(deadline) {
     config.detectedHz = await detectRefreshRate(24);
-    const candidates = offlineTrials(tuningCandidates(), supports545(5, 1));
+    const candidates = offlineTrials(tuningCandidates(), supports545(5, 1), !alignSegments.checked);
     const count = candidates.length;
     const originalBlock = config.blockSize;
     const controlBlock = ["hd1", "hd2", "hd4", "hd6"].includes(config.profileName) ? 8 : originalBlock;
@@ -3052,19 +3120,19 @@
         state.preflightFrames++;
       }
       let header, pace = 1;
-      for (const [index, { bpc, fps, profile, block_size: block, confirm, mixed = false }] of candidates.entries()) {
+      for (const [index, { bpc, fps, profile, block_size: block, confirm, mixed = false, paired = false }] of candidates.entries()) {
         setSweepGrid(block);
         // Preserve time for every control marker and the final result.
         // On slower displays trim the next synthetic file, never its FPS
         // or parity budget. The actual elapsed time still determines rank.
         const available = ((deadline - performance.now()) / 1000 - 3) / (count - index) - 1.1;
-        if (available < 2.5) throw new Error("Display too slow. Try a lower profile.");
+        if (available < (count > 13 ? 2 : 2.5)) throw new Error("Display too slow. Try a lower profile.");
         const seconds = Math.min(19, 38 / count, available) * pace;
         const frameSize = segmentFrameSize(bpc, mixed);
         const inline = inlineEnabled(bpc, block);
         const codec = segmentCodec(bpc, block);
         const payload = frameSize - (inline ? inlinePrefixSize("tuning.bin", codec) : SEG_DATA_HEADER_LEN);
-        const aligned = codec !== "fountain" && alignSegments.checked;
+        const aligned = codec !== "fountain" && (paired || alignSegments.checked);
         const plan = tuningPlan(payload, fps, seconds, 65, false, inline, aligned);
         const { stream, transfer, hash } = await makeTrialFile(payload, plan);
         header = transfer.header;
@@ -3081,11 +3149,34 @@
           pending.push(read);
         }
         queuePart(0);
-        await marker(header, index, { bpc, fps, profile, hash, inline, confirm, codec, aligned, mixed });
+        // Keep a final sequential segment so both interleaved tails are
+        // observable before the receiver completes its synthetic file.
+        const pair = paired && plan.count >= 3;
+        if (pair) queuePart(1);
+        await marker(header, index, { bpc, fps, profile, hash, inline, confirm, codec, aligned, mixed,
+          interleave: pair ? 2 : 1 });
         setSweepGrid(block);
         const start = performance.now();
         for (let part = 0; part < plan.count; part++) {
           const ready = await pending.shift();
+          if (pair && part === 0) {
+            const lanes = [ready, await pending.shift()];
+            const rows = await Promise.all(lanes.map(async (batch, i) => {
+              if (Array.isArray(batch)) return n => batch[n];
+              const { wrapped } = batch || await readWrappedSegment(stream, transfer, i);
+              const { K, chunks } = segmentChunks(wrapped, payload);
+              const frame = inlineSegmentFrame(frameSize, header, i, K, TUNE_DATA, codec);
+              return n => frame.render(chunks, n + 1);
+            }));
+            queuePart(2);
+            const group = rows.map(() => ({ K: plan.chunks, sent: 0, target: plan.target, pass: 0 }));
+            for (let lane = 0; lane >= 0; lane = nextLane(group, lane)) {
+              await tick(fps);
+              show(rows[lane](group[lane].sent++), bpc);
+            }
+            part++;
+            continue;
+          }
           while (pending.length < (sweepWorkers.length || 1) && part + pending.length + 1 < plan.count) {
             queuePart(part + pending.length + 1);
           }
@@ -3165,18 +3256,18 @@
   codeForm.addEventListener("submit", (event) => {
     event.preventDefault();
     if (state.tuning || state.running || runtimeOptions.senderPc) return;
-    const match = /^([12345])-(\d{1,3})-(\d{1,2})(?:-([12468])(?:-([rz])(a)?(m)?)?)?$/i.exec(codeInput.value.trim());
+    const match = /^([12345])-(\d{1,3})-(\d{1,2})(?:-([12468])(?:-([rz])(a)?(m)?(?:i([248]))?)?)?$/i.exec(codeInput.value.trim());
     const block = Number(match?.[4] || 8);
     const useBalanced = match?.[4] || ["hd1", "hd2", "hd4", "hd6"].includes(config.profileName);
     const profile = block !== 8 ? `hd${block}` : (useBalanced ? "balanced" : config.profileName);
-    if (!match || (match[7] && (match[1] !== "5" || block !== 1)) || +match[2] < 1 || +match[2] > topTuningFps(profile) || +match[3] < 15 || +match[3] > 65) {
+    if (!match || (match[7] && (match[1] !== "5" || block !== 1)) || (match[8] && !supportsRS(+match[1], block)) || +match[2] < 1 || +match[2] > topTuningFps(profile) || +match[3] < 15 || +match[3] > 65) {
       offlineStatus.textContent = "Check the code and display refresh rate.";
       return;
     }
     applySenderPcSettings({
       profile, mode: "fountain", bpc: +match[1], fps: +match[2], redundancy_pct: +match[3],
       codec: ({ r: "rs", z: "zones" })[match[5]?.toLowerCase()] || "fountain",
-      align_segments: !!match[6], rgb545: !!match[7],
+      align_segments: !!match[6], rgb545: !!match[7], interleave: +(match[8] || 1),
     });
     saveSettings();
     codeDetails.open = false;
@@ -3353,7 +3444,7 @@
     if (runtimeOptions.senderPc) findBestSettings();
     else findOfflineSettings();
   });
-  [bpcSelect, protocolSelect, profileSelect, resolutionSelect, blockSizeSelect, codecSelect, alignSegments, gpuRender, rgb545,
+  [bpcSelect, protocolSelect, profileSelect, resolutionSelect, blockSizeSelect, codecSelect, alignSegments, interleave, gpuRender, rgb545,
     fpsModeSelect, manualFpsInput, fountainRedundancyInput]
     .forEach((el) => el.addEventListener("change", scheduleSenderPcSave));
 
@@ -3383,6 +3474,7 @@
   if (runtimeOptions.debugTitle) {
     window.__senderDebug = () => ({
       segQueue: state.segQueue.slice(),
+      interleave: state.depth,
       segHeaderOnly: state.segHeaderOnly,
       pipeline: { workers: state.frameWorkers.filter(w => w.active).length, prepared: !!state.seg?.frames },
       seg: state.seg && {

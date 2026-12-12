@@ -121,6 +121,8 @@ def test_receiving_status_shows_resume_hint(browser, server):
     _wait_stream(browser)
     _emit(browser, "status", {"state": "receiving", "message": "Receiving movie.mkv", **SUMMARY})
     assert _text(browser, "resumeHint") == "If the transfer stops: resume at segment 3"
+    _emit(browser, "status", {"state": "receiving", "repair_code": "Rabc123:3,5-6", **SUMMARY})
+    assert _text(browser, "repairHint") == "Repair code Rabc123:3,5-6"
 
 
 def test_progress_updates_line_hint_and_grid(browser, server):

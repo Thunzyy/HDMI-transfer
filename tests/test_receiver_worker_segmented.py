@@ -829,6 +829,24 @@ def test_offline_confirmation_counts_distinct_tail_positions_but_excludes_final_
     assert sweep._confirm[0] == {(0, 14), (1, 14)}
 
 
+def test_paired_trial_accepts_second_segment_first_and_checks_file_in_order():
+    import hashlib
+
+    from hdmi_transfer.adapters.trial_segments import TrialSegments
+    from hdmi_transfer.core.protocols.segmented import TransferHeader
+
+    store = TrialSegments(42).open(TransferHeader(42, 300, 10, 100, 3, "tuning.bin"))
+    store.paired = True
+    store._seeds = {i: {1} for i in range(3)}
+    store._chunks = {i: 1 for i in range(3)}
+    store.write_segment(1, b"b" * 100)
+    assert store.done == {1} and store.next_missing() == 0
+    store.write_segment(0, b"a" * 100)
+    assert store.done == {0, 1}
+    store.write_segment(2, b"c" * 100)
+    assert store.finalize().sha256 == hashlib.sha256(b"a" * 90 + b"b" * 100 + b"c" * 100).hexdigest()
+
+
 def test_offline_rs_confirmation_uses_distinct_rows_and_protects_one_more_loss():
     import json
     from types import SimpleNamespace
@@ -836,7 +854,7 @@ def test_offline_rs_confirmation_uses_distinct_rows_and_protects_one_more_loss()
     from hdmi_transfer.adapters.offline_tuning import OfflineTuning
     from hdmi_transfer.core.protocols.segmented import SegmentedFrame, TransferHeader
 
-    def result(available, *, fps=60, mixed=False, switch_layout=False):
+    def result(available, *, fps=60, mixed=False, switch_layout=False, paired=False):
         tune = OfflineTuning()
         for index in (0, 1):
             if index == 1 and switch_layout:
@@ -845,10 +863,12 @@ def test_offline_rs_confirmation_uses_distinct_rows_and_protects_one_more_loss()
                 "run": "0000000000000001", "count": 2, "index": index,
                 "bpc": 5, "fps": fps, "profile": "hd1", "inline": True,
                 "hash": "a" * 64, "confirm": True, "codec": "zones", "mixed": mixed,
+                "aligned": paired, "interleave": 2 if paired else 1,
             })
-            header = TransferHeader(index + 1, 96 << 20, 32, 32 << 20, 3, name)
+            size = 8 * (3888000 - 47 - len("tuning.bin") - 64) - 36 if paired else 32 << 20
+            header = TransferHeader(index + 1, size * 3, 32, size, 3, name)
             assert tune._control(SegmentedFrame("header", None, header, b""), 0)
-            k = 10 if mixed else 9
+            k = 8 if paired else 10 if mixed else 9
             assert tune._k == k
             tune._verified[index] = SimpleNamespace(
                 header=header, samples=[{"chunks": k, "last_seed": k}] * 3,
@@ -867,3 +887,6 @@ def test_offline_rs_confirmation_uses_distinct_rows_and_protects_one_more_loss()
     assert result(12, fps=60, mixed=True)["redundancy_pct"] == 35
     # Neither layout can confirm the other, even with ample frames.
     assert result(14, fps=30, switch_layout=True) is None
+    paired = result(12, paired=True)
+    assert paired["interleave"] == 2 and paired["aligned"]
+    assert paired["redundancy_pct"] == 40

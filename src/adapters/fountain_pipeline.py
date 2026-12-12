@@ -2,11 +2,50 @@
 
 from __future__ import annotations
 
+import os
 import queue
 import threading
 from collections.abc import Callable
 
 from hdmi_transfer.core.protocols.base import FrameResult
+
+
+def _free_memory() -> int | None:
+    """Snapshot available physical memory once per capture, never per frame."""
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class MemoryStatus(ctypes.Structure):
+                _fields_ = [
+                    ("length", ctypes.c_uint32), ("load", ctypes.c_uint32),
+                    ("physical", ctypes.c_uint64), ("available", ctypes.c_uint64),
+                    ("remaining", ctypes.c_uint64 * 5),
+                ]
+
+            status = MemoryStatus()
+            status.length = ctypes.sizeof(status)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return status.available
+        elif hasattr(os, "sysconf"):
+            return os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None
+
+
+def _queue_capacity(frame_bytes: int) -> int:
+    # Queue slots are allocated on demand. A larger ceiling gives dense
+    # captures room to ride out transient disk stalls without buffering video.
+    mib = 1 << 20
+    try:
+        limit = int(os.environ.get("HDMI_TRANSFER_QUEUE_MIB", "0"))
+    except ValueError:
+        limit = 0
+    if not 32 <= limit <= 1024:
+        available = _free_memory()
+        limit = max(32, min(384, available // (16 * mib))) if available else 128
+    return max(1, min(2048, limit * mib // frame_bytes))
 
 
 class FountainPipeline:
@@ -17,7 +56,7 @@ class FountainPipeline:
     """
 
     def __init__(self, process: Callable[[FrameResult, int], bool], frame_bytes: int):
-        capacity = max(1, min(2048, (128 * 1024**2) // frame_bytes))
+        capacity = _queue_capacity(frame_bytes)
         self._frames: queue.Queue[tuple[FrameResult, int] | None] = queue.Queue(capacity)
         self._process = process
         self._thread = threading.Thread(target=self._consume, name="fountain-reconstruction")

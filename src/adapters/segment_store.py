@@ -33,7 +33,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hdmi_transfer.adapters.decoder_cache import DecoderCache
-from hdmi_transfer.application.segmented_receive import PermanentTransferError
+from hdmi_transfer.application.segmented_receive import (
+    PermanentTransferError,
+    repair_code,
+)
 from hdmi_transfer.core.file_handling.stream_manifest import (
     ManifestEntry,
     ManifestError,
@@ -51,6 +54,7 @@ _tmp_counter = itertools.count()
 PARTIAL_DIRNAME = ".partial"
 _STATE_VERSION = 1
 _HASH_CHUNK = 1024 * 1024
+_PREFIX_THRESHOLD = 64 << 20
 _PARTIAL_NAME = re.compile(r"[0-9a-f]{16}")
 # Pauses between retries of a Windows sharing violation (antivirus, indexer or
 # another thread holding the file for a moment). The last failure is raised.
@@ -85,6 +89,7 @@ class PartialSummary:
     segments_done: int
     next_missing_segment: int | None
     updated_at: float
+    repair_code: str | None = None
 
 
 @dataclass
@@ -171,6 +176,48 @@ def _hash_large_file(stream, digest, size: int) -> None:
         raise OSError("File grew during verification")
 
 
+def _file_stamp(stat: os.stat_result) -> tuple[int, ...]:
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+class _FilePrefix:
+    """Read back contiguous committed bytes on the reconstruction thread.
+
+    The capture thread can keep decoding. Nothing is persisted: a reopened
+    partial starts with an empty digest. Never hash a sparse hole or assume
+    that a segment buffer still matches the file after a failed write.
+    """
+
+    def __init__(self) -> None:
+        self.digest = hashlib.sha256()
+        self.offset = 0
+        self.segment = 0
+        self.stamp = None
+
+    def advance(self, path: Path, header: TransferHeader, done: set[int]) -> None:
+        # Limit catch-up work after a large hole or resume to two segments.
+        end = self.segment
+        while end in done and end - self.segment < 2:
+            end += 1
+        limit = min(header.total_size, end * header.segment_size) - header.manifest_size
+        with path.open("rb") as stream:
+            # Use handle metadata consistently: Windows path stat and
+            # fstat disagree on creation time vs change time.
+            self.stamp = _file_stamp(os.fstat(stream.fileno()))
+            if end == self.segment:
+                return
+            stream.seek(self.offset)
+            while self.offset < limit:
+                chunk = stream.read(min(_HASH_CHUNK, limit - self.offset))
+                if not chunk:
+                    raise OSError("Truncated segment")
+                self.digest.update(chunk)
+                self.offset += len(chunk)
+            if self.stamp != _file_stamp(os.fstat(stream.fileno())):
+                raise OSError("Changed during readback")
+        self.segment = end
+
+
 class PartialTransfer:
     """One in-progress transfer on disk.  Methods are thread-safe."""
 
@@ -180,6 +227,7 @@ class PartialTransfer:
         self.header = header
         self._done = set(done)
         self._tree_ready = tree_ready
+        self._prefix: _FilePrefix | None = None
         self._entries: list[ManifestEntry] | None = None
         self._lock = threading.RLock()
         self._manifest_segments = -(-header.manifest_size // header.segment_size)
@@ -298,6 +346,16 @@ class PartialTransfer:
             except ManifestError:
                 self._destroy()
                 raise
+            if (self._tree_ready and h.total_size >= _PREFIX_THRESHOLD and self._manifest_segments == 1
+                    and self._entries and len(self._entries) == 1 and self._entries[0].kind == "file"
+                    and "/" not in self._entries[0].path):
+                try:
+                    if self._prefix is None:
+                        self._prefix = _FilePrefix()
+                    self._prefix.advance(self._target(self._entries[0]), h, self._done)
+                except OSError:
+                    # Optional optimisation. Finalize still verifies from disk.
+                    self._prefix = None
 
     def _mark_done(self, index: int) -> None:
         new_done = self._done | {index}
@@ -370,6 +428,8 @@ class PartialTransfer:
             target = self._target(entries[span.entry_index])
             offset = span.stream_offset - seg_start
             with _retry_sharing(lambda: open(target, "r+b")) as f:
+                if self._prefix and self._prefix.stamp != _file_stamp(os.fstat(f.fileno())):
+                    self._prefix = None
                 f.seek(span.file_offset)
                 f.write(memoryview(content)[offset:offset + span.length])
                 f.flush()
@@ -409,8 +469,13 @@ class PartialTransfer:
                 if target.stat().st_size != e.size:
                     raise RuntimeError(f"{e.path} has the wrong size on disk")
                 with open(target, "rb") as f:
-                    if e.size >= 16 * _HASH_CHUNK:
-                        _hash_large_file(f, digest, e.size)
+                    remaining = e.size
+                    if single_file and self._prefix and self._prefix.stamp == _file_stamp(os.fstat(f.fileno())):
+                        digest = self._prefix.digest.copy()
+                        f.seek(self._prefix.offset)
+                        remaining -= self._prefix.offset
+                    if remaining >= 16 * _HASH_CHUNK:
+                        _hash_large_file(f, digest, remaining)
                     else:
                         while chunk := f.read(_HASH_CHUNK):
                             digest.update(chunk)
@@ -591,11 +656,13 @@ class SegmentStore:
         summaries: list[PartialSummary] = []
         for partial in self._partials():
             h = partial.header
+            first = partial.next_missing()
             summaries.append(PartialSummary(
                 transfer_id=_hex_id(h.transfer_id), name=h.name,
                 total_size=h.total_size, segment_count=h.segment_count,
                 segments_done=len(partial.done),
-                next_missing_segment=partial.next_missing(),
+                next_missing_segment=first,
+                repair_code=repair_code(h.transfer_id, h.segment_count, partial.done, first),
                 updated_at=partial.updated_at(),
             ))
         return summaries

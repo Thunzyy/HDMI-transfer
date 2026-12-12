@@ -153,7 +153,7 @@ def test_old_database_gets_new_columns(tmp_path):
     store = ProfileStore(path)
     [old] = store.list()
     assert old["redundancy_pct"] == 50
-    assert old["rgb545"] is False
+    assert old["rgb545"] is False and old["interleave"] == 1
     assert old["name"] == "Old PC" and old["fps"] is None
     assert store.update(old["id"], {"fps": 30})["fps"] == 30
 
@@ -173,9 +173,10 @@ def test_redundancy_is_per_pc_and_survives_partial_updates(store):
 def test_dense_settings_preserve_manual_choices(store):
     left = store.create(profile("Left"))
     assert left["codec"] == "fountain" and not left["align_segments"] and not left["gpu"]
-    right = store.create(profile("Right", codec="zones", align_segments=True, gpu=True))
+    right = store.create(profile("Right", codec="zones", align_segments=True, gpu=True, interleave=4))
     saved = store.update(right["id"], {"fps": 30})
     assert saved["codec"] == "zones" and saved["align_segments"] and saved["gpu"]
-    for change in ({"codec": "other"}, {"gpu": "yes"}, {"align_segments": 1}, {"rgb545": 1}):
+    assert saved["interleave"] == 4
+    for change in ({"interleave": 3}, {"interleave": True}, {"codec": "other"}, {"gpu": "yes"}, {"align_segments": 1}, {"rgb545": 1}):
         with pytest.raises(ProfileError):
             store.update(left["id"], change)

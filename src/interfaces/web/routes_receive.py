@@ -176,6 +176,7 @@ def start_receiver_worker(
             "profile": best["profile"], "mode": "fountain", "bpc": best["bpc"],
             "fps": best["fps"], "redundancy_pct": best["redundancy_pct"],
             "rgb545": best.get("mixed", False),
+            "interleave": best.get("interleave", 1),
             "codec": best.get("codec", "fountain"), "align_segments": best.get("aligned", False),
             "tuned_at": time.time(), "tuned_kbps": best["kbps"],
             "tuning_json": result["tuning_json"],

@@ -118,6 +118,27 @@ def _hex(transfer_id: int) -> str:
     return f"{transfer_id:016x}"
 
 
+def repair_code(transfer_id: int, count: int, done: frozenset[int], first: int | None) -> str | None:
+    """One-based inclusive holes. A single missing suffix already has a resume number."""
+    missing = count - len(done)
+    if first is None or missing > 4096 or count - first == missing:
+        return None
+    ranges = []
+    pos = first
+    while pos < count:
+        if pos in done:
+            pos += 1
+            continue
+        start = pos + 1
+        while pos < count and pos not in done:
+            pos += 1
+        ranges.append(str(start) if start == pos else f"{start}-{pos}")
+        if len(ranges) > 32:
+            return None
+    code = f"R{_hex(transfer_id)[:6]}:" + ",".join(ranges)
+    return code if ranges and len(code) <= 160 else None
+
+
 def _segment_length(header: TransferHeader, index: int) -> int:
     return min(header.segment_size, header.total_size - index * header.segment_size)
 
@@ -401,6 +422,7 @@ class SegmentedReceive:
                 current_percent = 100.0
         data = self._summary(partial)
         data.update({
+            "repair_code": repair_code(h.transfer_id, h.segment_count, done, data["next_missing_segment"]),
             "decoded_indices": sorted(done),
             "total_chunks": h.segment_count,
             "current_segment": current_segment,
@@ -435,6 +457,7 @@ class SegmentedReceive:
             "segment_count": count,
             "segments_done": count,
             "next_missing_segment": None,
+            "repair_code": None,
             "decoded_indices": list(range(count)),
             "total_chunks": count,
             "current_segment": None,

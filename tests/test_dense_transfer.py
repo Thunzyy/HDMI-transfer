@@ -207,6 +207,21 @@ def test_stalled_consumer_queues_each_inline_equation_once():
     assert processed == [1, 2, 30, 31]
 
 
+def test_capture_queue_scales_with_free_memory_and_obeys_explicit_limit(monkeypatch):
+    from hdmi_transfer.adapters import fountain_pipeline as pipeline
+
+    mib = 1 << 20
+    monkeypatch.delenv("HDMI_TRANSFER_QUEUE_MIB", raising=False)
+    for free, slots in [(None, 32), (256 * mib, 8), (4096 * mib, 64), (16384 * mib, 96)]:
+        monkeypatch.setattr(pipeline, "_free_memory", lambda value=free: value)
+        assert pipeline._queue_capacity(4 * mib) == slots
+    monkeypatch.setenv("HDMI_TRANSFER_QUEUE_MIB", "64")
+    assert pipeline._queue_capacity(4 * mib) == 16
+    assert pipeline._queue_capacity(1) == 2048
+    monkeypatch.setenv("HDMI_TRANSFER_QUEUE_MIB", "bad")
+    assert pipeline._queue_capacity(4 * mib) == 96
+
+
 def test_pipeline_propagates_decoder_failure_even_with_full_queue():
     def consume(frame, number):
         raise ValueError("Invalid trial")

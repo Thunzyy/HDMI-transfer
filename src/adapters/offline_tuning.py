@@ -94,7 +94,7 @@ class OfflineTuning:
         run, index, count = (meta.get(k) for k in ("run", "index", "count"))
         if not isinstance(run, str) or not re.fullmatch("[0-9a-f]{16}", run):
             return None
-        if type(count) is not int or type(index) is not int or not 1 <= count <= 13:
+        if type(count) is not int or type(index) is not int or not 1 <= count <= 15:
             return None
         if self.run is not None and (run != self.run or count != self.count):
             return None
@@ -142,6 +142,11 @@ class OfflineTuning:
         if not isinstance(mixed, bool) or (mixed and (
                 codec == "fountain" or bpc != 5 or profile.block_size != 1)):
             return None
+        depth = meta.get("interleave", 1)
+        if type(depth) is not int or depth not in (1, 2):
+            return None
+        if depth == 2 and (not aligned or not confirm or h.segment_count != 3):
+            return None
         payload = (symbols // 3 * 14 if mixed else symbols * bpc) // 8 - prefix
         if payload <= 0 or segment_k(h.segment_size, payload) > 4096:
             return None
@@ -159,6 +164,7 @@ class OfflineTuning:
         self._target = math.ceil(self._k * 1.65)
         self._store = TrialSegments(h.transfer_id)
         self._store.aligned = aligned
+        self._store.paired = depth == 2
         self._session = SegmentedReceive(self._store, progress_due=lambda _: False)
         # A control marker carries JSON instead of the filename. Open the
         # trial under the same name as its inline frames, so all transfer
@@ -167,7 +173,7 @@ class OfflineTuning:
         self.results.append(dict(index=index, bpc=bpc, fps=fps, profile=profile.name,
                                  block_size=profile.block_size, inline=inline, ok=False, reason="incomplete"))
         if codec != "fountain":
-            self.results[-1].update(codec=codec, aligned=aligned, mixed=mixed)
+            self.results[-1].update(codec=codec, aligned=aligned, mixed=mixed, interleave=depth)
         label = "14-bit RGB" if mixed else f"{bpc} bpc"
         return dict(state="tuning", message=f"Measuring {index + 1}/{count} · {profile.block_size} px · {label} · {fps} fps")
 
@@ -230,7 +236,7 @@ class OfflineTuning:
             if key in self._confirm:
                 key = (
                     row["profile"], row["bpc"], row["fps"], row["inline"],
-                    row.get("codec"), row.get("aligned"), row.get("mixed"),
+                    row.get("codec"), row.get("aligned"), row.get("mixed"), row.get("interleave"),
                 )
             groups.setdefault(key, []).append(row)
         results = []
@@ -291,6 +297,9 @@ class OfflineTuning:
                 # Three rows passed short probes but lost long file segments.
                 if row.get("mixed") and projection["chunks"] == 10 and row["fps"] > 30:
                     floor = 35
+                # Aligned segments must still schedule four parity rows at 60 Hz.
+                if row.get("aligned") and row["fps"] > 30:
+                    floor = max(floor, {8: 40, 9: 35, 10: 35}.get(projection["chunks"], 25))
                 # Reduce protection only on the confirmed 30 Hz, 1 px path.
                 # A half-rate probe in a 60 Hz sweep is not a confirmation.
                 if (row["codec"] == "zones" and row["bpc"] == 5 and row["fps"] <= 30

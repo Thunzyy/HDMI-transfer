@@ -29,12 +29,46 @@ function offlineSegmentQueue(count, startSegment) {
   return Array.from({ length: count - start }, (_, i) => start + i);
 }
 
+// A plain number resumes a suffix. A repair code names only holes in a
+// specific transfer. Range endpoints are inclusive and one-based on screen.
+function offlineSelection(text, transfer) {
+  const value = text.trim();
+  const count = transfer.segmentCount;
+  if (/^[0-9]+$/.test(value) && +value >= 1 && +value <= count) return { start: +value };
+  const code = /^R([0-9a-f]{6}):([0-9,-]+)$/i.exec(value);
+  if (!code || code[1].toLowerCase() !== transfer.hex.slice(0, 6).toLowerCase()) return null;
+  const indices = [];
+  for (const range of code[2].split(",")) {
+    const match = /^(\d+)(?:-(\d+))?$/.exec(range);
+    if (!match) return null;
+    const a = +match[1], b = +(match[2] || match[1]);
+    if (a < 1 || b < a || b > count || a <= (indices.at(-1) ?? -1) + 1 || indices.length + b - a >= 4096) return null;
+    for (let i = a; i <= b; i++) indices.push(i - 1);
+  }
+  return { indices };
+}
+
+// Keep the first K-1 data rows together, then revisit the segment for
+// the last source row and parity. Frame-by-frame alternation can amplify
+// periodic losses. Short repairs and small K still rotate every frame.
+function nextLane(group, current) {
+  const seg = group[current];
+  const stride = seg.pass % 2 || seg.K < 6 ? 1 : seg.K - 1;
+  if (seg.sent < seg.target && seg.sent % stride) return current;
+  for (let step = 1; step <= group.length; step++) {
+    const i = (current + step) % group.length;
+    if (group[i].sent < group[i].target) return i;
+  }
+  return -1;
+}
+
 // A short sweep of fresh equations gives each incomplete segment another
 // chance before repeating full segments. No knowledge of receiver state.
 // Alternate with full passes so a late receiver or an evicted decoder can
 // still reconstruct from scratch. Never change the manual resume suffix.
-function offlinePassPlan(k, budget, pass, repair, rs = false) {
-  const short = repair ? (rs ? 1 : Math.min(budget, Math.max(4, Math.ceil(k / 10)))) : budget;
+function offlinePassPlan(k, budget, pass, repair, rs = false, depth = 1) {
+  const rsRows = depth > 1 ? 2 : 1;
+  const short = repair ? (rs ? rsRows : Math.min(budget, Math.max(4, Math.ceil(k / 10)))) : budget;
   const offset = Math.floor(pass / 2) * (budget + short) + (pass % 2) * budget;
   return { target: pass % 2 ? short : budget, seed: ((offset + 1) >>> 0) || 1 };
 }
@@ -122,12 +156,12 @@ function fmtDuration(seconds) {
 
 // Recheck the highest-rate 1 px modes after the other grids. Each pass
 // has a fresh file and the same memory bound. No return link is needed.
-function offlineTrials(candidates, compare545 = false) {
+function offlineTrials(candidates, compare545 = false, comparePairs = false) {
   const top = Math.max(...candidates.map(c => c.fps));
   // Each full-rate layout gets its own fresh confirmation file.
   const layouts = candidates.flatMap(c =>
     compare545 && c.bpc === 5 && c.block_size === 1 && c.fps === top
-      ? [c, { ...c, mixed: true }] : [c]);
+      ? [c, { ...c, mixed: true }, ...(comparePairs ? [{ ...c, paired: true }] : [])] : [c]);
   const first = layouts.map(c =>
     c.block_size === 1 && c.fps === top ? { ...c, confirm: true } : c);
   return first.concat(first.filter(c => c.confirm).reverse());

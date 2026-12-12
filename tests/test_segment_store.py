@@ -164,6 +164,33 @@ def test_finalize_hashes_each_byte_once(tmp_path, monkeypatch):
     assert sum(hashed) == len(data)
 
 
+@pytest.mark.parametrize("order", ["forward", "holes", "restart", "modified"])
+def test_incremental_file_hash_only_uses_committed_prefix(tmp_path, monkeypatch, order):
+    from hdmi_transfer.adapters import segment_store
+
+    monkeypatch.setattr(segment_store, "_PREFIX_THRESHOLD", 1)
+    data = os.urandom(6000)
+    header, _, segs = build({"f": data}, seg=1024, name="f")
+    store = SegmentStore(tmp_path)
+    partial = store.open(header)
+    partial.write_segment(0, segs[0])
+    assert partial._prefix.offset == 1024 - header.manifest_size
+    if order == "restart":
+        partial = store.open(header)
+    if order == "holes":
+        partial.write_segment(2, segs[2])
+        assert partial._prefix.offset == 1024 - header.manifest_size
+    for i in range(1, len(segs)):
+        partial.write_segment(i, segs[i])
+    assert partial._prefix.offset == len(data)
+    if order == "modified":
+        data = bytes([data[0] ^ 1]) + data[1:]
+        path = partial._tree / "f"
+        path.write_bytes(data)
+        os.utime(path, (100, 100))
+    assert partial.finalize().sha256 == hashlib.sha256(data).hexdigest()
+
+
 def test_single_file(tmp_path):
     data = os.urandom(100)
     header, stream, segs = build({"note.txt": data}, name="note.txt")
