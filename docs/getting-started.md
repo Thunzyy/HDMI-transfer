@@ -126,11 +126,13 @@ are stored under `received_files/.partial/` until the transfer completes.
   partial transfers. Select the same unchanged file or folder in Fountain
   mode using the original selection method. Enter N in **Start at segment**
   above the send button and click **Resume transmission**. Segment 1 starts
-  from the beginning. After the last segment, the sender repeats from N
+  from the beginning. On resume, the sender repeats the transfer header for
+  12 frames after calibration before sending data from the chosen segment.
+  After the last segment, the sender repeats from N
   until you stop it. If you skip an earlier missing segment, restart from
   that number. **Last sent** cannot confirm receipt.
-- **Network debugging**. Enable **Use receiver feedback over network** with
-  a receiver profile or use the explicit receiver API URL option. Select the same file
+- **Network debugging**. Open the sender with `?receiverApi=1` on the
+  receiver server to enable feedback. Select the same file
   or folder again and press Start. The sender asks the receiver which segments
   are missing and sends only those. If the receiver already has every segment
   (it stopped while finishing), the sender shows header frames until the

@@ -169,8 +169,6 @@
   const fileSizeEl = document.getElementById("fileSize");
   const fileChunksEl = document.getElementById("fileChunks");
   const fileCountEl = document.getElementById("fileCount");
-  const linkReceiver = document.getElementById("linkReceiver");
-  const linkRow = document.getElementById("linkRow");
   const segmentTotal = document.getElementById("segmentTotal");
   const startAtRow = document.getElementById("startAtRow");
   const startSegmentInput = document.getElementById("startSegment");
@@ -590,7 +588,7 @@
       fpsModeSelect,
       manualFpsInput,
       sequentialRedundancyInput,
-      startSegmentInput, linkReceiver,
+      startSegmentInput,
     ].forEach(el => el.disabled = !enabled);
     fountainRedundancyInput.disabled = !enabled || !config.fountainAutoStop;
     senderPcSelect.disabled = !enabled || state.tuning;
@@ -674,7 +672,7 @@
   }
 
   function updateCalibrationHint() {
-    if (isSegmentedLoaded() && (!isReceiverApiEnabled() || !linkReceiver.checked)) {
+    if (isSegmentedLoaded() && !runtimeOptions.receiverApi) {
       calibrationHint.textContent = "To resume, enter the first missing segment shown on the receiver.";
       return;
     }
@@ -1109,8 +1107,7 @@
 
   function updateStartSegmentUi() {
     const loaded = isSegmentedLoaded();
-    linkRow.hidden = !loaded || !isReceiverApiEnabled();
-    const show = loaded && (linkRow.hidden || !linkReceiver.checked);
+    const show = loaded && !runtimeOptions.receiverApi;
     startBtn.textContent = show && Number(startSegmentInput.value) > 1
       ? "Resume transmission" : "Start transmission";
     startAtRow.hidden = !show;
@@ -1308,10 +1305,15 @@
         + "Check the receiver (disk, errors), then start again." });
   }
 
+  // Repeat the transfer header after fullscreen settles. A browser overlay can
+  // obscure these frames without costing a single droplet of the chosen segment.
+  const RESUME_LEAD_FRAMES = 12;
+
   // One header frame at each segment start and every SEG_HEADER_INTERVAL_FRAMES,
   // droplets otherwise. Returns false (the last frame stays up) while reading.
   function renderSegmentedFrame() {
-    if (state.segHeaderOnly) {
+    const leading = !state.segLinked && state.segQueue[0] > 0 && state.frame < RESUME_LEAD_FRAMES;
+    if (leading || state.segHeaderOnly) {
       bytesToValues(segmentHeaderFrame(), config.bpc); drawValues(state.vals, config.bpc);
       return true;
     }
@@ -1487,7 +1489,8 @@
     state.calibrateOnly = calibrateOnly;
     state.trial = options.trial === true;
     state.segmented = !calibrateOnly && !state.trial && isSegmentedLoaded();
-    state.segLinked = isReceiverApiEnabled() && (!state.segmented || linkReceiver.checked);
+    // A saved PC profile alone must never enable network feedback for file resume.
+    state.segLinked = state.segmented ? runtimeOptions.receiverApi : isReceiverApiEnabled();
     state.segQueue = []; state.segPos = 0; state.seg = null; state.nextSegPromise = null;
     state.segPasses = new Map();
     state.segHeaderOnly = false;
@@ -2076,7 +2079,6 @@
   });
 
   startBtn.addEventListener("click", startSending);
-  linkReceiver.addEventListener("change", updateStartSegmentUi);
   for (const event of ["input", "change"]) {
     startSegmentInput.addEventListener(event, updateStartSegmentUi);
   }
@@ -2604,7 +2606,6 @@
   // ── Init ───────────────────────────────
   loadSettings();
   const urlOptions = applyUrlParams();
-  linkReceiver.checked = runtimeOptions.receiverApi;
   updateModeCallout();
   updateCalibrationHint();
   recalcDerived();

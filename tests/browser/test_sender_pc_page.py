@@ -296,12 +296,7 @@ def test_profile_keeps_manual_hdmi_resume_by_default(browser, server, tmp_path):
     field = wait.until(lambda d: d.find_element(By.ID, "startSegment"))
     wait.until(lambda _: field.is_displayed())
     assert field.get_attribute("max") == "3"
-    link = browser.find_element(By.ID, "linkReceiver")
-    assert link.is_displayed() and not link.is_selected()
+    assert not browser.find_elements(By.ID, "linkReceiver")
     field.clear()
     field.send_keys("2")
     assert browser.find_element(By.ID, "startBtn").text == "Resume transmission"
-    link.click()
-    assert not field.is_displayed()
-    link.click()
-    assert field.is_displayed() and field.get_attribute("value") == "2"

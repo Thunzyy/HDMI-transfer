@@ -179,14 +179,17 @@ def test_start_segment_field_offline(browser):
 
 
 def test_manual_resume_without_receiver_feedback(browser):
-    wait = open_sender(browser, LINKED + "&segmentSize=65536")
+    from tests.browser.test_sender_calibration import simulate_native_fullscreen
+
+    wait = open_sender(browser, "&segmentSize=65536")
+    simulate_native_fullscreen(browser)
     browser.execute_script("""
         window.requests = [];
         window.fetch = async url => { window.requests.push(url); throw Error("offline"); };
     """)
     info = drop_fake_file(browser, wait, 2 * 65536)
     assert info["transfer"]["segmentCount"] == 3
-    browser.find_element(By.ID, "linkReceiver").click()
+    assert not browser.find_elements(By.ID, "linkReceiver")
     field = browser.find_element(By.ID, "startSegment")
     field.clear()
     field.send_keys("4")
@@ -194,7 +197,21 @@ def test_manual_resume_without_receiver_feedback(browser):
     assert not browser.execute_script("return arguments[0].validity.valid", field)
     field.clear()
     field.send_keys("3")
+    browser.execute_script("""
+        function observe() {
+            const {frame, seg} = window.__senderDebug();
+            if (seg && seg.sent > 0) {
+                window.firstData = [frame, seg.index, performance.now() - window.fullscreenStartedAt];
+                return;
+            }
+            requestAnimationFrame(observe);
+        }
+        requestAnimationFrame(observe);
+    """)
     _start_offline(browser, wait)
+    frame, index, elapsed = wait.until(lambda d: d.execute_script("return window.firstData"))
+    assert frame == 14  # 12 lead frames, regular segment header, first payload
+    assert index == 2 and elapsed >= 8000
     assert _wait_for_pass(browser, wait, 1)["index"] == 2
     assert debug(browser)["segQueue"] == [2]
     assert browser.execute_script("return window.requests") == []

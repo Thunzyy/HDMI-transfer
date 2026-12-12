@@ -147,7 +147,6 @@ button:disabled,select:disabled{cursor:not-allowed}
 .start-at{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--fg-light);margin-top:0}
 .start-at[hidden]{display:none}
 .start-at .side-input{width:100px}
-#linkReceiver{accent-color:var(--accent)}
 .start-at-hint{font-size:12px;color:var(--fg-lighter);font-family:var(--font-mono)}
 .start-at-hint[hidden]{display:none}
 .shortcut-hint{text-align:center;font-size:12px;color:var(--fg-lighter);margin-top:-6px}
@@ -408,9 +407,6 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
     <span id="segmentTotal"></span>
     <span class="start-at-hint" id="lastSentHint" hidden></span>
   </div>
-  <label class="start-at" id="linkRow" hidden>
-    <input type="checkbox" id="linkReceiver"/> Use receiver feedback over network
-  </label>
   <div id="startBar">
     <button id="startBtn" type="button" disabled>Start transmission</button>
     <button id="stopBtn" type="button" disabled aria-label="Stop transmission" title="Stop transmission">
@@ -1259,8 +1255,6 @@ function fmtDuration(seconds) {
   const fileSizeEl = document.getElementById("fileSize");
   const fileChunksEl = document.getElementById("fileChunks");
   const fileCountEl = document.getElementById("fileCount");
-  const linkReceiver = document.getElementById("linkReceiver");
-  const linkRow = document.getElementById("linkRow");
   const segmentTotal = document.getElementById("segmentTotal");
   const startAtRow = document.getElementById("startAtRow");
   const startSegmentInput = document.getElementById("startSegment");
@@ -1680,7 +1674,7 @@ function fmtDuration(seconds) {
       fpsModeSelect,
       manualFpsInput,
       sequentialRedundancyInput,
-      startSegmentInput, linkReceiver,
+      startSegmentInput,
     ].forEach(el => el.disabled = !enabled);
     fountainRedundancyInput.disabled = !enabled || !config.fountainAutoStop;
     senderPcSelect.disabled = !enabled || state.tuning;
@@ -1764,7 +1758,7 @@ function fmtDuration(seconds) {
   }
 
   function updateCalibrationHint() {
-    if (isSegmentedLoaded() && (!isReceiverApiEnabled() || !linkReceiver.checked)) {
+    if (isSegmentedLoaded() && !runtimeOptions.receiverApi) {
       calibrationHint.textContent = "To resume, enter the first missing segment shown on the receiver.";
       return;
     }
@@ -2199,8 +2193,7 @@ function fmtDuration(seconds) {
 
   function updateStartSegmentUi() {
     const loaded = isSegmentedLoaded();
-    linkRow.hidden = !loaded || !isReceiverApiEnabled();
-    const show = loaded && (linkRow.hidden || !linkReceiver.checked);
+    const show = loaded && !runtimeOptions.receiverApi;
     startBtn.textContent = show && Number(startSegmentInput.value) > 1
       ? "Resume transmission" : "Start transmission";
     startAtRow.hidden = !show;
@@ -2398,10 +2391,15 @@ function fmtDuration(seconds) {
         + "Check the receiver (disk, errors), then start again." });
   }
 
+  // Repeat the transfer header after fullscreen settles. A browser overlay can
+  // obscure these frames without costing a single droplet of the chosen segment.
+  const RESUME_LEAD_FRAMES = 12;
+
   // One header frame at each segment start and every SEG_HEADER_INTERVAL_FRAMES,
   // droplets otherwise. Returns false (the last frame stays up) while reading.
   function renderSegmentedFrame() {
-    if (state.segHeaderOnly) {
+    const leading = !state.segLinked && state.segQueue[0] > 0 && state.frame < RESUME_LEAD_FRAMES;
+    if (leading || state.segHeaderOnly) {
       bytesToValues(segmentHeaderFrame(), config.bpc); drawValues(state.vals, config.bpc);
       return true;
     }
@@ -2577,7 +2575,8 @@ function fmtDuration(seconds) {
     state.calibrateOnly = calibrateOnly;
     state.trial = options.trial === true;
     state.segmented = !calibrateOnly && !state.trial && isSegmentedLoaded();
-    state.segLinked = isReceiverApiEnabled() && (!state.segmented || linkReceiver.checked);
+    // A saved PC profile alone must never enable network feedback for file resume.
+    state.segLinked = state.segmented ? runtimeOptions.receiverApi : isReceiverApiEnabled();
     state.segQueue = []; state.segPos = 0; state.seg = null; state.nextSegPromise = null;
     state.segPasses = new Map();
     state.segHeaderOnly = false;
@@ -3166,7 +3165,6 @@ function fmtDuration(seconds) {
   });
 
   startBtn.addEventListener("click", startSending);
-  linkReceiver.addEventListener("change", updateStartSegmentUi);
   for (const event of ["input", "change"]) {
     startSegmentInput.addEventListener(event, updateStartSegmentUi);
   }
@@ -3694,7 +3692,6 @@ function fmtDuration(seconds) {
   // ── Init ───────────────────────────────
   loadSettings();
   const urlOptions = applyUrlParams();
-  linkReceiver.checked = runtimeOptions.receiverApi;
   updateModeCallout();
   updateCalibrationHint();
   recalcDerived();
