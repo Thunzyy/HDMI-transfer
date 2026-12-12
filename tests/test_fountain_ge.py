@@ -367,3 +367,35 @@ class TestGESafeguards:
         decoder.try_gaussian_elimination()
 
         assert called["n"] == 1
+
+
+def test_rank_deficient_equations_can_still_recover_one_chunk():
+    chunks = _make_chunks(4)
+    decoder = FountainDecoder(4, CHUNK_SIZE)
+    for indices in ({0, 1}, {0, 1, 2}, {0, 1}, {1, 3}):
+        entry = [indices, _build_droplet_raw(indices, chunks)]
+        decoder.droplets.append(entry)
+        for idx in indices:
+            decoder.chunk_to_droplets[idx].append(entry)
+    assert decoder.gaussian_elimination_fallback()
+    assert set(decoder.chunks) == {2}
+    np.testing.assert_array_equal(decoder.chunks[2], chunks[2])
+    decoder.resolve_chunk(0, chunks[0].copy())
+    assert decoder.get_file_data() == b"".join(chunk.tobytes() for chunk in chunks)
+
+
+@pytest.mark.parametrize("loss", [0.0, 0.1, 0.15])
+def test_1080p_segment_recovers_with_25_percent_budget(loss):
+    # Keep the actual 32 MiB / 2 bpc equation matrix, with short test payloads.
+    k = 1383
+    chunks = _make_chunks(k)
+    decoder = FountainDecoder(k, CHUNK_SIZE)
+    rng = np.random.default_rng(42)
+    for seed in range(1, 1730):
+        if rng.random() < loss:
+            continue
+        decoder.add_droplet(seed, _build_droplet_from_seed(seed, k, chunks))
+        if decoder.is_complete():
+            break
+    assert decoder.is_complete()
+    assert decoder.get_file_data() == b"".join(chunk.tobytes() for chunk in chunks)

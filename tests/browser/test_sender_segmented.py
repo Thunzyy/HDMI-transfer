@@ -488,3 +488,23 @@ def test_linked_receiver_that_finished_the_transfer_at_start_is_a_success(browse
         "window.receiverState = {active: false, state: 'complete', transfer_id: arguments[0],"
         " preflight_required: true, preflight_state: 'waiting'}", info["transfer"]["hex"])
     wait.until(lambda d: label(d) == "Completed")
+
+
+def test_redundancy_percent_offline_at_30_fps(browser):
+    wait = open_sender(browser, "&fpsMode=manual&manualFps=30&fountainAutoStop=0&bpc=2")
+    field = browser.find_element(By.ID, "fountainRedundancyInput")
+    assert field.is_displayed() and field.is_enabled()
+    assert field.get_attribute("value") == "50"
+    assert text(browser, "statRate") == "466 KB/s"
+    browser.execute_script("""
+        arguments[0].value = '35';
+        arguments[0].dispatchEvent(new Event('change'));
+    """, field)
+    assert text(browser, "statRate") == "518 KB/s"
+    browser.refresh()
+    assert browser.find_element(By.ID, "fountainRedundancyInput").get_attribute("value") == "35"
+    browser.execute_script("document.documentElement.requestFullscreen = () => Promise.resolve();")
+    drop_fake_file(browser, wait, SEGMENT_SIZE + 100)
+    _start_offline(browser, wait)
+    assert _wait_for_pass(browser, wait, 0)["target"] == 1868  # ceil(1383 * 1.35)
+    stop(browser)

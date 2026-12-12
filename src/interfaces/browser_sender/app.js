@@ -421,7 +421,7 @@
       else if (d.fpsMode) config.fpsMode = d.fpsMode;
       if (d.manualFps) config.manualFps = d.manualFps;
       if (typeof d.fountainRedundancy === "number" && Number.isFinite(d.fountainRedundancy)) {
-        config.fountainRedundancy = Math.max(0, Math.min(5, d.fountainRedundancy));
+        config.fountainRedundancy = d.fountainRedundancy >= 1 ? Math.min(5, d.fountainRedundancy) : 1.5;
       }
       if (typeof d.sequentialRedundancy === "number" && Number.isFinite(d.sequentialRedundancy)) {
         config.sequentialRedundancy = Math.max(1, Math.min(16, Math.floor(d.sequentialRedundancy)));
@@ -576,10 +576,13 @@
 
   function getDisplayedThroughputKbps() {
     const fps = getEffectiveFps();
-    const repeats = config.protocol === "sequential"
-      ? Math.max(1, config.sequentialRedundancy)
-      : 1;
-    return (config.payloadSize * fps) / repeats / 1024;
+    if (config.protocol === "sequential") {
+      return config.payloadSize * fps / Math.max(1, config.sequentialRedundancy) / 1024;
+    }
+    const segmented = isSegmentedLoaded() || !state.rawBytes;
+    const payload = segmented ? segPayloadSize() : config.payloadSize;
+    const dataShare = segmented ? 1 - 1 / SEG_HEADER_INTERVAL_FRAMES : 1;
+    return payload * fps * dataShare / Math.max(1, config.fountainRedundancy) / 1024;
   }
 
   function updateDerivedStats() {
@@ -631,7 +634,7 @@
       sequentialRedundancyInput,
       startSegmentInput,
     ].forEach(el => el.disabled = !enabled);
-    fountainRedundancyInput.disabled = !enabled || !config.fountainAutoStop;
+    fountainRedundancyInput.disabled = !enabled;
     senderPcSelect.disabled = !enabled || state.tuning;
     refreshTuneButton();
   }
@@ -640,7 +643,8 @@
     fountainRedundancyRow.style.display = config.protocol === "fountain" ? "" : "none";
     sequentialRedundancyRow.style.display = config.protocol === "sequential" ? "" : "none";
     fountainAutoStopInput.checked = !!config.fountainAutoStop;
-    fountainRedundancyInput.disabled = state.running || !config.fountainAutoStop;
+    document.getElementById("fountainAutoStopRow").style.display = config.protocol === "fountain" ? "" : "none";
+    fountainRedundancyInput.disabled = state.running;
     sequentialRedundancyInput.disabled = state.running;
   }
 
@@ -1014,12 +1018,15 @@
     const W = config.width, BS = config.blockSize, R = config.rows, C = config.cols;
     const levels = BPC_LEVELS[bpc];
     let vi = 0;
-    for (let r = 0; r < R; r++) { const sy = r*BS;
+    for (let r = 0; r < R; r++) { const line = r * BS * W;
       for (let c = 0; c < C; c++) {
         const rV = levels[vals[vi++]], gV = levels[vals[vi++]], bV = levels[vals[vi++]];
         const color = 0xFF000000|(bV<<16)|(gV<<8)|rV;
-        const sx = c*BS;
-        for (let y = 0; y < BS; y++) { const ro = (sy+y)*W+sx; buf.fill(color, ro, ro+BS); }
+        const start = line + c * BS;
+        buf.fill(color, start, start + BS);
+      }
+      for (let y = 1; y < BS; y++) {
+        buf.copyWithin(line + y * W, line, line + W);
       }
     }
     ctx.putImageData(imageData, 0, 0);
@@ -2205,11 +2212,13 @@
     saveSettings();
   });
   fountainRedundancyInput.addEventListener("change", () => {
-    const val = Math.max(0, Math.min(5, Number(fountainRedundancyInput.value)));
-    config.fountainRedundancy = Number.isFinite(val) ? val : 1.5;
-    fountainRedundancyInput.value = config.fountainRedundancy.toFixed(2);
+    const percent = fountainRedundancyInput.valueAsNumber;
+    config.fountainRedundancy = Number.isFinite(percent)
+      ? (100 + Math.max(0, Math.min(400, Math.round(percent)))) / 100 : 1.5;
+    fountainRedundancyInput.value = Math.max(0, Math.round(config.fountainRedundancy * 100) - 100);
     if (state.rawBytes && config.protocol === "fountain") rechunk();
     updateDerivedStats();
+    updateChips();
     saveSettings();
   });
   fountainAutoStopInput.addEventListener("change", () => {
@@ -2632,7 +2641,7 @@
   profileSelect.value = config.profileName;
   resolutionSelect.value = `${config.width}x${config.height}`;
   blockSizeSelect.value = String(config.blockSize);
-  fountainRedundancyInput.value = config.fountainRedundancy.toFixed(2);
+  fountainRedundancyInput.value = Math.max(0, Math.round(config.fountainRedundancy * 100) - 100);
   sequentialRedundancyInput.value = String(config.sequentialRedundancy);
   fpsModeSelect.value = config.fpsMode;
   manualFpsInput.value = config.manualFps;

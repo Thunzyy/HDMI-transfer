@@ -228,98 +228,84 @@ class FountainDecoder:
         Returns ``True`` if any new chunks were resolved, ``False``
         otherwise (e.g. underdetermined system or no unresolved work).
         """
-        # 1. Collect unresolved droplets
-        unresolved = [
-            (d[0].copy(), d[1].copy())
-            for d in self.droplets
-            if len(d[0]) > 0
-        ]
-        if not unresolved:
+        # Eliminate on packed coefficients first. A second bitset records
+        # which original droplets to XOR, avoiding repeated 24 KiB payload
+        # operations on dependent equations and unsuccessful attempts.
+        unresolved = sorted(
+            ((indices, data) for indices, data in self.droplets if indices),
+            key=lambda row: len(row[0]),
+        )
+        unknowns = {idx for indices, _ in unresolved for idx in indices} - self.chunks.keys()
+        if not unknowns or len(unresolved) < len(unknowns):
             return False
 
-        # 2. Identify unknown chunk indices
-        unknown_set: set[int] = set()
-        for indices, _ in unresolved:
-            unknown_set.update(indices)
-
-        # Remove any chunk indices that are already known
-        unknown_set -= set(self.chunks.keys())
-        if not unknown_set:
-            return False
-
-        unknown_list = sorted(unknown_set)
-        col_map = {chunk_idx: col for col, chunk_idx in enumerate(unknown_list)}
-        n_unknowns = len(unknown_list)
-        n_equations = len(unresolved)
-
-        # 3. Underdetermined check
-        if n_equations < n_unknowns:
-            return False
-
-        # 4. Build binary matrix M (n_equations x n_unknowns) in GF(2)
-        #    and data matrix D (n_equations x payload_size)
-        M = np.zeros((n_equations, n_unknowns), dtype=np.uint8)
-        D = np.zeros((n_equations, self.payload_size), dtype=np.uint8)
-
-        for row, (indices, data) in enumerate(unresolved):
-            # XOR out any known chunks from this droplet's data
-            row_data = data.copy()
-            for idx in list(indices):
-                if idx in self.chunks:
-                    row_data ^= self.chunks[idx]
-                elif idx in col_map:
-                    M[row, col_map[idx]] = 1
-            D[row] = row_data
-
-        # 5. Forward elimination (row echelon form in GF(2))
-        pivot_row = 0
-        pivot_cols: list[int] = []  # tracks which column each pivot row solves
-
-        for col in range(n_unknowns):
-            # Find pivot: first row at or below pivot_row with M[row][col] == 1
-            found = -1
-            for row in range(pivot_row, n_equations):
-                if M[row, col] == 1:
-                    found = row
+        columns = sorted(unknowns)
+        bits = {idx: 1 << col for col, idx in enumerate(columns)}
+        pivots: dict[int, tuple[int, int]] = {}
+        # Number independent rows only, so duplicate droplets never
+        # increase the bitset width or the payload snapshot size.
+        basis = []
+        for indices, data in unresolved:
+            mask = sum(bits.get(idx, 0) for idx in indices)
+            sources = 1 << len(basis)
+            while mask:
+                col = mask.bit_length() - 1
+                if col not in pivots:
+                    basis.append((indices, data))
+                    pivots[col] = mask, sources
                     break
+                other, recipe = pivots[col]
+                mask ^= other
+                sources ^= recipe
+            if len(pivots) == len(columns):
+                break
 
-            if found == -1:
-                continue  # No pivot in this column; skip
+        # Substitute in ascending pivot order. Retain free variables so
+        # they can cancel even when the matrix is rank deficient.
+        solved = {}
+        for col in sorted(pivots):
+            mask, sources = pivots[col]
+            mask ^= 1 << col
+            remaining = mask
+            while remaining:
+                lower = remaining.bit_length() - 1
+                remaining ^= 1 << lower
+                if lower in pivots:
+                    other, recipe = pivots[lower]
+                    mask ^= other
+                    sources ^= recipe
+            pivots[col] = mask | (1 << col), sources
+            if not mask:
+                solved[columns[col]] = sources
 
-            # Swap pivot row into position
-            if found != pivot_row:
-                M[[pivot_row, found]] = M[[found, pivot_row]]
-                D[[pivot_row, found]] = D[[found, pivot_row]]
+        if not solved:
+            return False
 
-            # Eliminate all other rows with a 1 in this column
-            for row in range(n_equations):
-                if row != pivot_row and M[row, col] == 1:
-                    M[row] ^= M[pivot_row]  # GF(2) XOR
-                    D[row] ^= D[pivot_row]  # GF(2) XOR
+        # Peeling mutates droplets in place. Snapshot the source
+        # equations before propagating the first recovered chunk.
+        payloads = []
+        for indices, data in basis:
+            payload = data.copy()
+            for idx in indices:
+                if idx in self.chunks:
+                    payload ^= self.chunks[idx]
+            payloads.append(payload)
 
-            pivot_cols.append(col)
-            pivot_row += 1
+        # Prefer chunks that immediately unlock other two-term equations.
+        def peeling_gain(idx: int) -> int:
+            return sum(len(d[0]) == 2 for d in self.chunk_to_droplets[idx])
 
-        # 6. Back-substitution: extract solved chunks
-        #    After full elimination (forward + back in one pass above),
-        #    each pivot row has exactly one 1 in its pivot column.
-        resolved_any = False
-        for p_row, col in enumerate(pivot_cols):
-            # Verify this row has a clean pivot (M[p_row][col] == 1)
-            if M[p_row, col] != 1:
+        for idx in sorted(solved, key=peeling_gain, reverse=True):
+            if idx in self.chunks:
                 continue
-
-            # Check that no other unknowns remain in this row
-            row_sum = int(np.sum(M[p_row]))
-            if row_sum != 1:
-                continue  # Row has other unknowns; cannot solve
-
-            chunk_idx = unknown_list[col]
-            if chunk_idx not in self.chunks:
-                self.resolve_chunk(chunk_idx, D[p_row].copy())
-                resolved_any = True
-
-        return resolved_any
+            sources = solved[idx]
+            chunk = np.zeros(self.payload_size, dtype=np.uint8)
+            while sources:
+                row = sources.bit_length() - 1
+                xor_into(chunk, payloads[row])
+                sources ^= 1 << row
+            self.resolve_chunk(idx, chunk)
+        return True
 
 
 # ---------------------------------------------------------------------------

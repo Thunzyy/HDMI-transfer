@@ -25,7 +25,8 @@ DEFAULT_FOUNTAIN_TUNING = FountainTuning(
     degree_delta=0.05,
     max_avg_overhead=1.10,
     ge_max_total_chunks=2048,
-    ge_max_unknowns=1024,
+    # Include a full 32 MiB 1080p 2-bpc segment (1383 chunks).
+    ge_max_unknowns=1536,
     ge_interval_unknown_threshold=64,
     ge_min_interval_s=0.0,
     ge_progress_min_gain_floor=6,
