@@ -70,9 +70,23 @@ def test_collapse_buttons_live_in_the_side_panels(browser, server):
             message=f"{panel_id} width wrong: {state(panel_id)}",
         )
 
+    def assert_continuous_panels():
+        assert browser.execute_script("""
+            const rect = sel => document.querySelector(sel).getBoundingClientRect();
+            const left = rect('#toggleLeftPanel'), right = rect('#toggleRightPanel');
+            const pill = rect('.h-pill');
+            return left.top === right.top && rect('#panel').top === 0 && rect('#sidebar').top === 0
+                && (pill.right <= right.left || right.right <= pill.left)
+                && document.elementFromPoint(pill.left + 5, pill.top + 10).closest('.h-pill') !== null
+                && [...document.querySelectorAll('.sidebar-head')].every(head =>
+                    getComputedStyle(head).borderBottomWidth === '0px');
+        """)
+
+    assert_continuous_panels()
     # Collapsed panels stay as rails that keep their button, so they can be reopened.
     toggle(left, "sidebar", True)
     toggle(right, "panel", True)
+    assert_continuous_panels()
     assert left.is_displayed() and right.is_displayed()
     assert not browser.find_element(By.ID, "senderProfileSelect").is_displayed()
     toggle(left, "sidebar", False)

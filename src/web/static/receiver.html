@@ -48,11 +48,14 @@
 .auto-status.warn{color:var(--yellow)}
 
 /* Collapsible side panels: a collapsed panel stays as a rail with its button */
-.rail-head{display:flex;justify-content:flex-end;padding:8px 10px 0}
-.rail-head-start{justify-content:flex-start;padding:8px 10px 0;border-bottom:none}
-body.right-collapsed #panel{width:52px}
-body.right-collapsed #panel .panel-section{display:none}
-body.right-collapsed #panel .rail-head{justify-content:center;padding:8px 0 0}
+@media (min-width:761px){
+  #panel .sidebar-head{justify-content:flex-start}
+  #header .h-end{position:relative;z-index:3}
+  body.right-collapsed #panel{width:52px}
+  body.right-collapsed #panel .panel-section{display:none}
+  body.right-collapsed #panel .sidebar-head{justify-content:center;padding:0}
+  body.right-collapsed #header .h-end{margin-right:52px}
+}
 
 /* Center */
 #center{flex:1;display:flex;flex-direction:column;overflow:hidden;min-width:0}
@@ -425,7 +428,7 @@ a.tb-file:hover svg{color:var(--accent)}
   </main>
 
   <aside id="panel" aria-label="Transfer status">
-    <div class="rail-head rail-head-start">
+    <div class="sidebar-head">
       <button class="icon-btn" id="toggleRightPanel" type="button" aria-controls="panel" aria-expanded="true" data-float-tip="Hide transfer panel" aria-label="Hide transfer panel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button>
     </div>
     <div class="panel-section">

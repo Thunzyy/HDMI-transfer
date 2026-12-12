@@ -110,11 +110,11 @@ button:disabled,select:disabled{cursor:not-allowed}
 .sidebar-head{display:none}
 @media (min-width:761px){
   #layout{overflow:visible}
-  #sidebar{position:relative;margin-top:calc(-1 * var(--header-height))}
+  #sidebar,#panel{position:relative;margin-top:calc(-1 * var(--header-height))}
   .sidebar-head{
     position:sticky;top:0;z-index:2;flex:0 0 var(--header-height);
     display:flex;align-items:center;justify-content:flex-end;padding:0 10px;
-    background:var(--surface-75);border-bottom:1px solid var(--border);
+    background:var(--surface-75);
   }
   body.left-collapsed #sidebar{width:52px}
   body.left-collapsed #sidebar .sidebar-head{justify-content:center;padding:0}
