@@ -131,7 +131,7 @@ def _run_node(layout, payload, segsize, frame, name, indices=None, count=6) -> d
             "indices": json.dumps(indices), "count": count,
         }
     )
-    result = subprocess.run([node, "-"], input=script, capture_output=True, text=True, timeout=60)
+    result = subprocess.run([node, "-"], input=script, capture_output=True, encoding="utf-8", timeout=60)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
 
@@ -170,7 +170,7 @@ def _run_node_snippet(body: str, *, extra: str = ""):
         + (SENDER / "segments.js").read_text(encoding="utf-8") + "\n"
         + extra + "\n(async () => {\n" + body + "\n})().catch((e) => { console.error(e); process.exit(1); });"
     )
-    result = subprocess.run([node, "-"], input=script, capture_output=True, text=True, timeout=60)
+    result = subprocess.run([node, "-"], input=script, capture_output=True, encoding="utf-8", timeout=60)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
 
@@ -223,7 +223,7 @@ def test_worker_frames_match_synchronous_encoder_on_full_and_repair_passes():
         const inline = inlineSegmentFrame(frameSize, header, 2, K);
         for (const pass of [0, 1, 2]) {
           const {target, seed} = offlinePassPlan(k, Math.ceil(k * 1.4), pass, true);
-          const frames = await prepareInlineFrames({blob, header, index: 2, frameSize, target, seed});
+          const { frames } = await prepareInlineFrames({blob, header, index: 2, frameSize, target, seed});
           if (new Set(frames.map(f => f.buffer)).size !== target) throw Error("shared buffer");
           for (let i = 0; i < target; i++) {
             const expected = inline.render(chunks, segmentWireSeed(K, seed + i));
@@ -233,6 +233,39 @@ def test_worker_frames_match_synchronous_encoder_on_full_and_repair_passes():
       }
       console.log(true);
     """)
+
+
+def test_offline_repair_reuses_only_the_digest_and_has_identical_wire_bytes():
+    source = "\n".join((SENDER / f).read_text(encoding="utf-8") for f in (
+        "wasm.generated.js", "rs.js", "segmented_sender.js",
+    ))
+    assert _run_node_snippet("""
+      const name = "repair.bin", original = computeSHA256;
+      let hashes = 0;
+      computeSHA256 = bytes => { hashes++; return original(bytes); };
+      for (const codec of ["rs", "zones"]) {
+        for (const size of [51, 8 * 511 - 36, 8 * 511 + 9]) {
+          const content = Uint8Array.from({ length: size }, (_, i) => i * 19);
+          const blob = new Blob([content]);
+          const stream = { totalSize:size, manifestSize:0, entries:[{ kind:"file", offset:0, size, file:blob }] };
+          const header = { name, transferId: 31n, segmentSize: size, totalSize: size,
+                           manifestSize: 0, segmentCount: 1 };
+          const job = { blob, header, index:0, codec, frameSize:511 + inlinePrefixSize(name,codec) };
+          const full = await prepareInlineFrames({ ...job, seed:1, target:13 });
+          const repair = { ...job, seed:14, target:2 };
+          const fresh = await prepareInlineFrames(repair);
+          const count = hashes;
+          const cached = await prepareInlineFrames({ ...repair, digest:full.digest });
+          const normal = await readWrappedSegment(stream, header, 0, full.digest);
+          if (hashes !== count || full.digest.length !== 32) throw Error("unnecessary hash");
+          if (Buffer.compare(normal.wrapped, wrapSegment(content, await original(content)))) throw Error("fallback");
+          for (let i = 0; i < repair.target; i++) {
+            if (Buffer.compare(fresh.frames[i], cached.frames[i])) throw Error("parity mismatch");
+          }
+        }
+      }
+      console.log(hashes === 12);
+    """, extra=source)
 
 
 def test_padding_preserves_data_and_spans_the_hdmi_range_on_every_pass():
@@ -521,13 +554,17 @@ def test_rs_browser_wasm_and_js_recover_missing_rows(codec):
       const header = { name, transferId: 31n, segmentSize: data.length, totalSize: data.length,
                        manifestSize: 41, segmentCount: 1 };
       const job = {blob: new Blob([data]), header, index: 0, frameSize, target: 16, seed: 1, codec};
-      const first = await prepareInlineFrames(job);
+      const { frames: first } = await prepareInlineFrames(job);
       if (!rsModule) throw new Error("Wasm module did not load");
       rsModule = null;
-      const second = await prepareInlineFrames(job);
+      const { frames: second } = await prepareInlineFrames(job);
       if (!first.every((f, i) => Buffer.from(f).equals(Buffer.from(second[i])))) throw Error("parity mismatch");
       const repair = offlinePassPlan(11, 16, 1, true, true);
-      if (repair.target !== 1 || repair.seed !== 17) throw Error("repair position");
+      if (repair.target !== 2 || repair.seed !== 17) throw Error("repair position");
+      const next = offlinePassPlan(11, 16, 2, true, true);
+      if (next.target !== 16 || next.seed !== 19) throw Error("overlapping next pass");
+      const single = offlinePassPlan(11, 16, 1, false, true);
+      if (single.target !== 16 || single.seed !== 17) throw Error("single segment loop");
       console.log(JSON.stringify(first.map(f => Buffer.from(f).toString("hex"))));
     """, extra=source)
     decoder = ReedSolomonDecoder(11, 519, codec == "zones")
@@ -561,8 +598,8 @@ def test_rs_browser_wasm_and_js_recover_missing_rows(codec):
     assert verified_segment_view(decoder.get_file_data()) == bytes(i * 19 % 256 for i in range(11 * 519 - 63))
 
 
-@pytest.mark.parametrize("depth", [2, 4, 8])
-def test_interleaved_rs_repair_roundtrip_to_disk(tmp_path, depth):
+@pytest.mark.parametrize("depth", [1, 2, 4, 8])
+def test_offline_rs_repair_roundtrip_to_disk(tmp_path, depth):
     from hdmi_transfer.adapters.segment_store import SegmentStore
     from hdmi_transfer.application.segmented_receive import SegmentedReceive
     from hdmi_transfer.core.protocols.segmented import (
@@ -572,7 +609,7 @@ def test_interleaved_rs_repair_roundtrip_to_disk(tmp_path, depth):
 
     width = 512
     segment_size = 9 * width - 36
-    payload = bytes((n * 17 + 3) % 256 for n in range(segment_size * depth - 100))
+    payload = bytes((n * 17 + 3) % 256 for n in range(segment_size * max(2, depth) - 100))
     manifest = encode_manifest([ManifestEntry("dense.bin", "file", len(payload), 1700000000000)])
     stream = manifest + payload
     source = "\n".join((SENDER / f).read_text(encoding="utf-8") for f in (
@@ -583,21 +620,27 @@ def test_interleaved_rs_repair_roundtrip_to_disk(tmp_path, depth):
       const name = "dense.bin", codec = "zones", blob = new Blob([Buffer.from(hex,"hex")]);
       const frameSize = width + inlinePrefixSize(name, codec);
       const header = { name, transferId: 0xabcdef0000000031n, segmentSize, totalSize: blob.size,
-                       manifestSize, segmentCount: depth };
+                       manifestSize, segmentCount: Math.max(2, depth) };
       const result = [];
       for (const pass of [0,1]) {
-        const {target, seed} = offlinePassPlan(9,12,pass,true,true,depth);
-        const group = Array.from({length:depth}, (_, index) => ({index, sent:0, K:9, pass, target}));
+        // K=9 and a 13-frame first pass reproduce the two-row deficit on segment 93.
+        const {target, seed} = offlinePassPlan(9, 13, pass, true, true);
+        const group = Array.from({length:header.segmentCount}, (_, index) => ({index, sent:0, K:9, pass, target}));
         for (const lane of group) {
           const index = lane.index;
-          lane.frames = await prepareInlineFrames({
+          const { frames } = await prepareInlineFrames({
             blob: blob.slice(index*segmentSize,(index+1)*segmentSize), header, index,
             frameSize, target, seed, codec
           });
+          lane.frames = frames;
         }
-        for (let lane=0; lane>=0; lane=nextLane(group,lane)) {
+        function next(lane) {
+          if (depth === 1 && group[lane].sent < target) return lane;
+          return nextLane(group, lane);
+        }
+        for (let lane = 0; lane >= 0; lane = next(lane)) {
           const part = group[lane], bytes = part.frames[part.sent++];
-          if (pass === 0 && lane === 0 && part.sent <= 5) continue;
+          if (pass === 0 && lane === 0 && part.sent <= 6) continue;
           result.push(Buffer.from(bytes).toString("hex"));
         }
       }

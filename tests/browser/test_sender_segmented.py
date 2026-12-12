@@ -157,7 +157,7 @@ def test_folder_in_fountain_mode_is_not_zipped(browser, tmp_path):
     }
 
 
-@pytest.mark.parametrize("depth", [2, 4, 8])
+@pytest.mark.parametrize("depth", [1, 2, 4, 8])
 def test_offline_targeted_interleaved_repair(browser, depth):
     wait = open_sender(browser, "&profile=hd2&bpc=4&segmentSize=2097152")
     browser.execute_script("""
@@ -175,6 +175,12 @@ def test_offline_targeted_interleaved_repair(browser, depth):
     assert text(browser, "startBtn") == "Repair transfer"
     browser.execute_script("""
         window.rows = [];
+        window.jobs = [];
+        const send = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function(job, ...args) {
+          window.jobs.push([job.index,job.seed,job.target,job.digest?.byteLength || 0]);
+          return send.call(this, job, ...args);
+        };
         const proto = CanvasRenderingContext2D.prototype, put = proto.putImageData;
         proto.putImageData = function(...args) {
           const {seg} = window.__senderDebug();
@@ -194,8 +200,14 @@ def test_offline_targeted_interleaved_repair(browser, depth):
         assert actual["segQueue"] == wanted and actual["interleave"] == depth
         assert [i for i, _, _ in rows[:depth]] == wanted[:depth]
         assert {i for i, _, _ in rows} == set(wanted)
+        jobs = browser.execute_script("return window.jobs")
         for i in wanted:
             assert [n for j, p, n in rows if i == j and p == 1] == [1, 2]
+            first, repair, *later = [job for job in jobs if job[0] == i]
+            assert first[1] == 1 and first[3] == 0
+            assert repair == [i, first[2] + 1, 2, 32]
+            if later:
+                assert later[0][1:] == [first[2] + 3, first[2], 0]
     finally:
         stop(browser)
 

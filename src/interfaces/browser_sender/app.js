@@ -133,8 +133,8 @@
   if (typeof document === "undefined") {
     self.onmessage = async ({ data }) => {
       try {
-        const frames = await prepareInlineFrames(data);
-        self.postMessage(frames, frames.map(frame => frame.buffer));
+        const batch = await prepareInlineFrames(data);
+        self.postMessage(batch, batch.frames.map(frame => frame.buffer));
       } catch {
         self.postMessage(null);
       }
@@ -401,6 +401,7 @@
     segQueue: [], segPos: 0, depth: 1, group: null, pendingGroup: null,
     seg: null, // { index, K, chunks, sent, target, pos, seed, pass, payloadSize, wrappedLength }
     segLinked: false, // the run asks the receiver which segments it has
+    repairHashes: new Map(),
     segPasses: new Map(), // offline: segment index -> passes started, for fresh seeds
     segHeaderOnly: false, // linked: nothing missing, header frames until the receiver finishes
     frameWorkers: [],
@@ -1385,7 +1386,7 @@
     const inline = inlineEnabled() ? inlineSegmentFrame(segmentFrameSize(), state.transfer.header, index, K, undefined, segmentCodec()) : null;
     const frame = inline ? inline.frame : new Uint8Array(segmentFrameSize());
     const repair = !!inline && !state.segLinked && state.segQueue.length > 1;
-    const { target, seed } = offlinePassPlan(K, segmentTarget(K), pass, repair, segmentCodec() !== "fountain", state.depth);
+    const { target, seed } = offlinePassPlan(K, segmentTarget(K), pass, repair, segmentCodec() !== "fountain");
     // The wrap length and SHA-256 exclude the unused tail. Fill it
     // even on the last, often nearly empty, systematic frame.
     if (inline) fillSegmentPadding(chunks[K - 1], wrapped.length - (K - 1) * payloadSize);
@@ -1430,7 +1431,7 @@
     const current = active.reduce((n, seg) => n + perSegment(Math.max(0, seg.target - seg.sent)), 0);
     const after = Math.max(0, state.segQueue.length - state.segPos - active.length);
     const plan = offlinePassPlan(fullK, segmentTarget(fullK), state.seg?.pass || 0,
-      inlineEnabled() && !state.segLinked && state.segQueue.length > 1, segmentCodec() !== "fountain", state.depth);
+      inlineEnabled() && !state.segLinked && state.segQueue.length > 1, segmentCodec() !== "fountain");
     return current + after * perSegment(plan.target);
   }
 
@@ -1456,33 +1457,49 @@
     return workers;
   }
 
-  function prepareBatch(worker, stream, header, index, frameSize, target, seed, magic, codec = segmentCodec()) {
+  function prepareBatch(worker, stream, header, index, frameSize, target, seed, { magic, codec, digest }) {
     if (!worker?.active || target * frameSize > 64 * 1024 * 1024) return null;
     const start = index * header.segmentSize;
     const end = Math.min(start + header.segmentSize, stream.totalSize);
     const blob = streamRangeBlob(stream, start, end);
-    return worker.prepare({ blob, header, index, frameSize, target, seed, magic, codec });
+    return worker.prepare({ blob, header, index, frameSize, target, seed, magic, codec, digest });
   }
+
+  // Same immutable file selection and segment boundaries for one offline run.
+  // Cache only the 32-byte wrap digest from a full pass until its short repair.
+  // Cap the entry count even for very large folders. A miss just hashes again.
+  const MAX_REPAIR_HASHES = 16384;
 
   // Linked runs can renegotiate their grid mid-segment. Single-segment
   // loops reuse their chunks. Only a fixed, dense offline pass is batched.
   async function readForPass(index, runId, frameWorker) {
     const { transfer, stream } = state;
     const pass = startSegmentPass(index);
+    const codec = segmentCodec();
+    const cache = !state.segLinked && codec !== "fountain" && state.segQueue.length > 1
+      ? state.repairHashes : null;
+    const digest = pass % 2 ? cache?.get(index) : undefined;
+    cache?.delete(index);
+    const remember = hash => {
+      if (cache && pass % 2 === 0 && cache.size < MAX_REPAIR_HASHES) cache.set(index, hash);
+    };
     if (frameWorker?.active) {
       const start = index * transfer.segmentSize;
       const end = Math.min(start + transfer.segmentSize, stream.totalSize);
       const payloadSize = segPayloadSize(), frameSize = segmentFrameSize();
       const K = Math.ceil((end - start + SEG_WRAP_PREFIX_LEN) / payloadSize);
-      const { target, seed } = offlinePassPlan(K, segmentTarget(K), pass, true, segmentCodec() !== "fountain", state.depth);
-      const frames = await prepareBatch(frameWorker, stream, transfer.header, index, frameSize, target, seed);
+      const { target, seed } = offlinePassPlan(K, segmentTarget(K), pass, true, codec !== "fountain");
+      const batch = await prepareBatch(frameWorker, stream, transfer.header, index, frameSize, target, seed, { codec, digest });
       if (state.runId !== runId) return null;
-      if (frames && payloadSize === segPayloadSize()) {
-        return { frames, inline: true, index, K, payloadSize, target, seed, pass, sent: 0, pos: 0 };
+      if (batch && payloadSize === segPayloadSize()) {
+        remember(batch.digest);
+        return { frames: batch.frames, inline: true, index, K, payloadSize, target, seed, pass, sent: 0, pos: 0 };
       }
     }
-    const { wrapped } = await readWrappedSegment(stream, transfer, index);
-    return state.runId === runId ? chunkSegment(index, wrapped, pass) : null;
+    const part = await readWrappedSegment(stream, transfer, index, digest);
+    if (state.runId !== runId) return null;
+    remember(part.digest);
+    return chunkSegment(index, part.wrapped, pass);
   }
 
   // A worker accepts one job at a time. Keep batches in wire order and
@@ -1869,6 +1886,7 @@
     state.depth = 1;
     state.group = state.pendingGroup = null;
     state.segPasses = new Map();
+    state.repairHashes.clear();
     state.segHeaderOnly = false;
     segmentRow.hidden = !state.segmented;
     etaRow.hidden = !state.segmented;
@@ -2124,6 +2142,7 @@
     state.runId += 1;
     for (const worker of state.frameWorkers) worker.stop();
     state.frameWorkers = [];
+    state.repairHashes.clear();
     for (const request of receiverStatusRequests) request.abort();
     receiverStatusRequests.clear();
     state.offlineConfirmationReady = false;
@@ -3143,8 +3162,8 @@
         const pending = [];
         function queuePart(part) {
           const worker = sweepWorkers[part % (sweepWorkers.length || 1)];
-          const batch = prepareBatch(worker, stream, header, part, frameSize, plan.target, 1, TUNE_DATA, codec);
-          const read = batch || readWrappedSegment(stream, transfer, part);
+          const batch = prepareBatch(worker, stream, header, part, frameSize, plan.target, 1, { magic: TUNE_DATA, codec });
+          const read = batch ? batch.then(result => result?.frames) : readWrappedSegment(stream, transfer, part);
           read.catch(() => {}); // reported when this part is displayed
           pending.push(read);
         }

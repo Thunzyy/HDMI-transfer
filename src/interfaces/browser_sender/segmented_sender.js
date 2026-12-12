@@ -66,9 +66,9 @@ function nextLane(group, current) {
 // chance before repeating full segments. No knowledge of receiver state.
 // Alternate with full passes so a late receiver or an evicted decoder can
 // still reconstruct from scratch. Never change the manual resume suffix.
-function offlinePassPlan(k, budget, pass, repair, rs = false, depth = 1) {
-  const rsRows = depth > 1 ? 2 : 1;
-  const short = repair ? (rs ? rsRows : Math.min(budget, Math.max(4, Math.ceil(k / 10)))) : budget;
+function offlinePassPlan(k, budget, pass, repair, rs = false) {
+  // Two erasures beyond the first budget otherwise force a whole new pass.
+  const short = repair ? (rs ? 2 : Math.min(budget, Math.max(4, Math.ceil(k / 10)))) : budget;
   const offset = Math.floor(pass / 2) * (budget + short) + (pass % 2) * budget;
   return { target: pass % 2 ? short : budget, seed: ((offset + 1) >>> 0) || 1 };
 }
@@ -88,19 +88,21 @@ function linkedSegmentQueue(count, manifestIndices, missingRanges) {
 }
 
 // Reads, hashes and wraps one segment, ready to be cut into chunks.
-async function readWrappedSegment(stream, transfer, index) {
+async function readWrappedSegment(stream, transfer, index, digest) {
   const start = index * transfer.segmentSize;
   const end = Math.min(start + transfer.segmentSize, stream.totalSize);
   const content = await readStreamRange(stream, start, end);
-  return { index, wrapped: wrapSegment(content, await computeSHA256(content)) };
+  digest ??= await computeSHA256(content);
+  return { index, digest, wrapped: wrapSegment(content, digest) };
 }
 
 // One batch per worker. Each frame owns its buffer, so posting the batch
 // back needs no copies. Align the wrap to avoid copying a full segment.
-async function prepareInlineFrames({ blob, header, index, frameSize, target, seed, magic, codec = "fountain" }) {
+async function prepareInlineFrames({ blob, header, index, frameSize, target, seed, magic, codec = "fountain", digest }) {
   const payload = frameSize - inlinePrefixSize(header.name, codec);
   const bytes = new Uint8Array(await blob.arrayBuffer());
-  const wrapped = wrapSegment(bytes, await computeSHA256(bytes), payload);
+  digest ??= await computeSHA256(bytes);
+  const wrapped = wrapSegment(bytes, digest, payload);
   const { K, chunks } = segmentChunks(wrapped, payload);
   fillSegmentPadding(wrapped, SEG_WRAP_PREFIX_LEN + bytes.length);
   const frames = [];
@@ -109,16 +111,16 @@ async function prepareInlineFrames({ blob, header, index, frameSize, target, see
     frames.push(inline.render(chunks, codec === "fountain" ? segmentWireSeed(K, seed) : seed));
     seed = ((seed + 1) >>> 0) || 1;
   }
-  return frames;
+  return { frames, digest };
 }
 
 // Worker creation can be blocked by browser policy. A failed batch is read
 // again through the synchronous codec. A cancelled run never starts a retry.
 function createFrameWorker(source) {
   let worker, pending, timeout;
-  function settle(frames) {
+  function settle(batch) {
     clearTimeout(timeout);
-    if (pending) pending(frames);
+    if (pending) pending(batch);
     pending = null;
   }
   function stop() {
