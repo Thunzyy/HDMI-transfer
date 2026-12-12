@@ -72,6 +72,9 @@ def start_receiver_worker(
         if trial or calibrate_only:
             raise ValueError("Choose only one calibration mode")
         settings = {**settings, "preflight": True, "mode": "fountain", "bpc": 1}
+        # Always synchronize 1080p density trials on the robust 8 px grid.
+        if settings.get("profile") in ("hd4", "hd6"):
+            settings["profile"] = "balanced"
     trial_id = settings.get("trial_transfer_id")
     if trial_id is not None and (
         not trial or settings.get("mode") != "fountain" or not isinstance(trial_id, str)
@@ -167,7 +170,7 @@ def start_receiver_worker(
         # settings even if the browser closed or another PC was selected.
         best = result["best"]
         return app._profile_store.update(profile_id, {
-            "profile": profile_name, "mode": "fountain", "bpc": best["bpc"],
+            "profile": best["profile"], "mode": "fountain", "bpc": best["bpc"],
             "fps": best["fps"], "redundancy_pct": best["redundancy_pct"],
             "tuned_at": time.time(), "tuned_kbps": best["kbps"],
             "tuning_json": result["tuning_json"],

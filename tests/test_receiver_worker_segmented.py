@@ -586,7 +586,10 @@ def test_trial_end_does_not_stop_a_replacement_or_pause_auto_receive(app_client,
 
 
 @pytest.mark.parametrize("corrupt_hash", [False, True])
-def test_offline_tune_capture_falls_back_after_unreadable_pass(app_client, monkeypatch, tmp_path, corrupt_hash):
+@pytest.mark.parametrize("grid", ["balanced", "hd6", "hd4"])
+def test_offline_tune_capture_falls_back_after_unreadable_pass(
+    app_client, monkeypatch, tmp_path, corrupt_hash, grid,
+):
     import json
     import zlib
     from dataclasses import replace
@@ -610,7 +613,7 @@ def test_offline_tune_capture_falls_back_after_unreadable_pass(app_client, monke
     assert response.status_code == 200
     worker = app._receiver_worker
     control = SegmentedProtocol(PROFILE)
-    data_profile = replace(PROFILE, bits_per_channel=2)
+    data_profile = replace(PROFILES[grid], bits_per_channel=2)
     proto = SegmentedProtocol(data_profile)
     _, _, prefix = _file_stream()
     content, stream, prefix = _file_stream(size=2 * SEGMENT_SIZE - prefix)
@@ -635,7 +638,9 @@ def test_offline_tune_capture_falls_back_after_unreadable_pass(app_client, monke
 
     images = [build_calibration_frame(PROFILE, i) for i in range(3)]
     first = marker(0, bpc=3, fps=30, hash=digest)
-    second = marker(1, bpc=2, fps=30, hash=digest)
+    # Older senders omit the grid and always use the control profile.
+    opts = {} if grid == "balanced" else {"profile": grid}
+    second = marker(1, bpc=2, fps=30, hash=digest, **opts)
     images.extend([first, second])
     for part in range(2):
         images.extend([second, first])  # Repeated or stale control frames must not reset the pass.
@@ -653,6 +658,8 @@ def test_offline_tune_capture_falls_back_after_unreadable_pass(app_client, monke
     else:
         assert status["best"]["bpc"] == 2 and status["best"]["segments"] == 2
         assert status["profile_saved"] and saved["bpc"] == 2 and saved["fps"] == 30
+        assert saved["profile"] == status["best"]["profile"] == grid
+        assert status["best"]["block_size"] == data_profile.block_size
         assert saved["redundancy_pct"] == status["best"]["redundancy_pct"]
         assert saved["tuning_json"] == status["tuning_json"]
     assert worker._segment_store is None and not history.rows

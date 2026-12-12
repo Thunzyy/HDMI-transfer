@@ -60,7 +60,11 @@ def sample_frame(
         col_idx = np.linspace(0, src_w - 1, expected_w, dtype=int)
         frame = frame[row_idx[:, None], col_idx[None, :]]
 
-    half_block = block_size // 2
+    # On a 4 px grid the lower-right centre can mix chroma from the
+    # following cell. Use the other centre, keeping existing 8 px geometry.
+    half_block = 1 if block_size == 4 else block_size // 2
+    if offset_x == offset_y == 0 and scale_x == scale_y == 1.0:
+        return frame[half_block::block_size, half_block::block_size]
 
     # Compute sample coordinates via arange + broadcasting (general path).
     grid_x = np.arange(cols)

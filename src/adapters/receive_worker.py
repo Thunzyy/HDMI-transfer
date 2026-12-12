@@ -26,6 +26,7 @@ from typing import Callable
 
 import cv2
 
+from hdmi_transfer.adapters.fountain_pipeline import FountainPipeline
 from hdmi_transfer.application.preflight import is_calibration_frame_valid, is_preflight_start_result
 from hdmi_transfer.adapters.calibration_store import CalibrationStore, calibration_key
 from hdmi_transfer.adapters.history_store import HistoryStore
@@ -509,7 +510,7 @@ class ReceiverWorker(threading.Thread):
     def _run_offline_tune(self, cap) -> None:
         from hdmi_transfer.adapters.offline_tuning import OfflineTuning
 
-        sweep = OfflineTuning()
+        sweep = OfflineTuning(self._profile)
         deadline = time.monotonic() + 70
         while not self._stop_event.is_set() and time.monotonic() < deadline:
             ret, frame = cap.read()
@@ -517,7 +518,11 @@ class ReceiverWorker(threading.Thread):
                 time.sleep(0.001)
                 continue
             self._maybe_publish_preview(frame)
-            event = sweep.feed(self._sample_grid(self._ensure_size(frame), self._profile))
+            sized = self._ensure_size(frame)
+            event = sweep.feed(
+                self._sample_grid(sized, self._profile),
+                lambda profile: self._sample_grid(sized, profile),
+            )
             if event:
                 if event["state"] == "tuned":
                     if event["best"] and self._on_tuned:
@@ -775,6 +780,37 @@ class ReceiverWorker(threading.Thread):
 
     def _run_fountain(self, cap: CaptureSource) -> None:
         session = self._new_fountain_session()
+
+        def process(result, frames_captured):
+            if self.stop_reason is not None:
+                return False
+            if self._trial_segments and (
+                result.segmented is None or not self._trial_segments.observe(result.segmented)
+            ):
+                return False
+            protocol_name = "segmented" if result.segmented is not None else "fountain"
+            events = session.feed_frame_result(protocol_name, result)
+            for event in events:
+                data = dict(event.data)
+                data["frames_captured"] = frames_captured
+
+                if event.kind != "complete":
+                    self._publish(event.kind, data)
+                    continue
+                file_content = data.pop("file_content", None)
+                self._finish_file(data, None if file_content is None else bytes(file_content))
+                return True
+            return False
+
+        with FountainPipeline(process, self._profile.bits_per_frame // 8) as pipeline:
+            frames_captured = self._capture_fountain(cap, session, pipeline)
+        if not pipeline.completed and self._stop_event.is_set():
+            self._publish("stopped", {
+                "message": "Stopped by user",
+                "frames_captured": frames_captured,
+            })
+
+    def _capture_fountain(self, cap, session: ReceiveSession, pipeline: FountainPipeline) -> int:
         decode_frame = self._fountain_decoder(session)
         frames_captured = 0
         low_signal_streak = 0
@@ -792,7 +828,7 @@ class ReceiverWorker(threading.Thread):
             "direct_ready": self._direct_start,
         })
 
-        while not self._stop_event.is_set():
+        while not self._stop_event.is_set() and not pipeline.finished.is_set():
             ret, frame = cap.read()
             if not ret:
                 time.sleep(0.001)
@@ -841,7 +877,7 @@ class ReceiverWorker(threading.Thread):
                         picture_since = now
                     elif now - picture_since >= _DIRECT_START_STALE_AFTER_S:
                         if not self._recalibrate_after_stale_start(cap):
-                            return
+                            return frames_captured
                         picture_since = None
                         started_at = time.time()
                         continue
@@ -858,32 +894,8 @@ class ReceiverWorker(threading.Thread):
             low_signal_streak = 0
             low_signal_since = None
             self._awaiting_payload = False
-            if self._trial_segments and (
-                result.segmented is None or not self._trial_segments.observe(result.segmented)
-            ):
-                continue
-            protocol_name = "segmented" if result.segmented is not None else "fountain"
-            events = session.feed_frame_result(protocol_name, result)
-            for event in events:
-                data = dict(event.data)
-                data["frames_captured"] = frames_captured
-
-                if event.kind == "status":
-                    self._publish("status", data)
-                    continue
-
-                if event.kind == "progress":
-                    self._publish("progress", data)
-                    continue
-
-                file_content = data.pop("file_content", None)
-                self._finish_file(data, None if file_content is None else bytes(file_content))
-                return
-
-        self._publish("stopped", {
-            "message": "Stopped by user",
-            "frames_captured": frames_captured,
-        })
+            pipeline.submit(result, frames_captured)
+        return frames_captured
 
     def _recalibrate_after_stale_start(self, cap) -> bool:
         """The saved geometry decoded nothing: wait for a calibration pattern."""

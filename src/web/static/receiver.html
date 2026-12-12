@@ -308,6 +308,8 @@ a.tb-file:hover svg{color:var(--accent)}
         <select class="ui-field config-select" id="profileSelect">
           <option value="speed">Speed (120/144/240 Hz HDMI)</option>
           <option value="balanced" selected>Balanced</option>
+          <option value="hd6">1080p · 6 px</option>
+          <option value="hd4">1080p · 4 px</option>
           <option value="quality">Quality (4K, cleaner)</option>
         </select>
       </div>
@@ -911,7 +913,7 @@ a.tb-file:hover svg{color:var(--accent)}
   }
 
   function updateBadge() {
-    const m = {speed:"1920×1080 · 240 fps", balanced:"1920×1080 · 60 fps", quality:"3840×2160 · 30 fps"};
+    const m = {speed:"1920×1080 · 240 fps", balanced:"1920×1080 · 60 fps", hd6:"1920×1080 · 6 px", hd4:"1920×1080 · 4 px", quality:"3840×2160 · 30 fps"};
     badgeRes.textContent = m[profileSelect.value] || profileSelect.value;
   }
   profileSelect.addEventListener("change", updateBadge);
@@ -1233,9 +1235,16 @@ a.tb-file:hover svg{color:var(--accent)}
       if (offlineTuneRun || d.state === "tuned") {
         const best = d.best;
         if (best) {
-          const code = [best.bpc, best.fps, best.redundancy_pct].join("-");
+          const fields = [best.bpc, best.fps, best.redundancy_pct];
+          if (best.profile === "hd4" || best.profile === "hd6") fields.push(best.block_size);
+          const code = fields.join("-");
+          if (best.profile) {
+            profileSelect.value = best.profile;
+            updateBadge();
+          }
           offlineTuneResult.textContent = "Sender code " + code + " · " + best.bpc + " bpc · "
-            + best.fps + " fps · " + best.redundancy_pct + "% redundancy";
+            + best.fps + " fps · " + best.redundancy_pct + "% redundancy"
+            + (best.block_size ? " · " + best.block_size + " px" : "");
           modeSelect.value = "fountain";
           bpcSelect.value = String(best.bpc);
           if (best.estimated_kbps) offlineTuneResult.textContent += " · ~" + Math.round(best.estimated_kbps) + " KB/s";
@@ -1871,7 +1880,7 @@ a.tb-file:hover svg{color:var(--accent)}
   const cProf   = document.getElementById("cfgChipProfile");
   const cMode   = document.getElementById("cfgChipMode");
   const cBpc    = document.getElementById("cfgChipBpc");
-  const profLbl = {speed:"Speed", balanced:"Balanced", quality:"Quality"};
+  const profLbl = {speed:"Speed", balanced:"Balanced", hd6:"1080p · 6 px", hd4:"1080p · 4 px", quality:"Quality"};
   const modeLbl = {auto:"Auto", fountain:"Fountain", sequential:"Sequential"};
   function sync(){
     cProf.textContent = profLbl[profile.value] || profile.value;

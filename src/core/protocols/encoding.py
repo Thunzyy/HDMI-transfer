@@ -24,28 +24,27 @@ DECODE_THRESHOLDS: dict[int, np.ndarray] = {
 }
 
 
-def _normalize_multilevel_grid(sampled_grid: np.ndarray) -> np.ndarray:
-    """Normalize limited-range capture to full-range before quantization.
+# Quantize the 256 possible channel values once per frame. The endpoints
+# depend on HDMI range conversion, so the lookup must follow the input.
+_CHANNELS = np.arange(256, dtype=np.float32)
+_SYMBOL_BITS = {
+    n: np.unpackbits(np.arange(1 << n, dtype=np.uint8)[:, None], axis=1)[:, -n:].copy()
+    for n in (2, 3)
+}
 
-    Some capture pipelines compress levels from 0..255 to a narrower span
-    (e.g. 16..235). This hurts 2/3 bpc symbol decoding much more than 1 bpc.
-    We only normalize when the frame appears to have broad dynamic range but
-    is not already close to full-range.
-    """
-    work = sampled_grid.astype(np.float32, copy=False)
-    lo = float(np.percentile(work, 0.5))
-    hi = float(np.percentile(work, 99.5))
+
+def _channel_levels(flat: np.ndarray) -> np.ndarray:
+    """Match the 0.5/99.5 percentiles, including fractional ranks, in one pass."""
+    cumulative = np.bincount(flat, minlength=256).cumsum()
+    ranks = np.array([0.005, 0.995]) * (flat.size - 1)
+    left = np.floor(ranks)
+    lower = cumulative.searchsorted(left, side="right")
+    upper = cumulative.searchsorted(np.ceil(ranks), side="right")
+    lo, hi = (lower + (upper - lower) * (ranks - left)).tolist()
     span = hi - lo
-
-    # Skip normalization when there is not enough spread (likely sparse symbols)
-    # or when the frame already covers near-full range.
-    if span < 160.0:
-        return sampled_grid
-    if lo <= 4.0 and hi >= 251.0:
-        return sampled_grid
-
-    scaled = ((work - lo) * (255.0 / span)).clip(0, 255)
-    return scaled.astype(np.uint8)
+    if span < 160.0 or (lo <= 4.0 and hi >= 251.0):
+        return _CHANNELS
+    return ((_CHANNELS - lo) * (255.0 / span)).clip(0, 255).astype(np.uint8)
 
 
 def bytes_to_pixels(
@@ -89,21 +88,15 @@ def pixels_to_bytes(sampled_grid: np.ndarray, bpc: int) -> bytes:
     Applies multi-level quantization based on bpc, then packs to bytes.
     The input grid should already be in RGB order (caller flips BGR→RGB).
     """
-    if bpc > 1:
-        sampled_grid = _normalize_multilevel_grid(sampled_grid)
-
+    flat = sampled_grid.reshape(-1)
     thresholds = DECODE_THRESHOLDS[bpc]
-    flat = sampled_grid.reshape(-1)  # flatten all channels
-
     if bpc == 1:
-        bits = (flat > thresholds[0]).astype(np.uint8)
-    else:
-        # np.digitize returns bin indices: 0..len(thresholds)
-        symbols = np.digitize(flat, thresholds).astype(np.uint8)
-        # Convert each symbol back to bpc bits (MSB first)
-        bits = np.zeros(len(symbols) * bpc, dtype=np.uint8)
-        for i in range(bpc):
-            shift = bpc - 1 - i
-            bits[i::bpc] = (symbols >> shift) & 1
-
+        return np.packbits(flat > thresholds[0]).tobytes()
+    if not flat.size:
+        return b""
+    levels = _channel_levels(flat)
+    lut = _SYMBOL_BITS[bpc][np.digitize(levels, thresholds)]
+    # Values are bytes, so all indices are in range. Avoid a temporary
+    # int64 symbol array the size of the full sampled grid.
+    bits = np.take(lut, flat, axis=0, mode="clip")
     return np.packbits(bits).tobytes()

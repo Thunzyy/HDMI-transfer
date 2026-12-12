@@ -38,5 +38,7 @@ const PREFLIGHT_TRANSFER_CANDIDATE_TIMEOUT_MS = 4000;
 const PROFILES = {
   speed: { name: "speed", width: 1920, height: 1080, blockSize: 8, targetFps: 240 },
   balanced: { name: "balanced", width: 1920, height: 1080, blockSize: 8, targetFps: 60 },
+  hd6: { name: "hd6", width: 1920, height: 1080, blockSize: 6, targetFps: 60 },
+  hd4: { name: "hd4", width: 1920, height: 1080, blockSize: 4, targetFps: 60 },
   quality: { name: "quality", width: 3840, height: 2160, blockSize: 8, targetFps: 30 },
 };

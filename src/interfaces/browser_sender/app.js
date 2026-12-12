@@ -613,7 +613,7 @@
   function updateChips() {
     const fps = getEffectiveFps();
     const kbps = getDisplayedThroughputKbps().toFixed(1);
-    const names = { speed: "Speed", balanced: "Balanced", quality: "Quality", custom: "Custom" };
+    const names = { speed: "Speed", balanced: "Balanced", hd6: "1080p · 6 px", hd4: "1080p · 4 px", quality: "Quality", custom: "Custom" };
     const protoNames = { fountain: "Fountain", sequential: "Sequential" };
     document.getElementById("chipProtocol").textContent = protoNames[config.protocol] || config.protocol;
     chipProfile.textContent = names[config.profileName] || config.profileName;
@@ -738,7 +738,15 @@
       if (performance.now() >= deadline && state.preflightFrames - firstCleanFrame >= 3) {
         state.offlineConfirmationReady = true;
         if (reuse || state.offlineCalibrationConfirmed) {
-          if (!reuse) calibrationMemory.remember(config);
+          if (!reuse) {
+            // Enter can bring the fullscreen notice back, even long after
+            // fullscreen entry. Keep the pattern up until the signal clears.
+            if (!state.calibrateOnly && document.fullscreenElement) {
+              statusLabel.textContent = "Starting transmission";
+              if (!await waitForFullscreenSettle(runId)) return { ok: false, reason: "stopped" };
+            }
+            calibrationMemory.remember(config);
+          }
           return { ok: true, transferBpc: config.bpc };
         }
         statusLabel.textContent = "Receiver ready? Press Enter";
@@ -2151,6 +2159,9 @@
         && !state.segLinked && state.offlineConfirmationReady) {
       e.preventDefault();
       state.offlineCalibrationConfirmed = true;
+      if (document.fullscreenElement) {
+        state.fullscreenSettleUntil = performance.now() + PREFLIGHT_FULLSCREEN_SETTLE_MS;
+      }
     } else if (state.tuning && (e.key === "Escape" || e.key === " ")) {
       e.preventDefault();
       cancelTuning();
@@ -2212,16 +2223,22 @@
     if (config.fpsMode === "profile") { config.manualFps = p.targetFps; manualFpsInput.value = p.targetFps; }
     applyConfig();
   });
+  function matchGridProfile() {
+    // Keep the receiver's preset and the advanced block control in sync.
+    const name = config.width === 1920 && config.height === 1080
+      ? ({ 4: "hd4", 6: "hd6", 8: "balanced" })[config.blockSize] : null;
+    profileSelect.value = config.profileName = name || "custom";
+    if (name) config.targetFps = PROFILES[name].targetFps;
+    applyConfig();
+  }
   resolutionSelect.addEventListener("change", () => {
     const [w, h] = resolutionSelect.value.split("x").map(Number);
     config.width = w; config.height = h;
-    profileSelect.value = "custom"; config.profileName = "custom";
-    applyConfig();
+    matchGridProfile();
   });
   blockSizeSelect.addEventListener("change", () => {
     config.blockSize = Number(blockSizeSelect.value);
-    profileSelect.value = "custom"; config.profileName = "custom";
-    applyConfig();
+    matchGridProfile();
   });
   fpsModeSelect.addEventListener("change", () => {
     config.fpsMode = fpsModeSelect.value;
@@ -2295,7 +2312,7 @@
       li.className = r.ok ? (!r.probe && key === bestKey ? "best" : "") : "fail";
       const name = document.createElement("span");
       const extra = Number.isInteger(r.redundancy_pct) ? ` · ${r.redundancy_pct}%` : "";
-      name.textContent = `${r.bpc} bpc · ${r.fps} fps${extra}`;
+      name.textContent = `${r.bpc} bpc · ${r.fps} fps${extra}` + (r.block_size ? ` · ${r.block_size} px` : "");
       const value = document.createElement("span");
       value.textContent = r.ok ? (r.probe ? "Probe · " : "") + fmtRate(r.kbps) : (r.skipped ? "skipped" : (r.reason || "failed"));
       li.append(name, value);
@@ -2474,8 +2491,8 @@
   }
 
   // The highest rate worth trying: the display's refresh rate, capped by the profile.
-  function topTuningFps() {
-    const profile = PROFILES[config.profileName] || PROFILES.balanced;
+  function topTuningFps(name = config.profileName) {
+    const profile = PROFILES[name] || PROFILES.balanced;
     return Math.min(config.detectedHz || 60, profile.targetFps);
   }
 
@@ -2484,17 +2501,30 @@
     const width = Math.round(window.screen.width * window.devicePixelRatio);
     const height = Math.round(window.screen.height * window.devicePixelRatio);
     const hd = width >= 1920 && height >= 1080 && top >= 30;
+    const profile = ["hd4", "hd6"].includes(config.profileName) ? "balanced" : config.profileName;
     const candidates = [];
-    const add = (bpc, fps) => candidates.push({
-      bpc, fps, ceilingKbps: (bytesPerFrameForBpc(bpc) * fps) / 1024,
-    });
+    function add(bpc, fps, name = profile) {
+      const { width, height, blockSize } = PROFILES[name];
+      const bytes = width * height * 3 * bpc / (8 * blockSize ** 2);
+      candidates.push({ bpc, fps, profile: name, block_size: blockSize, ceilingKbps: bytes * fps / 1024 });
+    }
+    const density = hd && profile === "balanced";
+    if (density) {
+      add(3, top, "hd4");
+      add(2, top, "hd4");
+      add(3, top, "hd6");
+      if (top < 50) add(2, top, "hd6");
+    }
     add(3, top);
     add(2, top);
     if (!hd) add(1, top);
     if (top >= 50) {
-      // A 60 Hz display can feed a 30 fps capture card. Bound the sweep to
-      // four passes, keeping the more robust half-rate path on every display.
+      // A 60 Hz desktop can still be mirrored onto a 30 fps capture device.
       const half = Math.floor(top / 2);
+      if (density) {
+        add(3, half, "hd4");
+        add(3, half, "hd6");
+      }
       if (hd) add(3, half);
       add(2, half);
     }
@@ -2589,7 +2619,7 @@
   }
 
   function tuneKey(r) {
-    return `${r.bpc}/${r.fps}/${r.redundancy_pct ?? ""}`;
+    return `${r.profile || "balanced"}/${r.bpc}/${r.fps}/${r.redundancy_pct ?? ""}`;
   }
 
   function cancelTuning() {
@@ -2632,9 +2662,9 @@
 
   async function measurePass(candidate, seconds, probe, deadline) {
     const { bpc, fps, redundancy_pct: extra } = candidate;
-    const result = { bpc, fps, redundancy_pct: extra, probe, ok: false };
+    const result = { ...candidate, probe, ok: false };
     resetPayloadState();
-    applySenderPcSettings(runtimeOptions.senderPc, { mode: "fountain", bpc, fps, redundancy_pct: extra });
+    applySenderPcSettings(runtimeOptions.senderPc, { profile: candidate.profile, mode: "fountain", bpc, fps, redundancy_pct: extra });
     const payload = segPayloadSize();
     const plan = tuningPlan(payload, fps, seconds, extra, probe);
     const { stream, transfer, hash, size } = await makeTrialFile(payload, plan);
@@ -2674,6 +2704,14 @@
     config.detectedHz = await detectRefreshRate(24);
     const candidates = tuningCandidates();
     const count = candidates.length;
+    const originalBlock = config.blockSize;
+    const controlBlock = ["hd4", "hd6"].includes(config.profileName) ? 8 : originalBlock;
+    function setSweepGrid(block) {
+      if (block === config.blockSize) return;
+      config.blockSize = block;
+      recalcDerived();
+      state.vals = new Uint8Array(config.rows * config.cols * 3);
+    }
     const run = Array.from(randomPayload(8), b => b.toString(16).padStart(2, "0")).join("");
     const elapsed = [];
     let last = 0;
@@ -2691,6 +2729,7 @@
       drawValues(state.vals, bpc);
     };
     async function marker(header, index, info) {
+      setSweepGrid(controlBlock);
       const name = JSON.stringify({ run, index, count, ...info });
       const raw = buildSegmentedHeaderFrame(bytesPerFrameForBpc(1), { ...header, name }, TUNE_CONTROL);
       const until = performance.now() + (index === count ? 1600 : 850);
@@ -2700,49 +2739,59 @@
       } while (performance.now() < until);
     }
 
-    state.preflightPayload = await getPreflightPayload();
-    state.preflightPayloads = {};
-    state.preflightFrames = 0;
-    state.preflightRenderBpc = 1;
-    const ready = performance.now() + 3000;
-    while (performance.now() < ready) {
-      await tick(config.detectedHz);
-      renderPreflightFrame();
-      state.preflightFrames++;
-    }
-    let header;
-    for (const [index, { bpc, fps }] of candidates.entries()) {
-      const seconds = Math.min(19, 38 / count, ((deadline - performance.now()) / 1000 - 3) / (count - index) - 1.5);
-      if (seconds < 5) throw new Error("Display too slow. Try a lower profile.");
-      const frameSize = bytesPerFrameForBpc(bpc);
-      const payload = frameSize - SEG_DATA_HEADER_LEN;
-      const plan = tuningPlan(payload, fps, seconds, 65, false);
-      const { stream, transfer, hash } = await makeTrialFile(payload, plan);
-      header = transfer.header;
-      const frame = new Uint8Array(frameSize);
-      const scratch = frame.subarray(SEG_DATA_HEADER_LEN);
-      const signature = buildSegmentedHeaderFrame(frameSize, header, TUNE_DATA);
-      let read = readWrappedSegment(stream, transfer, 0);
-      await marker(header, index, { bpc, fps, hash });
-      const start = performance.now();
-      for (let part = 0; part < plan.count; part++) {
-        const { wrapped } = await read;
-        if (part + 1 < plan.count) read = readWrappedSegment(stream, transfer, part + 1);
-        const { K, chunks } = segmentChunks(wrapped, payload);
-        const meta = { ...header, segmentIndex: part, K, seed: 1 };
-        for (let pos = 0; meta.seed <= plan.target; pos++) {
-          await tick(fps);
-          if (pos % SEG_HEADER_INTERVAL_FRAMES === 0) show(signature, bpc);
-          else {
-            const data = buildSegmentedDroplet(chunks, meta.seed, scratch);
-            show(buildSegmentedDataFrame(frameSize, meta, data, frame, TUNE_DATA), bpc);
-            meta.seed++;
+    async function transmit() {
+      state.preflightPayload = await getPreflightPayload();
+      state.preflightPayloads = {};
+      state.preflightFrames = 0;
+      state.preflightRenderBpc = 1;
+      setSweepGrid(controlBlock);
+      const ready = performance.now() + 3000;
+      while (performance.now() < ready) {
+        await tick(config.detectedHz);
+        renderPreflightFrame();
+        state.preflightFrames++;
+      }
+      let header;
+      for (const [index, { bpc, fps, profile, block_size: block }] of candidates.entries()) {
+        setSweepGrid(block);
+        const seconds = Math.min(19, 38 / count, ((deadline - performance.now()) / 1000 - 3) / (count - index) - 1.1);
+        if (seconds < 2.5) throw new Error("Display too slow. Try a lower profile.");
+        const frameSize = bytesPerFrameForBpc(bpc);
+        const payload = frameSize - SEG_DATA_HEADER_LEN;
+        const plan = tuningPlan(payload, fps, seconds, 65, false);
+        const { stream, transfer, hash } = await makeTrialFile(payload, plan);
+        header = transfer.header;
+        const frame = new Uint8Array(frameSize);
+        const scratch = frame.subarray(SEG_DATA_HEADER_LEN);
+        const signature = buildSegmentedHeaderFrame(frameSize, header, TUNE_DATA);
+        let read = readWrappedSegment(stream, transfer, 0);
+        await marker(header, index, { bpc, fps, profile, hash });
+        setSweepGrid(block);
+        const start = performance.now();
+        for (let part = 0; part < plan.count; part++) {
+          const { wrapped } = await read;
+          if (part + 1 < plan.count) read = readWrappedSegment(stream, transfer, part + 1);
+          const { K, chunks } = segmentChunks(wrapped, payload);
+          const meta = { ...header, segmentIndex: part, K, seed: 1 };
+          for (let pos = 0; meta.seed <= plan.target; pos++) {
+            await tick(fps);
+            if (pos % SEG_HEADER_INTERVAL_FRAMES === 0) show(signature, bpc);
+            else {
+              const data = buildSegmentedDroplet(chunks, meta.seed, scratch);
+              show(buildSegmentedDataFrame(frameSize, meta, data, frame, TUNE_DATA), bpc);
+              meta.seed++;
+            }
           }
         }
+        elapsed.push(Math.round(performance.now() - start + 1000 / fps));
       }
-      elapsed.push(Math.round(performance.now() - start + 1000 / fps));
+      await marker(header, count, { elapsed });
     }
-    await marker(header, count, { elapsed });
+    try {
+      await transmit();
+    } finally {
+      setSweepGrid(originalBlock);
+    }
   }
 
   async function findOfflineSettings() {
@@ -2780,15 +2829,18 @@
   codeForm.addEventListener("submit", (event) => {
     event.preventDefault();
     if (state.tuning || state.running || runtimeOptions.senderPc) return;
-    const match = /^([123])-(\d{1,3})-(\d{1,2})$/.exec(codeInput.value.trim());
-    if (!match || +match[2] < 1 || +match[2] > topTuningFps() || +match[3] < 15 || +match[3] > 65) {
+    const match = /^([123])-(\d{1,3})-(\d{1,2})(?:-([468]))?$/.exec(codeInput.value.trim());
+    const block = Number(match?.[4] || 8);
+    const useBalanced = match?.[4] || ["hd4", "hd6"].includes(config.profileName);
+    const profile = block !== 8 ? `hd${block}` : (useBalanced ? "balanced" : config.profileName);
+    if (!match || +match[2] < 1 || +match[2] > topTuningFps(profile) || +match[3] < 15 || +match[3] > 65) {
       offlineStatus.textContent = "Check the code and display refresh rate.";
       return;
     }
-    applySenderPcSettings({ mode: "fountain", bpc: +match[1], fps: +match[2], redundancy_pct: +match[3] });
+    applySenderPcSettings({ profile, mode: "fountain", bpc: +match[1], fps: +match[2], redundancy_pct: +match[3] });
     saveSettings();
     codeDetails.open = false;
-    offlineStatus.textContent = `${+match[1]} bpc · ${+match[2]} fps · ${+match[3]}%`;
+    offlineStatus.textContent = `${+match[1]} bpc · ${+match[2]} fps · ${+match[3]}% · ${config.blockSize} px`;
   });
 
   async function findBestSettings() {
@@ -2819,13 +2871,13 @@
 
       // Short probes measure the cost of losses. Reserve the bulk of the
       // minute for consecutive segments on the most promising paths.
-      for (const { bpc, fps, ceilingKbps } of tuningCandidates()) {
+      for (const { ceilingKbps, ...candidate } of tuningCandidates()) {
         if (!state.tuning) return;
         if (remaining() < 36 || (shortlist.length && ceilingKbps <= shortlist[0].estimate)) {
-          results.push({ bpc, fps, ok: false, skipped: true });
+          results.push({ ...candidate, ok: false, skipped: true });
           continue;
         }
-        const probe = await measure({ bpc, fps, redundancy_pct: 75 }, 3, true,
+        const probe = await measure({ ...candidate, redundancy_pct: 75 }, 3, true,
           Math.min(start + 25500, performance.now() + 10500));
         if (!probe.ok) continue;
         // One missed image on a short probe can move the estimated loss
@@ -2835,7 +2887,7 @@
         const extra = Math.max(probe.recommended,
           5 * Math.ceil((10 + probe.loss_pct + uncertainty) / 5));
         const estimate = probe.kbps * 175 / (100 + extra);
-        shortlist.push({ bpc, fps, redundancy_pct: extra, estimate });
+        shortlist.push({ ...candidate, redundancy_pct: extra, estimate });
         shortlist.sort((a, b) => b.estimate - a.estimate);
       }
 
@@ -2919,7 +2971,7 @@
       const updated = await senderPcRequest(`/api/sender-profiles/${pc.id}`, {
         method: "PUT",
         body: JSON.stringify({
-          mode: "fountain", bpc: best.bpc, fps: best.fps, redundancy_pct: best.redundancy_pct,
+          profile: best.profile, mode: "fountain", bpc: best.bpc, fps: best.fps, redundancy_pct: best.redundancy_pct,
           tuned_at: Date.now() / 1000, tuned_kbps: best.kbps, tuning_json: results,
         }),
       });

@@ -123,6 +123,8 @@
                   <select class="ui-field" id="pcProfile">
                     <option value="speed">Speed</option>
                     <option value="balanced">Balanced</option>
+                    <option value="hd6">1080p · 6 px</option>
+                    <option value="hd4">1080p · 4 px</option>
                     <option value="quality">Quality</option>
                   </select>
                 </div>
@@ -287,14 +289,15 @@
     rate.textContent = fmtRate(pc.tuned_kbps);
     const chosen = best || pc;
     const extra = Number.isInteger(chosen.redundancy_pct) ? chosen.redundancy_pct + "% redundancy" : "";
-    $("bestMeta").textContent = [chosen.bpc + " bpc", fpsLabel(chosen.fps), extra, fmtDate(pc.tuned_at)]
+    $("bestMeta").textContent = [chosen.bpc + " bpc", chosen.block_size && chosen.block_size + " px",
+      fpsLabel(chosen.fps), extra, fmtDate(pc.tuned_at)]
       .filter(Boolean).join(" · ");
     const body = table.tBodies[0];
     body.innerHTML = "";
     results.forEach(r => {
       const row = body.insertRow();
       row.className = r === best ? "best" : (r.ok ? "" : "fail");
-      row.insertCell().textContent = r.bpc + " bpc";
+      row.insertCell().textContent = r.bpc + " bpc" + (r.block_size ? " · " + r.block_size + " px" : "");
       row.insertCell().textContent = fpsLabel(r.fps);
       row.insertCell().textContent = Number.isInteger(r.redundancy_pct) ? r.redundancy_pct + "%" : "—";
       const result = row.insertCell();

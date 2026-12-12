@@ -166,6 +166,8 @@
                 <select class="ui-field" id="pfProfile">
                   <option value="speed">Speed</option>
                   <option value="balanced" selected>Balanced</option>
+                  <option value="hd6">1080p · 6 px</option>
+                  <option value="hd4">1080p · 4 px</option>
                   <option value="quality">Quality</option>
                 </select>
               </div>
@@ -355,6 +357,8 @@
             <select class="ui-field setting-select" id="defaultProfile">
               <option value="speed">Speed (120/144/240 Hz)</option>
               <option value="balanced" selected>Balanced</option>
+              <option value="hd6">1080p · 6 px</option>
+              <option value="hd4">1080p · 4 px</option>
               <option value="quality">Quality (4K, cleaner)</option>
             </select>
           </div>
@@ -685,7 +689,7 @@
     fps: document.getElementById("pfFps"),
   };
   const HEADERS = {"Content-Type": "application/json"};
-  const LABELS = {speed: "Speed", balanced: "Balanced", quality: "Quality", fountain: "Fountain", auto: "Auto-detect", sequential: "Sequential"};
+  const LABELS = {speed: "Speed", balanced: "Balanced", hd6: "1080p · 6 px", hd4: "1080p · 4 px", quality: "Quality", fountain: "Fountain", auto: "Auto-detect", sequential: "Sequential"};
   // Disclosure mark at the end of each row: the row opens the PC's page.
   const GO = '<svg class="profile-go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
   let profiles = [];

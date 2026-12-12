@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -298,8 +299,12 @@ def test_native_transition_settles_before_first_confirmation_and_saved_check(bro
     assert label(browser) != "Receiver ready? Press Enter"
     wait.until(lambda d: label(d) == "Receiver ready? Press Enter")
     assert browser.execute_script("return performance.now() - window.fullscreenStartedAt") >= 8000
+    pressed = time.monotonic()
     browser.find_element(By.TAG_NAME, "body").send_keys(Keys.ENTER)
+    wait.until(lambda d: label(d) == "Starting transmission")
+    assert " f=0 " in browser.title
     wait.until(lambda d: label(d) == "Transmitting")
+    assert time.monotonic() - pressed >= 5
     stop(browser)
     browser.find_element(By.ID, "startBtn").click()
     wait.until(lambda d: "[PREFLIGHT]" in d.title)
@@ -383,7 +388,8 @@ def test_find_best_settings_measures_candidates_and_saves_the_fastest(browser):
         assert starts[0]["bpc"] == 3
         assert put["bpc"] == 2 and put["mode"] == "fountain"
         assert put["fps"] <= 30
-        assert 0 < put["tuned_kbps"] < 720
+        assert put["profile"] == "hd4"
+        assert 0 < put["tuned_kbps"] < 2880
         measured = [r for r in put["tuning_json"] if r["ok"]]
         skipped = [r for r in put["tuning_json"] if r.get("skipped")]
         assert {r["bpc"] for r in measured} <= {2, 3}
@@ -399,7 +405,7 @@ def test_find_best_settings_measures_candidates_and_saves_the_fastest(browser):
         assert browser.execute_script("return document.getElementById('bpcSelect').value") == "2"
         assert int(browser.find_element(By.ID, "fountainRedundancyInput").get_attribute("value")) == put["redundancy_pct"]
         summary = browser.execute_script("return document.getElementById('senderPcInfo').textContent")
-        assert summary.startswith("2 bpc") and summary.endswith(f"{int(put['tuned_kbps'] + 0.5)} KB/s")
+        assert summary.startswith("2 bpc") and summary.endswith(f"{put['tuned_kbps'] / 1024:.2f} MB/s")
     finally:
         browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)
 
@@ -520,23 +526,35 @@ TUNING_GRID = """
     draw.call(this, image, ...args);
     if (!window.grids || window.completedTrial || image.width !== 1920) return;
     const pixels = image.data;
+    // Derive cell width from the canvas itself. Binary control markers
+    // always use 8 px, while trial data can use the denser grids.
+    const colors = new Uint32Array(pixels.buffer);
+    let block = 8;
+    for (let x = 1; x < 640; x++) {
+      if (colors[x] !== colors[x-1] && x % 8) {
+        block = x % 4 ? 6 : 4;
+        if (block === 6) break;
+      }
+    }
+    // A connected trial announces the grid explicitly. Use it even for
+    // blank or repeated rows without a detectable transition.
+    if (window.tuning) block = Number(document.getElementById("blockSizeSelect").value);
     const rows = [];
-    for (let y = 4; y < 1080; y += 8) {
+    for (let y = block / 2; y < 1080; y += block) {
       const row = [];
-      for (let x = 4; x < 1920; x += 8) {
+      for (let x = block / 2; x < 1920; x += block) {
         const pos = (y * 1920 + x) * 4;
         row.push(pixels[pos+2], pixels[pos+1], pixels[pos]);
       }
       rows.push(String.fromCharCode(...row));
     }
-    window.grids.push(btoa(rows.join('')));
+    window.grids.push([block, btoa(rows.join(''))]);
   };
 """
 
 
 def decode_tuning_frames(browser, *, fail_three=False):
     """Synthetic video link. Only transport and preflight are stubbed."""
-    import time
     from hdmi_transfer.adapters.receive_worker import ReceiverWorker
     from hdmi_transfer.core.protocols.xor_ops import warmup
 
@@ -559,12 +577,13 @@ def decode_tuning_frames(browser, *, fail_three=False):
         tid = trial["trial_transfer_id"]
         if tid != current_id:
             current_id = tid
-            profile = replace(PROFILES["balanced"], bits_per_channel=trial["bpc"])
+            profile = replace(PROFILES[trial["profile"]], bits_per_channel=trial["bpc"])
             worker = ReceiverWorker(device=0, profile=profile, trial=True, trial_transfer_id=tid)
             session = worker._new_fountain_session()
             proto = get_protocol("segmented", profile=profile)
-        for encoded in grids:
-            grid = np.frombuffer(base64.b64decode(encoded), np.uint8).reshape(135, 240, 3)
+        for block, encoded in grids:
+            assert block == profile.block_size
+            grid = np.frombuffer(base64.b64decode(encoded), np.uint8).reshape(profile.rows, profile.cols, 3)
             result = proto.decode_frame(grid)
             if not result.is_valid:
                 continue
@@ -595,7 +614,6 @@ def open_sender_with(browser, query):
 
 
 def test_url_pc_and_tune_prepare_tuning_that_starts_on_click(browser):
-    import time
 
     # Fullscreen needs a user gesture, and a reload must not take the receiver
     # again: the URL selects the PC and readies the button, the click starts it.
@@ -618,7 +636,6 @@ def test_url_pc_and_tune_prepare_tuning_that_starts_on_click(browser):
 
 
 def test_url_trial_prepares_one_test_file_that_saves_nothing(browser):
-    import time
 
     injected = open_sender_with(browser, "pc=7&trial=1")
     try:
@@ -642,7 +659,6 @@ def test_url_trial_prepares_one_test_file_that_saves_nothing(browser):
 
 
 def test_url_unknown_pc_starts_nothing(browser):
-    import time
 
     injected = open_sender_with(browser, "pc=99&tune=1")
     try:
@@ -676,7 +692,6 @@ def test_cancel_segment_tuning_restores_profile_and_selection(browser, tmp_path)
 
 
 def test_offline_tune_1080p30_canvas_to_receiver_without_network(browser):
-    import time
     from hdmi_transfer.adapters.offline_tuning import OfflineTuning
     from hdmi_transfer.core.protocols.xor_ops import warmup
 
@@ -707,8 +722,9 @@ def test_offline_tune_1080p30_canvas_to_receiver_without_network(browser):
             grids, running = browser.execute_script("""
               return [window.grids.splice(0, 10), document.getElementById("tuneBtn").textContent];
             """)
-            for encoded in grids:
-                grid = np.frombuffer(base64.b64decode(encoded), np.uint8).reshape(135, 240, 3)
+            for block, encoded in grids:
+                dense = np.frombuffer(base64.b64decode(encoded), np.uint8).reshape(1080 // block, 1920 // block, 3)
+                grid = dense[(np.arange(4, 1080, 8) // block)[:, None], np.arange(4, 1920, 8) // block]
                 if len(locks) < 3:
                     frame = sync.decode_frame(grid)
                     if is_preflight_start_result(frame) and is_calibration_frame_valid(grid, profile, frame):
@@ -716,9 +732,13 @@ def test_offline_tune_1080p30_canvas_to_receiver_without_network(browser):
                 captured += 1
                 if captured % 20 == 0:
                     continue
-                update = sweep.feed(grid)
+                def sample_data(candidate):
+                    assert candidate.block_size == block
+                    return dense
+
+                update = sweep.feed(grid, sample_data)
                 if update and update["state"] == "tuning":
-                    seen.append(sweep.bpc)
+                    seen.append((sweep.data_profile.block_size, sweep.bpc))
                 if update and update["state"] == "tuned":
                     result = update
                     break
@@ -728,7 +748,7 @@ def test_offline_tune_1080p30_canvas_to_receiver_without_network(browser):
                 time.sleep(0.06)
         assert result, (seen, browser.find_element(By.ID, "offlineTuneStatus").text, browser.get_log("browser"))
         assert len(locks) == 3
-        assert seen == [3, 2]
+        assert seen == [(4, 3), (4, 2), (6, 3), (6, 2), (8, 3), (8, 2)]
         assert all(r["ok"] and r["segments"] >= 2 for r in result["tuning_json"]), result
         winner = result["best"]
         assert winner["bpc"] == 3 and winner["fps"] == 30
@@ -736,12 +756,15 @@ def test_offline_tune_1080p30_canvas_to_receiver_without_network(browser):
         assert winner["estimated_kbps"] >= winner["kbps"]
         WebDriverWait(browser, 8).until(lambda d: d.find_element(By.ID, "tuningCode").is_displayed())
         assert 30 <= time.monotonic() - started <= 65
-        code = f"3-30-{winner['redundancy_pct']}"
+        assert winner["profile"] == "hd4" and winner["block_size"] == 4
+        code = f"3-30-{winner['redundancy_pct']}-4"
         browser.find_element(By.ID, "tuningCode").send_keys(code, Keys.ENTER)
         assert browser.find_element(By.ID, "bpcSelect").get_attribute("value") == "3"
         assert browser.find_element(By.ID, "manualFpsInput").get_attribute("value") == "30"
         assert browser.execute_script("return window.calls") == []
         browser.refresh()
+        assert browser.find_element(By.ID, "profileSelect").get_attribute("value") == "hd4"
+        assert browser.find_element(By.ID, "blockSizeSelect").get_attribute("value") == "4"
         assert browser.find_element(By.ID, "fountainRedundancyInput").get_attribute("value") == str(winner["redundancy_pct"])
         browser.find_element(By.CSS_SELECTOR, "#tuningCodeDetails summary").click()
         entry = browser.find_element(By.ID, "tuningCode")
@@ -749,7 +772,14 @@ def test_offline_tune_1080p30_canvas_to_receiver_without_network(browser):
         assert browser.find_element(By.ID, "bpcSelect").get_attribute("value") == "3"
         entry.clear()
         entry.send_keys("2-30-20", Keys.ENTER)
+        assert browser.find_element(By.ID, "profileSelect").get_attribute("value") == "balanced"
         assert browser.find_element(By.ID, "bpcSelect").get_attribute("value") == "2"
+        browser.execute_script("""
+          const blocks = document.getElementById('blockSizeSelect');
+          blocks.value = '6';
+          blocks.dispatchEvent(new Event('change'));
+        """)
+        assert browser.find_element(By.ID, "profileSelect").get_attribute("value") == "hd6"
         assert browser.execute_script("return window.calls") == []
     finally:
         browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)

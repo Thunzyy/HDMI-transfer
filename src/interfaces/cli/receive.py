@@ -75,7 +75,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--profile",
         choices=list(PROFILES.keys()),
         default=DEFAULT_PROFILE_NAME,
-        help="Resolution profile: speed (1080p@240fps), balanced (1080p@60fps), quality (4K@30fps)",
+        help="Resolution profile: speed (1080p@240fps), balanced, hd6, hd4 (1080p@60fps), quality (4K@30fps)",
     )
     parser.add_argument("--bpc", type=int, choices=(1, 2, 3), default=DEFAULT_BITS_PER_CHANNEL,
                         help="Bits per colour channel (default: 2)")

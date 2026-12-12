@@ -280,20 +280,22 @@ def test_tuning_filters_by_physical_display_refresh_and_profile():
                       ("topTuningFps", "bytesPerFrameForBpc", "tuningCandidates"))
     result = _run_node_snippet(helpers + """
       const config = {rows: 135, cols: 240, profileName: "balanced"};
-      const PROFILES = {balanced: {targetFps: 60}};
       const window = {};
       function candidates(width, height, hz, scale=1) {
         window.screen = {width, height};
         window.devicePixelRatio = scale;
         config.detectedHz = hz;
-        return tuningCandidates().map(c => [c.bpc, c.fps]);
+        return tuningCandidates().map(c => [c.bpc, c.fps, c.block_size]);
       }
       console.log(JSON.stringify([
         candidates(1920,1080,30), candidates(1280,720,30,1.5),
         candidates(3840,2160,120), candidates(1280,720,30), candidates(1920,1080,24)
       ]));
     """)
-    assert result[0] == result[1] == [[3, 30], [2, 30]]
-    assert result[2] == [[3, 60], [2, 60], [3, 30], [2, 30]]
-    assert result[3] == [[3, 30], [2, 30], [1, 30]]
-    assert result[4] == [[3, 24], [2, 24], [1, 24]]
+    assert result[0] == result[1] == [[bpc, 30, block] for block in (4, 6, 8) for bpc in (3, 2)]
+    assert result[2] == [
+        [3, 60, 4], [2, 60, 4], [3, 30, 4], [3, 60, 6], [3, 60, 8],
+        [3, 30, 6], [2, 60, 8], [3, 30, 8], [2, 30, 8],
+    ]
+    assert result[3] == [[3, 30, 8], [2, 30, 8], [1, 30, 8]]
+    assert result[4] == [[3, 24, 8], [2, 24, 8], [1, 24, 8]]

@@ -35,6 +35,8 @@ def get_protocol_manifest() -> ProtocolManifest:
     profiles = {
         "speed": ResolutionProfile("speed", 1920, 1080, 8, 240),
         "balanced": ResolutionProfile("balanced", 1920, 1080, 8, 60),
+        "hd6": ResolutionProfile("hd6", 1920, 1080, 6, 60),
+        "hd4": ResolutionProfile("hd4", 1920, 1080, 4, 60),
         "quality": ResolutionProfile("quality", 3840, 2160, 8, 30),
     }
 

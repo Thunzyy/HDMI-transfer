@@ -7,6 +7,7 @@ import re
 
 from hdmi_transfer.adapters.trial_segments import TrialSegments
 from hdmi_transfer.application.segmented_receive import SegmentedReceive
+from hdmi_transfer.core.config import PROFILES, ResolutionProfile
 from hdmi_transfer.core.protocols.encoding import pixels_to_bytes
 from hdmi_transfer.core.protocols.segmented import (
     DATA_HEADER_SIZE, DEFAULT_SEGMENT_SIZE, HEADER_INTERVAL_FRAMES, parse_frame_bytes, segment_k,
@@ -20,7 +21,9 @@ TRIAL_MAGIC = 0x4854
 class OfflineTuning:
     """Consume repeated control headers and isolated, fixed-budget v3 passes."""
 
-    def __init__(self) -> None:
+    def __init__(self, profile: ResolutionProfile = PROFILES["balanced"]) -> None:
+        self.control_profile = profile
+        self.data_profile = profile
         self.run = None
         self.index = -1
         self.count = 0
@@ -29,7 +32,8 @@ class OfflineTuning:
         self._verified = {}
         self._session = None
 
-    def feed(self, sampled_bgr) -> dict | None:
+    def feed(self, sampled_bgr, sample_data=None) -> dict | None:
+        """Always read control on the original grid, even after an unreadable dense pass."""
         rgb = sampled_bgr[..., ::-1]
         # Control headers use binary symbols even if the current data
         # encoding cannot be decoded. Probe just the tag on ordinary frames.
@@ -40,6 +44,10 @@ class OfflineTuning:
             return None
         if not self._session:
             return None
+        if self.data_profile.block_size != self.control_profile.block_size:
+            if sample_data is None:
+                return None
+            rgb = sample_data(self.data_profile)[..., ::-1]
         raw = pixels_to_bytes(rgb, self.bpc)
         frame = parse_frame_bytes(raw, len(raw) - DATA_HEADER_SIZE, magic=TRIAL_MAGIC)
         if not frame or not frame.data or frame.data.k != self._k:
@@ -66,7 +74,7 @@ class OfflineTuning:
         run, index, count = (meta.get(k) for k in ("run", "index", "count"))
         if not isinstance(run, str) or not re.fullmatch("[0-9a-f]{16}", run):
             return None
-        if type(count) is not int or type(index) is not int or not 1 <= count <= 4:
+        if type(count) is not int or type(index) is not int or not 1 <= count <= 9:
             return None
         if self.run is not None and (run != self.run or count != self.count):
             return None
@@ -85,18 +93,30 @@ class OfflineTuning:
         if not (2 <= h.segment_count <= 8 and 0 < h.manifest_size < h.segment_size
                 <= DEFAULT_SEGMENT_SIZE and h.total_size == h.segment_size * h.segment_count):
             return None
+        profile_name = meta.get("profile", self.control_profile.name)
+        if not isinstance(profile_name, str):
+            return None
+        if profile_name == self.control_profile.name:
+            profile = self.control_profile
+        elif self.control_profile.name == "balanced" and profile_name in ("hd4", "hd6"):
+            profile = PROFILES[profile_name]
+            symbols = profile.blocks_per_frame * 3
+        else:
+            return None
         payload = symbols * bpc // 8 - DATA_HEADER_SIZE
         if payload <= 0 or segment_k(h.segment_size, payload) > 4096:
             return None
         self.run, self.index, self.count = run, index, count
+        self.data_profile = profile
         self.bpc, self._hash = bpc, digest
         self._k = segment_k(h.segment_size, payload)
         self._target = math.ceil(self._k * 1.65)
         self._store = TrialSegments(h.transfer_id)
         self._session = SegmentedReceive(self._store, progress_due=lambda _: False)
         self._session.feed(marker)
-        self.results.append(dict(index=index, bpc=bpc, fps=fps, ok=False, reason="incomplete"))
-        return dict(state="tuning", message=f"Measuring {index + 1}/{count} · {bpc} bpc · {fps} fps")
+        self.results.append(dict(index=index, bpc=bpc, fps=fps, profile=profile.name,
+                                 block_size=profile.block_size, ok=False, reason="incomplete"))
+        return dict(state="tuning", message=f"Measuring {index + 1}/{count} · {profile.block_size} px · {bpc} bpc · {fps} fps")
 
     def _finish(self, times: list) -> dict:
         for row in self.results:

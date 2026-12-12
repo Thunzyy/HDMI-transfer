@@ -87,6 +87,8 @@ def _action_send_python() -> None:
     profile_choices = [
         {"name": "speed (1080p @ 240fps)", "value": "speed"},
         {"name": "balanced (1080p @ 60fps)", "value": "balanced"},
+        {"name": "hd6 (1080p @ 60fps, 6 px)", "value": "hd6"},
+        {"name": "hd4 (1080p @ 60fps, 4 px)", "value": "hd4"},
         {"name": "quality (4K @ 30fps)", "value": "quality"},
     ]
     profile_name = inquirer.select(

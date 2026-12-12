@@ -49,7 +49,11 @@ def build_geometry_candidates(
     width = int(profile.width)
     height = int(profile.height)
     candidates: list[tuple[int, int, float, float]] = [(0, 0, 1.0, 1.0)]
-    seen = {candidates[0]}
+    if profile.block_size == 4:
+        # Also try the other three centres on capture devices with a
+        # different chroma phase. CRC validation still decides the match.
+        candidates.extend((x, y, 1.0, 1.0) for x, y in ((1, 0), (0, 1), (1, 1)))
+    seen = set(candidates)
 
     def push(vw: int, vh: int, align_x: str, align_y: str) -> None:
         if vw <= 0 or vh <= 0:
