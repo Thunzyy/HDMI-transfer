@@ -82,3 +82,48 @@ def test_single_file_is_sent_unchanged(browser, tmp_path):
     assert browser.find_element(By.ID, "fileName").text == "single.txt"
     data = browser.execute_script("return Array.from(window.__senderPayload().bytes)")
     assert bytes(data) == b"plain"
+
+def test_slow_folder_drop_reports_scan_and_error(browser):
+    _open_sender(browser)
+    browser.execute_script("""
+        const entry = {name: 'VRAC', isDirectory: true, createReader: () => ({
+            readEntries(ok, fail) { window.failRead = fail; }
+        })};
+        const event = new Event('drop');
+        event.dataTransfer = {items: [{webkitGetAsEntry: () => entry}]};
+        document.getElementById('dropZone').dispatchEvent(event);
+    """)
+    status = browser.find_element(By.ID, "fileStatus")
+    assert "VRAC" in status.text
+    assert browser.execute_script(
+        "return getComputedStyle(arguments[0], '::before').animationName", status
+    ) != "none"
+    browser.execute_script("window.failRead(new Error('Access denied'))")
+    WebDriverWait(browser, 5).until(lambda _: "Access denied" in status.text)
+    assert "VRAC" in status.text
+    assert not browser.find_element(By.ID, "startBtn").is_enabled()
+
+
+def test_folder_drop_counts_files_until_ready(browser):
+    browser.get((ROOT / "sender.html").as_uri() + "?protocol=fountain")
+    browser.execute_script("""
+        const files = ['a', 'b'].map(name => ({
+            name, isFile: true, file(ok) {
+                const read = () => ok(new File(['data'], name));
+                if (name === 'a') read();
+                else window.finishRead = read;
+            }
+        }));
+        const entry = {name: 'VRAC', isDirectory: true, createReader: () => ({
+            readEntries(ok) { ok(files.splice(0)); }
+        })};
+        const event = new Event('drop');
+        event.dataTransfer = {items: [{webkitGetAsEntry: () => entry}]};
+        document.getElementById('dropZone').dispatchEvent(event);
+    """)
+    status = browser.find_element(By.ID, "fileStatus")
+    assert "VRAC" in status.text and "1 file" in status.text
+    browser.execute_script("window.finishRead()")
+    WebDriverWait(browser, 10).until(lambda d: d.find_element(By.ID, "startBtn").is_enabled())
+    assert not status.is_displayed()
+    assert browser.find_element(By.ID, "fileName").text == "VRAC"

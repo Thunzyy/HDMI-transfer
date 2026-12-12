@@ -78,6 +78,9 @@ button:disabled,select:disabled{cursor:not-allowed}
 #dropZone.loaded .dz-empty{display:none}
 #dropZone.loaded .dz-loaded{display:flex;flex-direction:column}
 .dz-status{color:var(--fg-lighter);font-size:13px;line-height:1.45;text-align:center;max-width:560px;padding:0 16px}
+.dz-status:not(.error)::before{content:"";display:inline-block;width:12px;height:12px;margin-right:8px;vertical-align:-2px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:scan-spin .8s linear infinite}
+@keyframes scan-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.dz-status:not(.error)::before{animation:none}}
 .dz-status.error{color:var(--red)}
 .dz-status[hidden]{display:none}
 #dropZone.loaded .dz-status{text-align:left;padding:0}
@@ -766,11 +769,12 @@ const zipArchive = (() => {
   }
 
   // Walk dropped FileSystemEntry items into zip entries, keeping empty folders.
-  async function collectDropped(fsEntries) {
+  async function collectDropped(fsEntries, onFile = () => {}) {
     const out = [];
     async function walk(entry, prefix) {
       if (entry.isFile) {
         const file = await entryFile(entry);
+        onFile();
         out.push({ path: prefix + entry.name, file, lastModified: file.lastModified });
       } else if (entry.isDirectory) {
         const path = prefix + entry.name + "/";
@@ -2873,8 +2877,9 @@ function fmtDuration(seconds) {
     reportFileError(err.message || String(err));
   }
 
-  async function applyLoadedBytes(raw, fileName) {
+  async function applyLoadedBytes(raw, fileName, token = state.loadToken) {
     const sha256Hash = await computeSHA256(raw);
+    if (token !== state.loadToken) return;
     state.stream = null; state.transfer = null;
     state.rawBytes = raw;
     state.sha256Hash = sha256Hash;
@@ -2989,8 +2994,10 @@ function fmtDuration(seconds) {
         ? { path: e.path.slice(0, -1), isDir: true, lastModified: e.lastModified }
         : e));
       const stream = buildStreamManifest(items);
+      setFileStatus(`Preparing ${stream.rootName}...`);
       const transfer = await planSegmentedTransfer(stream, segPayloadSize(), runtimeOptions.segmentSizeLimit);
       if (token !== state.loadToken) return;
+      clearFileError();
       applySegmentedStream(stream, transfer, !selection.single);
     } catch (err) {
       if (token !== state.loadToken) return;
@@ -3053,10 +3060,29 @@ function fmtDuration(seconds) {
       .filter(Boolean);
     if (!fsEntries.length) return handleFileList(dataTransfer.files);
     if (fsEntries.length === 1 && fsEntries[0].isFile) return handleFile(dataTransfer.files[0]);
-    const name = fsEntries.length === 1 ? `${fsEntries[0].name}.zip` : "files.zip";
-    return loadSelection({
-      single: null, entries: await zipArchive.collectDropped(fsEntries), zipName: name,
-    });
+    const label = fsEntries.length === 1 ? fsEntries[0].name : "files";
+    const token = ++state.loadToken;
+    if (state.running) stopSending({ saveHistory: false });
+    clearLoadedFile();
+    setFileStatus(`Scanning ${label}...`);
+    let count = 0;
+    let lastUpdate = 0;
+    try {
+      const entries = await zipArchive.collectDropped(fsEntries, () => {
+        if (token !== state.loadToken) throw new Error("Selection replaced");
+        count++;
+        const now = performance.now();
+        if (count === 1 || now - lastUpdate >= 250) {
+          setFileStatus(`Scanning ${label} · ${plural(count, "file")}`);
+          lastUpdate = now;
+        }
+      });
+      if (token !== state.loadToken) return;
+      if (!entries.length) throw new Error("No readable entries");
+      return loadSelection({ single: null, entries, zipName: `${label}.zip` });
+    } catch (err) {
+      if (token === state.loadToken) reportFileError(`Unable to read ${label}: ${err.message || err}`);
+    }
   }
 
   async function loadPayloadFromUrl(url, suggestedName = "") {

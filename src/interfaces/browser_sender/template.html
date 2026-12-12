@@ -78,6 +78,9 @@ button:disabled,select:disabled{cursor:not-allowed}
 #dropZone.loaded .dz-empty{display:none}
 #dropZone.loaded .dz-loaded{display:flex;flex-direction:column}
 .dz-status{color:var(--fg-lighter);font-size:13px;line-height:1.45;text-align:center;max-width:560px;padding:0 16px}
+.dz-status:not(.error)::before{content:"";display:inline-block;width:12px;height:12px;margin-right:8px;vertical-align:-2px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:scan-spin .8s linear infinite}
+@keyframes scan-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.dz-status:not(.error)::before{animation:none}}
 .dz-status.error{color:var(--red)}
 .dz-status[hidden]{display:none}
 #dropZone.loaded .dz-status{text-align:left;padding:0}

@@ -1608,17 +1608,13 @@ a.tb-file:hover svg{color:var(--accent)}
     const hint = document.getElementById("senderProfileTuned");
     const p = activeProfile();
     if (!hint) return;
-    if (!p) { hint.textContent = ""; hint.className = "config-hint"; return; }
-    const fps = p.fps ? p.fps + " fps" : "profile rate";
-    if (p.tuned_at) {
-      const kbps = Number(p.tuned_kbps || 0);
-      const rate = kbps >= 1024 ? (kbps / 1024).toFixed(2) + " MB/s" : Math.round(kbps) + " KB/s";
-      hint.textContent = "Tuned: " + p.bpc + " bpc · " + fps + " · " + rate;
-      hint.className = "config-hint ok";
-    } else {
-      hint.textContent = "Not tuned yet. On " + p.name + ", open Send from this receiver and click Find best settings.";
-      hint.className = "config-hint";
-    }
+    const kbps = Number(p?.tuned_kbps);
+    const measured = Boolean(p?.tuned_at && kbps > 0);
+    hint.hidden = !measured;
+    hint.textContent = measured
+      ? (kbps >= 1024 ? (kbps / 1024).toFixed(2) + " MB/s" : Math.round(kbps) + " KB/s")
+      : "";
+    hint.classList.toggle("ok", measured);
   }
 
   function applyActiveProfile() {

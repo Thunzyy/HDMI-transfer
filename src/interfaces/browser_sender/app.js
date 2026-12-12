@@ -1789,8 +1789,9 @@
     reportFileError(err.message || String(err));
   }
 
-  async function applyLoadedBytes(raw, fileName) {
+  async function applyLoadedBytes(raw, fileName, token = state.loadToken) {
     const sha256Hash = await computeSHA256(raw);
+    if (token !== state.loadToken) return;
     state.stream = null; state.transfer = null;
     state.rawBytes = raw;
     state.sha256Hash = sha256Hash;
@@ -1905,8 +1906,10 @@
         ? { path: e.path.slice(0, -1), isDir: true, lastModified: e.lastModified }
         : e));
       const stream = buildStreamManifest(items);
+      setFileStatus(`Preparing ${stream.rootName}...`);
       const transfer = await planSegmentedTransfer(stream, segPayloadSize(), runtimeOptions.segmentSizeLimit);
       if (token !== state.loadToken) return;
+      clearFileError();
       applySegmentedStream(stream, transfer, !selection.single);
     } catch (err) {
       if (token !== state.loadToken) return;
@@ -1969,10 +1972,29 @@
       .filter(Boolean);
     if (!fsEntries.length) return handleFileList(dataTransfer.files);
     if (fsEntries.length === 1 && fsEntries[0].isFile) return handleFile(dataTransfer.files[0]);
-    const name = fsEntries.length === 1 ? `${fsEntries[0].name}.zip` : "files.zip";
-    return loadSelection({
-      single: null, entries: await zipArchive.collectDropped(fsEntries), zipName: name,
-    });
+    const label = fsEntries.length === 1 ? fsEntries[0].name : "files";
+    const token = ++state.loadToken;
+    if (state.running) stopSending({ saveHistory: false });
+    clearLoadedFile();
+    setFileStatus(`Scanning ${label}...`);
+    let count = 0;
+    let lastUpdate = 0;
+    try {
+      const entries = await zipArchive.collectDropped(fsEntries, () => {
+        if (token !== state.loadToken) throw new Error("Selection replaced");
+        count++;
+        const now = performance.now();
+        if (count === 1 || now - lastUpdate >= 250) {
+          setFileStatus(`Scanning ${label} · ${plural(count, "file")}`);
+          lastUpdate = now;
+        }
+      });
+      if (token !== state.loadToken) return;
+      if (!entries.length) throw new Error("No readable entries");
+      return loadSelection({ single: null, entries, zipName: `${label}.zip` });
+    } catch (err) {
+      if (token === state.loadToken) reportFileError(`Unable to read ${label}: ${err.message || err}`);
+    }
   }
 
   async function loadPayloadFromUrl(url, suggestedName = "") {
