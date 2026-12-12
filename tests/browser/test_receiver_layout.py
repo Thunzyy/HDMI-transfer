@@ -81,7 +81,7 @@ def test_collapse_buttons_live_in_the_side_panels(browser, server):
             message=f"{panel_id} width wrong: {state(panel_id)}",
         )
 
-    def assert_continuous_panels():
+    def assert_panel_headers():
         assert browser.execute_script("""
             const rect = sel => document.querySelector(sel).getBoundingClientRect();
             const left = rect('#toggleLeftPanel'), right = rect('#toggleRightPanel');
@@ -90,14 +90,14 @@ def test_collapse_buttons_live_in_the_side_panels(browser, server):
                 && (pill.right <= right.left || right.right <= pill.left)
                 && document.elementFromPoint(pill.left + 5, pill.top + 10).closest('.h-pill') !== null
                 && [...document.querySelectorAll('.sidebar-head')].every(head =>
-                    getComputedStyle(head).borderBottomWidth === '0px');
+                    getComputedStyle(head).borderBottomWidth === '1px');
         """)
 
-    assert_continuous_panels()
+    assert_panel_headers()
     # Collapsed panels stay as rails that keep their button, so they can be reopened.
     toggle(left, "sidebar", True)
     toggle(right, "panel", True)
-    assert_continuous_panels()
+    assert_panel_headers()
     assert left.is_displayed() and right.is_displayed()
     assert not browser.find_element(By.ID, "senderProfileSelect").is_displayed()
     toggle(left, "sidebar", False)
@@ -277,6 +277,10 @@ def test_sender_settings_collapse_and_reopen(browser, server, embedded):
 
     try:
         assert width() == 296
+        assert browser.execute_script("""
+            const head = document.querySelector('#senderPanelSlot, #senderPanelHead');
+            return getComputedStyle(head).borderBottomWidth;
+        """) == "1px"
         if embedded:
             assert toggle().rect["y"] == browser.find_element(By.ID, "toggleLeftPanel").rect["y"]
         toggle().click()

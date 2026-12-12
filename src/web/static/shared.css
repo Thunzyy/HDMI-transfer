@@ -114,7 +114,7 @@ button:disabled,select:disabled{cursor:not-allowed}
   .sidebar-head{
     position:sticky;top:0;z-index:2;flex:0 0 var(--header-height);
     display:flex;align-items:center;justify-content:flex-end;padding:0 10px;
-    background:var(--surface-75);
+    background:var(--surface-75);border-bottom:1px solid var(--border);
   }
   body.left-collapsed #sidebar{width:52px}
   body.left-collapsed #sidebar .sidebar-head{justify-content:center;padding:0}
