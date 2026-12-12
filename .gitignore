@@ -71,3 +71,7 @@ _bmad-output/
 
 # Device cache
 .device_cache.json
+
+/native/target/
+/src/core/protocols/hdmi_codec.dll
+/src/core/protocols/libhdmi_codec.*

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from hdmi_transfer.core.protocols.fountain import FountainDecoder
 from hdmi_transfer.domain.protocol_manifest import SEG_SEEDS_9, SEG_SEEDS_11, SEG_SEEDS_44
 from hdmi_transfer.core.protocols.segmented import (
-    DEFAULT_SEGMENT_SIZE, SegmentedFrame, TransferHeader, segment_k,
+    DEFAULT_SEGMENT_SIZE, WRAP_PREFIX_SIZE, SegmentedFrame, TransferHeader, segment_k,
 )
 
 
@@ -51,6 +51,8 @@ class TrialSegments:
         self.samples: list[dict[str, int]] = []
         self._worst: set[int] = set()
         self._payload_size = 0
+        self._rs = False
+        self.aligned = False
 
     def observe(self, frame: SegmentedFrame) -> bool:
         meta = frame.data or frame.header
@@ -58,7 +60,8 @@ class TrialSegments:
             return False
         d = frame.data
         if d and d.segment_index >= len(self.samples):
-            position = trial_seed(d.k, d.seed)
+            self._rs = d.rs
+            position = d.seed if d.rs else trial_seed(d.k, d.seed)
             if d.segment_index >= d.segment_count or not 1 <= position <= 20000:
                 return False
             self._payload_size = len(frame.payload)
@@ -110,14 +113,19 @@ class TrialSegments:
         if not self._worst or not self._payload_size:
             return None
         chunks = segment_k(DEFAULT_SEGMENT_SIZE, self._payload_size)
+        if self.aligned:
+            chunks = max(1, (DEFAULT_SEGMENT_SIZE + WRAP_PREFIX_SIZE) // self._payload_size)
         if chunks > 4096:
             return None
-        decoder = FountainDecoder(chunks, 1)
+        decoder = None if self._rs else FountainDecoder(chunks, 1)
+        received = 0
         period = max(self._worst)
         for seed in range(1, 2 * chunks + 1):
             if (seed - 1) % period + 1 in self._worst:
-                decoder.add_droplet(trial_seed(chunks, seed), b"\x00")
-                if decoder.is_complete():
+                received += 1
+                if decoder is not None:
+                    decoder.add_droplet(trial_seed(chunks, seed), b"\x00")
+                if (received >= chunks if decoder is None else decoder.is_complete()):
                     return {"chunks": chunks, "last_seed": seed}
         return None
 

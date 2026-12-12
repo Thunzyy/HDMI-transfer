@@ -48,6 +48,10 @@ SEG_SEEDS_44 = (
 # Inline data frames carry the v3 transfer fields plus segment index,
 # seed, K, UTF-8 name, CRC32 and payload.
 SEG_KIND_INLINE = 3
+SEG_KIND_RS = 4
+SEG_KIND_ZONED = 5
+SEG_ZONE_COUNT = 16
+SEG_RS_MAX_K = 64
 SEG_INLINE_FMT = ">HBQQIIIHIIH"
 SEG_INLINE_FIXED = struct.calcsize(SEG_INLINE_FMT) + 4
 

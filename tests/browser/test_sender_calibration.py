@@ -838,6 +838,9 @@ def test_offline_dense_sweep_repeats_full_rate_grids_with_new_files(browser):
           const bpc = document.getElementById("bpcSelect");
           bpc.value = "5";
           bpc.dispatchEvent(new Event("change"));
+          const codec = document.getElementById("codecSelect");
+          codec.value = "zones";
+          codec.dispatchEvent(new Event("change"));
         """)
         click_ready(browser, "tuneBtn")
         WebDriverWait(browser, 65).until(lambda d: d.find_element(By.ID, "tuningCode").is_displayed())
@@ -860,5 +863,6 @@ def test_offline_dense_sweep_repeats_full_rate_grids_with_new_files(browser):
             (5, 60, "hd1"), (4, 60, "hd1"), (4, 60, "hd1"), (5, 60, "hd1"),
         ]
         assert len({m["hash"] for m in confirmed}) == 4
+        assert all(m["codec"] == "zones" for m in confirmed)
     finally:
         browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)

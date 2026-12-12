@@ -206,3 +206,28 @@ def test_limits_evict_oldest_and_stop_preserves_verified_data(tmp_path, monkeypa
     assert not rx.live_segments
     assert store.find(tid).done == {1}
     assert not list((tmp_path / ".partial").glob("decoder-*"))
+
+
+@pytest.mark.parametrize("zoned", [True, False])
+def test_rs_repair_restores_distinct_rows_from_cache(tmp_path, zoned):
+    enc, data = _transfer(24)
+    store = SegmentStore(tmp_path)
+    rx = SegmentedReceive(store, progress_due=lambda _: False)
+    _start(rx, enc)
+
+    def send(index, pos):
+        frame = _frame(enc, index, pos)
+        # The first eleven Fountain wire seeds are the systematic rows.
+        d = replace(frame.data, seed=pos + 1, rs=True, zones=65535 if zoned else None)
+        return rx.feed(replace(frame, data=d))
+
+    for i in range(enc.segment_count):
+        for pos in range(1, 11):
+            send(i, pos)
+    assert rx._cache.saved == 24 - MAX_LIVE_DECODERS
+    for i in range(enc.segment_count):
+        send(i, 1)
+        events = send(i, 0)
+    assert events[-1].kind == "complete"
+    assert events[-1].data["sha256"] == hashlib.sha256(data).hexdigest()
+    assert rx._cache.restored > 0

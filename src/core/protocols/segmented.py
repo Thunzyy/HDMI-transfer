@@ -29,7 +29,8 @@ from hdmi_transfer.core.config import DEFAULT_PROFILE, ResolutionProfile
 from hdmi_transfer.core.prng import choose_indices
 from hdmi_transfer.core.protocols.base import EncodingProtocol, FrameResult
 from hdmi_transfer.domain.protocol_manifest import (
-    SEG_INLINE_FIXED, SEG_INLINE_FMT, SEG_KIND_INLINE, get_protocol_manifest,
+    SEG_INLINE_FIXED, SEG_INLINE_FMT, SEG_KIND_INLINE, SEG_KIND_RS, SEG_KIND_ZONED,
+    SEG_RS_MAX_K, SEG_ZONE_COUNT, get_protocol_manifest,
 )
 
 _SPEC = get_protocol_manifest().segmented
@@ -68,6 +69,8 @@ class DataFrameHeader:
     segment_size: int
     seed: int
     k: int
+    rs: bool = False
+    zones: int | None = None
 
 
 @dataclass(frozen=True)
@@ -126,7 +129,7 @@ def parse_frame_bytes(raw: bytes | memoryview, payload_size: int, *, magic: int 
     if tag != magic:
         return None
 
-    if kind == SEG_KIND_INLINE:
+    if kind in (SEG_KIND_INLINE, SEG_KIND_RS, SEG_KIND_ZONED):
         # payload_size is the legacy data capacity. Inline metadata replaces
         # the data prefix and is protected together with the whole droplet.
         if len(raw) != payload_size + DATA_HEADER_SIZE or len(raw) <= SEG_INLINE_FIXED:
@@ -139,19 +142,36 @@ def parse_frame_bytes(raw: bytes | memoryview, payload_size: int, *, magic: int 
                 or seg_idx >= seg_count or not 0 < manifest_size <= total):
             return None
         length = min(seg_size, total - seg_idx * seg_size)
-        if k != segment_k(length, len(raw) - end):
+        rs = kind != SEG_KIND_INLINE
+        if rs and (k > SEG_RS_MAX_K or not 1 <= seed <= 255):
+            return None
+        table = SEG_ZONE_COUNT * 4 if kind == SEG_KIND_ZONED else 0
+        width = len(raw) - end - table
+        if width < (SEG_ZONE_COUNT if table else 1) or k != segment_k(length, width):
             return None
         crc_at = end - 4
         (stored_crc,) = struct.unpack_from(">I", raw, crc_at)
-        payload = raw[end:]
-        if zlib.crc32(payload, zlib.crc32(raw[:crc_at])) & 0xFFFFFFFF != stored_crc:
+        payload = memoryview(raw)[end + table:]
+        prefix_crc = zlib.crc32(raw[:crc_at])
+        zones = None
+        if table:
+            if zlib.crc32(raw[end:end + table], prefix_crc) != stored_crc:
+                return None
+            zones = 0
+            for z in range(SEG_ZONE_COUNT):
+                part = payload[width * z // SEG_ZONE_COUNT:width * (z + 1) // SEG_ZONE_COUNT]
+                if zlib.crc32(part) == struct.unpack_from(">I", raw, end + z * 4)[0]:
+                    zones |= 1 << z
+            if not zones:
+                return None
+        elif zlib.crc32(payload, prefix_crc) != stored_crc:
             return None
         try:
             name = bytes(raw[SEG_INLINE_FIXED - 4:crc_at]).decode("utf-8")
         except UnicodeDecodeError:
             return None
         return SegmentedFrame(
-            kind="data", data=DataFrameHeader(tid, seg_idx, seg_count, seg_size, seed, k),
+            kind="data", data=DataFrameHeader(tid, seg_idx, seg_count, seg_size, seed, k, rs, zones),
             header=TransferHeader(tid, total, manifest_size, seg_size, seg_count, name),
             # The decoder can retain a systematic droplet for several passes.
             # Make it immutable only after it has passed the CRC.

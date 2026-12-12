@@ -9,7 +9,7 @@ from dataclasses import replace
 from hdmi_transfer.adapters.trial_segments import TrialSegments, trial_seed
 from hdmi_transfer.application.segmented_receive import SegmentedReceive
 from hdmi_transfer.core.config import PROFILES, ResolutionProfile
-from hdmi_transfer.domain.protocol_manifest import SEG_INLINE_FIXED
+from hdmi_transfer.domain.protocol_manifest import SEG_INLINE_FIXED, SEG_ZONE_COUNT
 from hdmi_transfer.domain.transfer_defaults import SUPPORTED_BITS_PER_CHANNEL
 from hdmi_transfer.core.protocols.encoding import pixels_to_buffer, pixels_to_bytes
 from hdmi_transfer.core.protocols.fountain import FountainDecoder
@@ -35,6 +35,7 @@ class OfflineTuning:
         self.bpc = 0
         self.results = []
         self._verified = {}
+        self._codec = "fountain"
         self._confirm: dict[int, set[tuple[int, int]]] = {}
         self._session = None
 
@@ -58,12 +59,16 @@ class OfflineTuning:
         frame = parse_frame_bytes(raw, len(raw) - DATA_HEADER_SIZE, magic=TRIAL_MAGIC)
         if not frame or not frame.data or frame.data.k != self._k:
             return None
-        position = trial_seed(frame.data.k, frame.data.seed)
+        codec = "zones" if frame.data.zones is not None else "rs" if frame.data.rs else "fountain"
+        if codec != self._codec:
+            return None
+        position = frame.data.seed if frame.data.rs else trial_seed(frame.data.k, frame.data.seed)
         if not 1 <= position <= self._target or not self._store.observe(frame):
             return None
         # Count unique positions including the redundant tail. The last
         # segment stops being observed as soon as the file verifies.
-        if self.index in self._confirm and frame.data.segment_index < self._store.header.segment_count - 1:
+        if (self.index in self._confirm and frame.data.segment_index < self._store.header.segment_count - 1
+                and frame.data.zones in (None, (1 << SEG_ZONE_COUNT) - 1)):
             self._confirm[self.index].add((frame.data.segment_index, position))
         for event in self._session.feed(frame):
             if event.kind == "complete":
@@ -119,6 +124,16 @@ class OfflineTuning:
         if not isinstance(inline, bool) or not isinstance(confirm, bool):
             return None
         prefix = SEG_INLINE_FIXED + len(_TRIAL_NAME.encode("utf-8")) if inline else DATA_HEADER_SIZE
+        codec = meta.get("codec", "fountain")
+        aligned = meta.get("aligned", False)
+        if not isinstance(aligned, bool) or (aligned and codec == "fountain"):
+            return None
+        if codec not in ("fountain", "rs", "zones"):
+            return None
+        if codec != "fountain" and (not inline or bpc < 4 or profile.block_size > 2):
+            return None
+        if codec == "zones":
+            prefix += 4 * SEG_ZONE_COUNT
         payload = symbols * bpc // 8 - prefix
         if payload <= 0 or segment_k(h.segment_size, payload) > 4096:
             return None
@@ -130,9 +145,11 @@ class OfflineTuning:
         self.run, self.index, self.count = run, index, count
         self.data_profile = profile
         self.bpc, self._hash = bpc, digest
+        self._codec = codec
         self._k = segment_k(h.segment_size, payload)
         self._target = math.ceil(self._k * 1.65)
         self._store = TrialSegments(h.transfer_id)
+        self._store.aligned = aligned
         self._session = SegmentedReceive(self._store, progress_due=lambda _: False)
         # A control marker carries JSON instead of the filename. Open the
         # trial under the same name as its inline frames, so all transfer
@@ -140,6 +157,8 @@ class OfflineTuning:
         self._session.feed(replace(marker, header=replace(h, name=_TRIAL_NAME)))
         self.results.append(dict(index=index, bpc=bpc, fps=fps, profile=profile.name,
                                  block_size=profile.block_size, inline=inline, ok=False, reason="incomplete"))
+        if codec != "fountain":
+            self.results[-1].update(codec=codec, aligned=aligned)
         return dict(state="tuning", message=f"Measuring {index + 1}/{count} · {profile.block_size} px · {bpc} bpc · {fps} fps")
 
     @staticmethod
@@ -177,7 +196,9 @@ class OfflineTuning:
                 previous = 0
                 while extra <= 65:
                     target = self._frames(k, True, extra)
-                    if target != previous and self._survives_one_more(k, {p for p in observed if p <= target}):
+                    seen = {p for p in observed if p <= target}
+                    enough = len(seen) > k if item.get("codec") else self._survives_one_more(k, seen)
+                    if target != previous and enough:
                         break
                     previous = target
                     extra += 5
@@ -191,7 +212,7 @@ class OfflineTuning:
         for row in self.results:
             key = row["index"]
             if key in self._confirm:
-                key = (row["profile"], row["bpc"], row["fps"], row["inline"])
+                key = (row["profile"], row["bpc"], row["fps"], row["inline"], row.get("codec"), row.get("aligned"))
             groups.setdefault(key, []).append(row)
         results = []
         for pair in groups.values():
@@ -245,6 +266,8 @@ class OfflineTuning:
             required = (ratio - 1) * 100
             # Keep all 14 RGB555 or 16 RGB444 protected positions at 1 px.
             floor = {9: 50, 11: 40, 44: 25}.get(projection["chunks"], 15)
+            if row.get("codec"):
+                floor = {9: 35, 11: 30, 44: 25}.get(projection["chunks"], 25)
             extra = max(floor, 5 * math.ceil((required + 10 - 1e-8) / 5))
             if extra > 65:
                 row["reason"] = "low margin"

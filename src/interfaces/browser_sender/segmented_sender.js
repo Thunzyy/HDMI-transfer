@@ -33,8 +33,8 @@ function offlineSegmentQueue(count, startSegment) {
 // chance before repeating full segments. No knowledge of receiver state.
 // Alternate with full passes so a late receiver or an evicted decoder can
 // still reconstruct from scratch. Never change the manual resume suffix.
-function offlinePassPlan(k, budget, pass, repair) {
-  const short = repair ? Math.min(budget, Math.max(4, Math.ceil(k / 10))) : budget;
+function offlinePassPlan(k, budget, pass, repair, rs = false) {
+  const short = repair ? (rs ? 1 : Math.min(budget, Math.max(4, Math.ceil(k / 10)))) : budget;
   const offset = Math.floor(pass / 2) * (budget + short) + (pass % 2) * budget;
   return { target: pass % 2 ? short : budget, seed: ((offset + 1) >>> 0) || 1 };
 }
@@ -63,16 +63,16 @@ async function readWrappedSegment(stream, transfer, index) {
 
 // One batch per worker. Each frame owns its buffer, so posting the batch
 // back needs no copies. Align the wrap to avoid copying a full segment.
-async function prepareInlineFrames({ blob, header, index, frameSize, target, seed, magic }) {
-  const payload = frameSize - inlinePrefixSize(header.name);
+async function prepareInlineFrames({ blob, header, index, frameSize, target, seed, magic, codec = "fountain" }) {
+  const payload = frameSize - inlinePrefixSize(header.name, codec);
   const bytes = new Uint8Array(await blob.arrayBuffer());
   const wrapped = wrapSegment(bytes, await computeSHA256(bytes), payload);
   const { K, chunks } = segmentChunks(wrapped, payload);
   fillSegmentPadding(wrapped, SEG_WRAP_PREFIX_LEN + bytes.length);
   const frames = [];
   for (let i = 0; i < target; i++) {
-    const inline = inlineSegmentFrame(frameSize, header, index, K, magic);
-    frames.push(inline.render(chunks, segmentWireSeed(K, seed)));
+    const inline = inlineSegmentFrame(frameSize, header, index, K, magic, codec);
+    frames.push(inline.render(chunks, codec === "fountain" ? segmentWireSeed(K, seed) : seed));
     seed = ((seed + 1) >>> 0) || 1;
   }
   return frames;
@@ -137,9 +137,9 @@ function validationBudget(seconds, probeSeconds) {
 
 // Size synthetic files by frame time, not bytes. Two or more equal segments
 // exercise the transition while keeping the sender's working set bounded.
-function tuningPlan(payload, fps, seconds, redundancy, probe, inline = false) {
+function tuningPlan(payload, fps, seconds, redundancy, probe, inline = false, aligned = false) {
   const ratio = 1 + redundancy / 100;
-  const maxK = Math.ceil((SEG_DEFAULT_SEGMENT_SIZE + SEG_WRAP_PREFIX_LEN) / payload);
+  const maxK = Math.max(1, (aligned ? Math.floor : Math.ceil)((SEG_DEFAULT_SEGMENT_SIZE + SEG_WRAP_PREFIX_LEN) / payload));
   const frames = fps * seconds * (inline ? 1 : 1 - 1 / SEG_HEADER_INTERVAL_FRAMES);
   // Limit each dense synthetic file to three full segments (96 MiB).
   const count = probe ? 1 : Math.min(maxK <= 16 ? 3 : 8, Math.max(2, Math.ceil(frames / (ratio * maxK))));
@@ -173,7 +173,10 @@ function tuningMeasurement(status, trial) {
   peak = Math.max(peak, large.last_seed / largeK);
   const required = (peak - 1) * 100;
   // For eleven chunks send all sixteen protected frames (ceil(11 * 1.4)).
-  const recommended = Math.max(({ 9: 50, 11: 40, 44: 25 })[largeK] ?? 15, Math.ceil((required + 10 - 1e-8) / 5) * 5);
+  const floor = trial.codec === "rs" || trial.codec === "zones"
+    ? ({ 9: 35, 11: 30, 44: 25 })[largeK] ?? 25
+    : ({ 9: 50, 11: 40, 44: 25 })[largeK] ?? 15;
+  const recommended = Math.max(floor, Math.ceil((required + 10 - 1e-8) / 5) * 5);
   const headers = plan.inline ? 0 : Math.ceil(plan.target / (SEG_HEADER_INTERVAL_FRAMES - 1));
   const seconds = Math.max(elapsedMs / 1000, plan.count * (plan.target + headers) / fps,
     Number(status.duration_s) || 0);

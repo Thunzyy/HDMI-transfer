@@ -297,6 +297,9 @@
   const protocolSelect = document.getElementById("protocolSelect");
   const profileSelect = document.getElementById("profileSelect");
   const resolutionSelect = document.getElementById("resolutionSelect");
+  const gpuRender = document.getElementById("gpuRender");
+  const alignSegments = document.getElementById("alignSegments");
+  const codecSelect = document.getElementById("codecSelect");
   const blockSizeSelect = document.getElementById("blockSizeSelect");
   const fountainRedundancyRow = document.getElementById("fountainRedundancyRow");
   const fountainAutoStopInput = document.getElementById("fountainAutoStopInput");
@@ -428,7 +431,7 @@
       startBtn.disabled = !valid;
       // The segment size (hence the transfer id) only depends on the frame size
       // for tiny frames; plan again in that case.
-      if (planSegmentSize(segPayloadSize(), runtimeOptions.segmentSizeLimit) !== state.transfer.segmentSize && state.selection) {
+      if (planSegmentSize(segPayloadSize(), segmentLimit(segPayloadSize())) !== state.transfer.segmentSize && state.selection) {
         loadSelection(state.selection);
       }
     } else { startBtn.disabled = true; }
@@ -440,7 +443,7 @@
   function saveSettings() {
     if (state.tuning) return;
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      settingsVersion: 2,
+      settingsVersion: 2, codec: codecSelect.value, aligned: alignSegments.checked, gpu: gpuRender.checked,
       protocol: config.protocol, bpc: config.bpc,
       profileName: config.profileName, width: config.width, height: config.height,
       blockSize: config.blockSize, fpsMode: config.fpsMode, manualFps: config.manualFps,
@@ -479,6 +482,9 @@
       const raw = localStorage.getItem(STORAGE_KEY); if (!raw) return;
       const d = JSON.parse(raw);
       const isLegacySettings = Number(d.settingsVersion || 0) < 2;
+      alignSegments.checked = d.aligned === true;
+      gpuRender.checked = d.gpu === true;
+      if (["rs", "zones"].includes(d.codec)) codecSelect.value = d.codec;
       if (d.protocol) config.protocol = d.protocol;
       if (d.bpc && [1,2,3,4,5].includes(d.bpc)) config.bpc = d.bpc;
       if (d.profileName && PROFILES[d.profileName]) {
@@ -683,6 +689,9 @@
   }
 
   function updateChips() {
+    gpuRender.parentElement.hidden = config.blockSize !== 1 || config.bpc < 4;
+    alignSegments.parentElement.hidden = config.protocol !== "fountain" || segmentCodec() === "fountain";
+    codecSelect.parentElement.hidden = config.protocol !== "fountain" || !supportsRS(config.bpc, config.blockSize);
     const fps = getEffectiveFps();
     const kbps = getDisplayedThroughputKbps().toFixed(1);
     const names = { speed: "Speed", balanced: "Balanced", hd6: "1080p · 6 px", hd4: "1080p · 4 px", hd2: "1080p · 2 px", hd1: "1080p · 1 px", quality: "Quality", custom: "Custom" };
@@ -700,6 +709,9 @@
       profileSelect,
       resolutionSelect,
       blockSizeSelect,
+      codecSelect,
+      alignSegments,
+      gpuRender,
       fountainAutoStopInput,
       fpsModeSelect,
       manualFpsInput,
@@ -1038,7 +1050,27 @@
     0xff000000 | (BPC_LEVELS[5][rgb & 31] << 16) |
     (BPC_LEVELS[5][(rgb >> 5) & 31] << 8) | BPC_LEVELS[5][rgb >> 10]);
 
+  let gpuCanvas, renderDense;
+  function showCpuCanvas() {
+    if (gpuCanvas && gpuCanvas.style.display !== "none") gpuCanvas.style.display = "none";
+  }
+
   function drawBytes(bytes, bpc) {
+    if (gpuRender.checked && config.blockSize === 1 && (bpc === 4 || bpc === 5)) {
+      try {
+        if (!gpuCanvas) {
+          gpuCanvas = document.createElement("canvas");
+          gpuCanvas.style.cssText = "position:absolute;inset:0;display:none";
+          canvas.after(gpuCanvas);
+          renderDense = createDenseRenderer(gpuCanvas);
+        }
+        if (renderDense?.(bytes, bpc, config.width, config.height)) {
+          if (gpuCanvas.style.display === "none") gpuCanvas.style.display = "block";
+          return;
+        }
+      } catch { renderDense = null; }
+    }
+    showCpuCanvas();
     if (bpc === 5 && config.blockSize === 1 && bytes.length % 15 === 0) {
       const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
       for (let i = 0, dst = 0; i < bytes.length; i += 15, dst += 8) {
@@ -1135,6 +1167,7 @@
     }
   }
   function drawValues(vals, bpc = config.bpc) {
+    showCpuCanvas();
     const W = config.width, BS = config.blockSize, R = config.rows, C = config.cols;
     const levels = BPC_LEVELS[bpc];
     let vi = 0;
@@ -1240,8 +1273,23 @@
     return bpc >= 4 || block <= 2;
   }
 
+  function supportsRS(bpc, block) {
+    return block <= 2 && bpc >= 4;
+  }
+
+  function segmentCodec(bpc = config.bpc, block = config.blockSize) {
+    return supportsRS(bpc, block) ? codecSelect.value : "fountain";
+  }
+
+  function segmentLimit(payload) {
+    const limit = runtimeOptions.segmentSizeLimit;
+    if (!alignSegments.checked || segmentCodec() === "fountain") return limit;
+    const k = Math.floor((limit + SEG_WRAP_PREFIX_LEN) / payload);
+    return k > 0 ? k * payload - SEG_WRAP_PREFIX_LEN : limit;
+  }
+
   function segPayloadSize(name = state.transfer?.header.name || "") {
-    return config.bytesPerFrame - (inlineEnabled() ? inlinePrefixSize(name) : SEG_DATA_HEADER_LEN);
+    return config.bytesPerFrame - (inlineEnabled() ? inlinePrefixSize(name, segmentCodec()) : SEG_DATA_HEADER_LEN);
   }
 
   function isSegmentedLoaded() {
@@ -1284,10 +1332,10 @@
   function chunkSegment(index, wrapped, pass) {
     const payloadSize = segPayloadSize();
     const { K, chunks } = segmentChunks(wrapped, payloadSize);
-    const inline = inlineEnabled() ? inlineSegmentFrame(config.bytesPerFrame, state.transfer.header, index, K) : null;
+    const inline = inlineEnabled() ? inlineSegmentFrame(config.bytesPerFrame, state.transfer.header, index, K, undefined, segmentCodec()) : null;
     const frame = inline ? inline.frame : new Uint8Array(config.bytesPerFrame);
     const repair = !!inline && !state.segLinked && state.segQueue.length > 1;
-    const { target, seed } = offlinePassPlan(K, segmentTarget(K), pass, repair);
+    const { target, seed } = offlinePassPlan(K, segmentTarget(K), pass, repair, segmentCodec() !== "fountain");
     // The wrap length and SHA-256 exclude the unused tail. Fill it
     // even on the last, often nearly empty, systematic frame.
     if (inline) fillSegmentPadding(chunks[K - 1], wrapped.length - (K - 1) * payloadSize);
@@ -1331,7 +1379,7 @@
     const current = state.seg ? perSegment(Math.max(0, state.seg.target - state.seg.sent)) : 0;
     const after = Math.max(0, state.segQueue.length - state.segPos - 1);
     const plan = offlinePassPlan(fullK, segmentTarget(fullK), state.seg?.pass || 0,
-      inlineEnabled() && !state.segLinked && state.segQueue.length > 1);
+      inlineEnabled() && !state.segLinked && state.segQueue.length > 1, segmentCodec() !== "fountain");
     return current + after * perSegment(plan.target);
   }
 
@@ -1357,12 +1405,12 @@
     return workers;
   }
 
-  function prepareBatch(worker, stream, header, index, frameSize, target, seed, magic) {
+  function prepareBatch(worker, stream, header, index, frameSize, target, seed, magic, codec = segmentCodec()) {
     if (!worker?.active || target * frameSize > 64 * 1024 * 1024) return null;
     const start = index * header.segmentSize;
     const end = Math.min(start + header.segmentSize, stream.totalSize);
     const blob = streamRangeBlob(stream, start, end);
-    return worker.prepare({ blob, header, index, frameSize, target, seed, magic });
+    return worker.prepare({ blob, header, index, frameSize, target, seed, magic, codec });
   }
 
   // Linked runs can renegotiate their grid mid-segment. Single-segment
@@ -1375,7 +1423,7 @@
       const end = Math.min(start + transfer.segmentSize, stream.totalSize);
       const payloadSize = segPayloadSize(), frameSize = config.bytesPerFrame;
       const K = Math.ceil((end - start + SEG_WRAP_PREFIX_LEN) / payloadSize);
-      const { target, seed } = offlinePassPlan(K, segmentTarget(K), pass, true);
+      const { target, seed } = offlinePassPlan(K, segmentTarget(K), pass, true, segmentCodec() !== "fountain");
       const frames = await prepareBatch(frameWorker, stream, transfer.header, index, frameSize, target, seed);
       if (state.runId !== runId) return null;
       if (frames && payloadSize === segPayloadSize()) {
@@ -1547,7 +1595,7 @@
         frameBytes = seg.frames[seg.sent];
         seg.frames[seg.sent] = null;
       } else {
-        const seed = segmentWireSeed(seg.K, seg.seed);
+        const seed = segmentCodec() === "fountain" ? segmentWireSeed(seg.K, seg.seed) : seg.seed;
         frameBytes = seg.inline ? seg.inline.render(seg.chunks, seed) : buildSegmentedDataFrame(config.bytesPerFrame, {
           transferId: t.id, segmentIndex: seg.index, segmentCount: t.segmentCount,
           segmentSize: t.segmentSize, seed, K: seg.K,
@@ -1740,6 +1788,7 @@
     statusLabel.classList.remove("dim");
     statusLabel.style.color = "var(--yellow)";
     // Never hold a frame from the preceding transfer during fullscreen entry.
+    showCpuCanvas();
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     canvasWrap.classList.add("active");
     hud.classList.add("active");
@@ -2165,7 +2214,8 @@
         : e));
       const stream = buildStreamManifest(items);
       setFileStatus(`Preparing ${stream.rootName}...`);
-      const transfer = await planSegmentedTransfer(stream, segPayloadSize(stream.rootName), runtimeOptions.segmentSizeLimit);
+      const width = segPayloadSize(stream.rootName);
+      const transfer = await planSegmentedTransfer(stream, width, segmentLimit(width));
       if (token !== state.loadToken) return;
       clearFileError();
       applySegmentedStream(stream, transfer, !selection.single);
@@ -2413,6 +2463,9 @@
     config.width = w; config.height = h;
     matchGridProfile();
   });
+  codecSelect.addEventListener("change", applyConfig);
+  alignSegments.addEventListener("change", applyConfig);
+  gpuRender.addEventListener("change", saveSettings);
   blockSizeSelect.addEventListener("change", () => {
     config.blockSize = Number(blockSizeSelect.value);
     matchGridProfile();
@@ -2530,6 +2583,9 @@
     const settings = { ...pc, ...overrides };
     applyingSenderPc = true;
     try {
+      if (settings.codec) codecSelect.value = settings.codec;
+      if (typeof settings.align_segments === "boolean") alignSegments.checked = settings.align_segments;
+      if (typeof settings.gpu === "boolean") gpuRender.checked = settings.gpu;
       if (PROFILES[settings.profile]) setControl(profileSelect, settings.profile);
       setControl(protocolSelect, settings.mode === "sequential" ? "sequential" : "fountain");
       setControl(bpcSelect, settings.bpc);
@@ -2650,6 +2706,7 @@
     if (!pc || applyingSenderPc || state.tuning || state.running) return;
     window.clearTimeout(senderPcSaveTimer);
     const changes = {
+      codec: codecSelect.value, align_segments: alignSegments.checked, gpu: gpuRender.checked,
       mode: config.protocol, bpc: config.bpc, redundancy_pct: redundancyPercent(),
       fps: config.fpsMode === "manual" ? config.manualFps : null,
     };
@@ -2860,6 +2917,8 @@
     resetPayloadState();
     applySenderPcSettings(runtimeOptions.senderPc, { profile: candidate.profile, mode: "fountain", bpc, fps, redundancy_pct: extra });
     const payload = segPayloadSize("tuning.bin");
+    const codec = segmentCodec();
+    if (codec !== "fountain") result.codec = codec;
     const plan = tuningPlan(payload, fps, seconds, extra, probe, inlineEnabled());
     const { stream, transfer, hash, size } = await makeTrialFile(payload, plan);
     const hex = transfer.hex;
@@ -2873,7 +2932,7 @@
     try {
       const outcome = await startSending({ trial: true });
       const { status, elapsedMs } = outcome.measurement || {};
-      const sample = status && tuningMeasurement(status, { hex, hash, size, plan, bpc, fps, elapsedMs, payload });
+      const sample = status && tuningMeasurement(status, { hex, hash, size, plan, bpc, fps, elapsedMs, payload, codec });
       if (!sample) return { ...result, reason: outcome.measurement ? "unverified" : outcome.statusText || "failed" };
       return { ...result, ...sample, ok: true };
     } finally {
@@ -2954,8 +3013,10 @@
         const seconds = Math.min(19, 38 / count, available) * pace;
         const frameSize = bytesPerFrameForBpc(bpc);
         const inline = inlineEnabled(bpc, block);
-        const payload = frameSize - (inline ? inlinePrefixSize("tuning.bin") : SEG_DATA_HEADER_LEN);
-        const plan = tuningPlan(payload, fps, seconds, 65, false, inline);
+        const codec = segmentCodec(bpc, block);
+        const payload = frameSize - (inline ? inlinePrefixSize("tuning.bin", codec) : SEG_DATA_HEADER_LEN);
+        const aligned = codec !== "fountain" && alignSegments.checked;
+        const plan = tuningPlan(payload, fps, seconds, 65, false, inline, aligned);
         const { stream, transfer, hash } = await makeTrialFile(payload, plan);
         header = transfer.header;
         const frame = new Uint8Array(frameSize);
@@ -2965,13 +3026,13 @@
         const pending = [];
         function queuePart(part) {
           const worker = sweepWorkers[part % (sweepWorkers.length || 1)];
-          const batch = prepareBatch(worker, stream, header, part, frameSize, plan.target, 1, TUNE_DATA);
+          const batch = prepareBatch(worker, stream, header, part, frameSize, plan.target, 1, TUNE_DATA, codec);
           const read = batch || readWrappedSegment(stream, transfer, part);
           read.catch(() => {}); // reported when this part is displayed
           pending.push(read);
         }
         queuePart(0);
-        await marker(header, index, { bpc, fps, profile, hash, inline, confirm });
+        await marker(header, index, { bpc, fps, profile, hash, inline, confirm, codec, aligned });
         setSweepGrid(block);
         const start = performance.now();
         for (let part = 0; part < plan.count; part++) {
@@ -2988,12 +3049,12 @@
           }
           const { wrapped } = ready || await readWrappedSegment(stream, transfer, part);
           const { K, chunks } = segmentChunks(wrapped, payload);
-          const combined = inline ? inlineSegmentFrame(frameSize, header, part, K, TUNE_DATA) : null;
+          const combined = inline ? inlineSegmentFrame(frameSize, header, part, K, TUNE_DATA, codec) : null;
           const meta = { ...header, segmentIndex: part, K, seed: 1 };
           let position = 1;
           for (let pos = 0; position <= plan.target; pos++) {
             await tick(fps);
-            if (combined) show(combined.render(chunks, segmentWireSeed(K, position++)), bpc);
+            if (combined) show(combined.render(chunks, codec === "fountain" ? segmentWireSeed(K, position++) : position++), bpc);
             else if (pos % SEG_HEADER_INTERVAL_FRAMES === 0) show(signature, bpc);
             else {
               meta.seed = segmentWireSeed(K, position++);
@@ -3055,7 +3116,7 @@
   codeForm.addEventListener("submit", (event) => {
     event.preventDefault();
     if (state.tuning || state.running || runtimeOptions.senderPc) return;
-    const match = /^([12345])-(\d{1,3})-(\d{1,2})(?:-([12468]))?$/.exec(codeInput.value.trim());
+    const match = /^([12345])-(\d{1,3})-(\d{1,2})(?:-([12468])(?:-([rz])(a)?)?)?$/i.exec(codeInput.value.trim());
     const block = Number(match?.[4] || 8);
     const useBalanced = match?.[4] || ["hd1", "hd2", "hd4", "hd6"].includes(config.profileName);
     const profile = block !== 8 ? `hd${block}` : (useBalanced ? "balanced" : config.profileName);
@@ -3063,6 +3124,8 @@
       offlineStatus.textContent = "Check the code and display refresh rate.";
       return;
     }
+    alignSegments.checked = !!match[6];
+    codecSelect.value = ({ r: "rs", z: "zones" })[match[5]?.toLowerCase()] || "fountain";
     applySenderPcSettings({ profile, mode: "fountain", bpc: +match[1], fps: +match[2], redundancy_pct: +match[3] });
     saveSettings();
     codeDetails.open = false;
@@ -3239,7 +3302,7 @@
     if (runtimeOptions.senderPc) findBestSettings();
     else findOfflineSettings();
   });
-  [bpcSelect, protocolSelect, profileSelect, resolutionSelect, blockSizeSelect,
+  [bpcSelect, protocolSelect, profileSelect, resolutionSelect, blockSizeSelect, codecSelect, alignSegments, gpuRender,
     fpsModeSelect, manualFpsInput, fountainRedundancyInput]
     .forEach((el) => el.addEventListener("change", scheduleSenderPcSave));
 

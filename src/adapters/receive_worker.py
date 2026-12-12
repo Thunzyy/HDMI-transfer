@@ -50,6 +50,7 @@ from hdmi_transfer.core.config import (
 from hdmi_transfer.core.file_handling.writer import write_output
 from hdmi_transfer.core.protocols import get_protocol
 from hdmi_transfer.core.protocols.encoding import warmup_dense_rgb
+from hdmi_transfer.core.protocols.reed_solomon import warmup_rs
 from hdmi_transfer.domain.transfer_defaults import SUPPORTED_BITS_PER_CHANNEL
 from hdmi_transfer.core.protocols.xor_ops import warmup as warmup_xor
 from hdmi_transfer.receiver.capture.source import CaptureSource
@@ -428,6 +429,7 @@ class ReceiverWorker(threading.Thread):
                 })
                 if self._offline_tune or self._profile.bits_per_channel in (4, 5):
                     warmup_xor()
+                    warmup_rs()
                     if self._offline_tune:
                         for bits in (4, 5):
                             warmup_dense_rgb(bits)

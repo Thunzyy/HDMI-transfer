@@ -1,0 +1,15 @@
+[package]
+name = "hdmi-codec"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = 3
+panic = "abort"
+lto = true
+strip = true
+codegen-units = 1

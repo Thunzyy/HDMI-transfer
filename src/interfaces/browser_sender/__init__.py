@@ -26,6 +26,10 @@ from hdmi_transfer.domain.protocol_manifest import (
     SEG_SEEDS_11,
     SEG_SEEDS_44,
     SEG_KIND_INLINE,
+    SEG_KIND_RS,
+    SEG_KIND_ZONED,
+    SEG_ZONE_COUNT,
+    SEG_RS_MAX_K,
     SEG_INLINE_FIXED,
     SEG_WRAP_PREFIX_LEN,
     get_protocol_manifest,
@@ -70,6 +74,10 @@ def render_protocol_javascript() -> str:
         f"const SEG_SEEDS_11 = {json.dumps(SEG_SEEDS_11)};",
         f"const SEG_SEEDS_44 = {json.dumps(SEG_SEEDS_44)};",
         f"const SEG_KIND_INLINE = {SEG_KIND_INLINE};",
+        f"const SEG_KIND_RS = {SEG_KIND_RS};",
+        f"const SEG_KIND_ZONED = {SEG_KIND_ZONED};",
+        f"const SEG_ZONE_COUNT = {SEG_ZONE_COUNT};",
+        f"const SEG_RS_MAX_K = {SEG_RS_MAX_K};",
         f"const SEG_INLINE_FIXED = {SEG_INLINE_FIXED};",
         "",
         f"const SEQ_MAGIC = 0x{manifest.sequential.magic:04X};",
@@ -116,14 +124,15 @@ def render_protocol_javascript() -> str:
 def render_sender_script_body() -> str:
     """Render the inline JavaScript body for the standalone sender HTML."""
     protocol_js = render_protocol_javascript().rstrip()
-    app_js = _read_asset_text("app.js").strip()
+    app_js = _read_asset_text("gpu.js") + _read_asset_text("app.js").strip()
     calibration_js = _read_asset_text("calibration.js").strip()
     archive_js = _read_asset_text("archive.js").strip()
+    rs_js = _read_asset_text("wasm.generated.js") + _read_asset_text("rs.js")
     segments_js = _read_asset_text("segments.js").strip()
     segmented_sender_js = _read_asset_text("segmented_sender.js").strip()
     return (
         f"{protocol_js}\n\n{calibration_js}\n\n{archive_js}\n\n"
-        f"{segments_js}\n\n{segmented_sender_js}\n\n{app_js}\n"
+        f"{rs_js}\n\n{segments_js}\n\n{segmented_sender_js}\n\n{app_js}\n"
     )
 
 

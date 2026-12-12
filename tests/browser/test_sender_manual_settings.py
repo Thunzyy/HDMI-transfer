@@ -118,3 +118,35 @@ def test_resolution_only_edit_persists_matching_receiver_profile(browser, server
     Select(control(browser, "resolutionSelect")).select_by_value("3840x2160")
     assert control(browser, "profileSelect").get_property("value") == "quality"
     wait.until(lambda _: pc_page.api(server, "GET", f"/api/sender-profiles/{pc['id']}")[1]["profile"] == "quality")
+
+
+@pytest.mark.parametrize("hosted", [False, True], ids=["standalone", "sender-pc"])
+def test_dense_error_correction_persists_per_sender(browser, server, hosted):
+    pc_id = None
+    url = STANDALONE
+    if hosted:
+        pc_id = pc_page.new_pc(server, profile="hd1", bpc=5, fps=30, redundancy_pct=35)["id"]
+        url = f"{server}/sender?pc={pc_id}"
+    wait = open_sender(browser, url, pc_id)
+    if not hosted:
+        browser.find_element(By.CSS_SELECTOR, "#tuningCodeDetails summary").click()
+        control(browser, "tuningCode").send_keys("5-30-35-1-z", Keys.ENTER)
+        assert control(browser, "codecSelect").get_property("value") == "zones"
+    control(browser, "advToggle").click()
+    Select(control(browser, "codecSelect")).select_by_value("rs")
+    control(browser, "alignSegments").click()
+    control(browser, "gpuRender").click()
+    if hosted:
+        def saved(_):
+            pc = pc_page.api(server, "GET", f"/api/sender-profiles/{pc_id}")[1]
+            return pc["codec"] == "rs" and pc["align_segments"] and pc["gpu"]
+        wait.until(saved)
+        browser.execute_script("localStorage.clear()")
+    open_sender(browser, url, pc_id)
+    assert control(browser, "codecSelect").get_property("value") == "rs"
+    assert control(browser, "alignSegments").is_selected()
+    assert control(browser, "gpuRender").is_selected()
+    control(browser, "advToggle").click()
+    Select(control(browser, "blockSizeSelect")).select_by_value("4")
+    for field in ("codecSelect", "alignSegments", "gpuRender"):
+        assert not control(browser, field).is_displayed()

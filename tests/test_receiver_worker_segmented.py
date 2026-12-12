@@ -827,3 +827,33 @@ def test_offline_confirmation_counts_distinct_tail_positions_but_excludes_final_
     for _ in range(5):
         sweep.feed(grid)
     assert sweep._confirm[0] == {(0, 14), (1, 14)}
+
+
+def test_offline_rs_confirmation_uses_distinct_rows_and_protects_one_more_loss():
+    import json
+    from types import SimpleNamespace
+
+    from hdmi_transfer.adapters.offline_tuning import OfflineTuning
+    from hdmi_transfer.core.protocols.segmented import SegmentedFrame, TransferHeader
+
+    def result(available):
+        tune = OfflineTuning()
+        for index in (0, 1):
+            name = json.dumps({
+                "run": "0000000000000001", "count": 2, "index": index,
+                "bpc": 5, "fps": 60, "profile": "hd1", "inline": True,
+                "hash": "a" * 64, "confirm": True, "codec": "zones",
+            })
+            header = TransferHeader(index + 1, 96 << 20, 32, 32 << 20, 3, name)
+            assert tune._control(SegmentedFrame("header", None, header, b""), 0)
+            assert tune._k == 9
+            tune._verified[index] = SimpleNamespace(
+                header=header, samples=[{"chunks": 9, "last_seed": 9}] * 3,
+                project_full_segment=lambda: {"chunks": 9, "last_seed": 9},
+            )
+            tune._confirm[index] = {(i, j) for i in range(2) for j in range(1, available + 1)}
+        return tune._finish([1000, 1000])["best"]
+
+    assert result(9) is None
+    best = result(10)
+    assert best["codec"] == "zones" and best["redundancy_pct"] == 35

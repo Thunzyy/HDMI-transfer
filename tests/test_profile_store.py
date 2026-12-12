@@ -167,3 +167,14 @@ def test_redundancy_is_per_pc_and_survives_partial_updates(store):
         with pytest.raises(ProfileError):
             store.update(right["id"], {"redundancy_pct": invalid})
     assert store.get(right["id"])["redundancy_pct"] == 25
+
+
+def test_dense_settings_preserve_manual_choices(store):
+    left = store.create(profile("Left"))
+    assert left["codec"] == "fountain" and not left["align_segments"] and not left["gpu"]
+    right = store.create(profile("Right", codec="zones", align_segments=True, gpu=True))
+    saved = store.update(right["id"], {"fps": 30})
+    assert saved["codec"] == "zones" and saved["align_segments"] and saved["gpu"]
+    for change in ({"codec": "other"}, {"gpu": "yes"}, {"align_segments": 1}):
+        with pytest.raises(ProfileError):
+            store.update(left["id"], change)

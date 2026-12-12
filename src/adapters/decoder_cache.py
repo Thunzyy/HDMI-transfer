@@ -21,6 +21,7 @@ from typing import BinaryIO
 import numpy as np
 from hdmi_transfer.application.segmented_receive import LiveDecoder, PartialTransferPort
 from hdmi_transfer.core.protocols.fountain import FountainDecoder
+from hdmi_transfer.core.protocols.reed_solomon import ReedSolomonDecoder
 from hdmi_transfer.core.protocols.segmented import TransferHeader
 
 MAX_ENTRIES = 64
@@ -38,6 +39,8 @@ class _Entry:
     solved: array
     equations: list[array]
     crc: int
+    rs: bool = False
+    masks: dict[int, int] | None = None
 
     @property
     def size(self) -> int:
@@ -73,7 +76,9 @@ class DecoderCache:
         # Bound metadata even if a long-running loop delivers redundant rows.
         if len(live.seen_seeds) > 65536:
             return
-        residual = [(indices, data) for indices, data in d.droplets if indices]
+        residual = [] if isinstance(d, ReedSolomonDecoder) else [
+            (indices, data) for indices, data in d.droplets if indices
+        ]
         if len(residual) > 4096 or sum(len(s) for s, _ in residual) > 65536:
             return
         size = (len(d.chunks) + len(residual)) * d.payload_size
@@ -101,6 +106,8 @@ class DecoderCache:
                     stream, partial.header, d.K, d.payload_size,
                     array("I", live.seen_seeds), array("H", d.chunks),
                     [array("H", indices) for indices, _ in residual], crc,
+                    isinstance(d, ReedSolomonDecoder),
+                    d.masks if isinstance(d, ReedSolomonDecoder) else None,
                 )
                 cleanup.pop_all()  # The entry now owns the handle.
                 self.saved += 1
@@ -127,10 +134,17 @@ class DecoderCache:
                 crc = zlib.crc32(row, crc)
                 return row
 
-            decoder = FountainDecoder(k, payload_size)
-            decoder.chunks = {i: read_row() for i in entry.solved}
-            for indices in entry.equations:
-                decoder.add_residual(set(indices), read_row())
+            decoder: FountainDecoder | ReedSolomonDecoder
+            chunks = {i: read_row() for i in entry.solved}
+            if entry.rs:
+                decoder = ReedSolomonDecoder(k, payload_size, entry.masks is not None)
+                decoder.chunks = chunks
+                decoder.masks = entry.masks
+            else:
+                decoder = FountainDecoder(k, payload_size)
+                decoder.chunks = chunks
+                for indices in entry.equations:
+                    decoder.add_residual(set(indices), read_row())
             if crc != entry.crc or entry.file.read(1):
                 return None
             self.restored += 1

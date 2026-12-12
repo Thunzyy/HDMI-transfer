@@ -244,18 +244,20 @@ function fillSegmentPadding(bytes, start) {
 // Inline format: a compact copy of the transfer metadata in each droplet.
 // Allocate and encode the static fields once per segment. CRC covers both
 // the metadata and the payload, including any last-chunk padding.
-function inlinePrefixSize(name) {
-  return SEG_INLINE_FIXED + segmentsUtf8.encode(name).length;
+function inlinePrefixSize(name, codec = "fountain") {
+  return SEG_INLINE_FIXED + segmentsUtf8.encode(name).length + (codec === "zones" ? 4 * SEG_ZONE_COUNT : 0);
 }
 
-function inlineSegmentFrame(frameSize, h, index, K, magic = SEGMENTED_MAGIC) {
+function inlineSegmentFrame(frameSize, h, index, K, magic = SEGMENTED_MAGIC, codec = "fountain") {
+  const rs = codec !== "fountain", zones = codec === "zones";
+  if (rs && K > SEG_RS_MAX_K) throw new Error("Too many RS rows");
   const name = segmentsUtf8.encode(h.name);
   const end = SEG_INLINE_FIXED + name.length;
   if (name.length > SEG_MAX_NAME_BYTES || end >= frameSize) throw new Error("Invalid inline header size");
   const frame = new Uint8Array(frameSize);
   const view = new DataView(frame.buffer);
   view.setUint16(0, magic, false);
-  view.setUint8(2, SEG_KIND_INLINE);
+  view.setUint8(2, zones ? SEG_KIND_ZONED : rs ? SEG_KIND_RS : SEG_KIND_INLINE);
   view.setBigUint64(3, BigInt(h.transferId), false);
   view.setBigUint64(11, BigInt(h.totalSize), false);
   view.setUint32(19, h.manifestSize, false);
@@ -265,11 +267,20 @@ function inlineSegmentFrame(frameSize, h, index, K, magic = SEGMENTED_MAGIC) {
   view.setUint32(33, index, false);
   view.setUint16(41, K, false);
   frame.set(name, SEG_INLINE_FIXED - 4);
-  const pre = frame.subarray(0, end - 4), payload = frame.subarray(end);
+  const table = frame.subarray(end, end + (zones ? 4 * SEG_ZONE_COUNT : 0));
+  const pre = frame.subarray(0, end - 4), payload = frame.subarray(end + table.length);
   return { frame, payload, render(chunks, seed) {
+    if (rs) seed = (seed - 1) % 255 + 1;
     view.setUint32(37, seed, false);
-    buildSegmentedDroplet(chunks, seed, payload);
-    view.setUint32(end - 4, segmentsFrameCrc(pre, payload), false);
+    if (rs) rsEncode(chunks, seed - 1, payload);
+    else buildSegmentedDroplet(chunks, seed, payload);
+    if (zones) {
+      for (let z = 0; z < SEG_ZONE_COUNT; z++) {
+        const part = payload.subarray(payload.length * z / SEG_ZONE_COUNT, payload.length * (z + 1) / SEG_ZONE_COUNT);
+        view.setUint32(end + 4 * z, crc32(part), false);
+      }
+    }
+    view.setUint32(end - 4, segmentsFrameCrc(pre, zones ? table : payload), false);
     return frame;
   } };
 }

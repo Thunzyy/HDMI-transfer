@@ -197,6 +197,7 @@ button:disabled,select:disabled{cursor:not-allowed}
 .side-label{font-size:12px;font-weight:600;color:var(--fg-light);margin-bottom:6px}
 .side-head{display:flex;align-items:center;gap:6px;width:fit-content;max-width:100%;margin-bottom:6px}
 .side-head .side-label{margin-bottom:0}
+.side-row[hidden]{display:none}
 .side-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
 .side-row:last-child{margin-bottom:0}
 .side-key{font-size:12.5px;color:var(--fg-light);display:inline-flex;align-items:center;gap:6px}
@@ -450,7 +451,7 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
       <details class="tune-details" id="tuningCodeDetails">
         <summary>Receiver code</summary>
         <form id="tuningCodeForm">
-          <input id="tuningCode" class="side-input" aria-label="Receiver code" placeholder="2-30-20" maxlength="10" required/>
+          <input id="tuningCode" class="side-input" aria-label="Receiver code" placeholder="2-30-20" maxlength="13" required/>
           <button type="submit" class="side-btn">Apply</button>
         </form>
       </details>
@@ -528,6 +529,22 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
           <option value="1920x1080">1920x1080</option>
           <option value="3840x2160">3840x2160</option>
         </select>
+      </div>
+      <div class="side-row">
+        <label class="side-key" for="codecSelect">Error correction</label>
+        <select class="side-select" id="codecSelect">
+          <option value="fountain">Fountain</option>
+          <option value="rs">Reed-Solomon</option>
+          <option value="zones">Reed-Solomon · 16 zones</option>
+        </select>
+      </div>
+      <div class="side-row">
+        <label class="side-key" for="alignSegments">Align segments <span class="help-tip" tabindex="0">?<span class="help-bubble">Use whole frames per segment. Keep the same grid, encoding and alignment when resuming.</span></span></label>
+        <input type="checkbox" id="alignSegments"/>
+      </div>
+      <div class="side-row">
+        <label class="side-key" for="gpuRender">GPU rendering</label>
+        <input type="checkbox" id="gpuRender"/>
       </div>
       <div class="side-row">
         <span class="side-key">Block size <span class="help-tip" tabindex="0">?<span class="help-bubble">Smaller blocks carry more data. Use Find best settings to check which sizes your capture device can read.</span></span></span>

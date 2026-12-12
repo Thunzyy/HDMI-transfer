@@ -21,6 +21,7 @@ from typing import Protocol
 from hdmi_transfer.application.events import ReceiveEvent
 from hdmi_transfer.core.file_handling.stream_manifest import ManifestError
 from hdmi_transfer.core.protocols.fountain import FountainDecoder
+from hdmi_transfer.core.protocols.reed_solomon import ReedSolomonDecoder
 from hdmi_transfer.core.protocols.segmented import (
     DataFrameHeader,
     SegmentedFrame,
@@ -88,7 +89,7 @@ class SegmentStorePort(Protocol):
 
 @dataclass
 class LiveDecoder:
-    decoder: FountainDecoder
+    decoder: FountainDecoder | ReedSolomonDecoder
     seen_seeds: set[int] = field(default_factory=set)
 
 
@@ -269,8 +270,15 @@ class SegmentedReceive:
                 self.skipped_frames += 1
                 return []
 
+        def compatible(current: LiveDecoder) -> bool:
+            dec = current.decoder
+            if isinstance(dec, ReedSolomonDecoder):
+                return d.rs and (dec.masks is None) == (d.zones is None)
+            return not d.rs
+
         live = self._decoders.get(key)
         if live is not None and (
+            not compatible(live) or
             live.decoder.K != d.k or live.decoder.payload_size != len(payload)
         ):
             del self._decoders[key]
@@ -286,14 +294,19 @@ class SegmentedReceive:
                 if self._cache is not None and owner is not None:
                     self._cache.put(owner, old_index, old)
                 del old  # Release the evicted payloads before decoding or writing.
-            if live is None:
-                live = LiveDecoder(FountainDecoder(d.k, len(payload)))
+            if live is None or not compatible(live):
+                live = LiveDecoder(
+                    ReedSolomonDecoder(d.k, len(payload), d.zones is not None)
+                    if d.rs else FountainDecoder(d.k, len(payload))
+                )
             self._decoders[key] = live
         else:
             self._decoders.move_to_end(key)
         self._current = key
 
-        if d.seed not in live.seen_seeds:
+        if isinstance(live.decoder, ReedSolomonDecoder):
+            live.decoder.add_droplet(d.seed, payload, d.zones)
+        elif d.seed not in live.seen_seeds:
             live.seen_seeds.add(d.seed)
             live.decoder.add_droplet(d.seed, payload)
 
@@ -381,7 +394,8 @@ class SegmentedReceive:
             live = self._decoders.get(self._current)
             if live is not None:
                 current_percent = round(
-                    len(live.decoder.chunks) / live.decoder.K * 100, 1,
+                    (live.decoder.count() if isinstance(live.decoder, ReedSolomonDecoder)
+                     else len(live.decoder.chunks)) / live.decoder.K * 100, 1,
                 )
             elif current_segment in done:
                 current_percent = 100.0

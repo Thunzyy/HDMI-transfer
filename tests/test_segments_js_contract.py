@@ -161,14 +161,14 @@ def test_root_name_rules() -> None:
     assert root(["d/a", "e/b"]) == "files"
 
 
-def _run_node_snippet(body: str):
+def _run_node_snippet(body: str, *, extra: str = ""):
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js is needed for the segments.js contract test")
     script = (
         render_protocol_javascript() + "\n" + _app_prelude() + "\n"
         + (SENDER / "segments.js").read_text(encoding="utf-8") + "\n"
-        + "(async () => {\n" + body + "\n})().catch((e) => { console.error(e); process.exit(1); });"
+        + extra + "\n(async () => {\n" + body + "\n})().catch((e) => { console.error(e); process.exit(1); });"
     )
     result = subprocess.run([node, "-"], input=script, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
@@ -426,6 +426,7 @@ def test_dense_render_matches_the_reference_packer():
     helpers += source[source.index("  const rgb444 ="):source.index("  function bytesToValues")]
     assert _run_node_snippet(helpers + """
       const ctx = { putImageData() {} }, imageData = {};
+      const gpuRender = { checked: false };
       const config = { rows: 2, cols: 258 };
       // The unaligned view leaves two pixel pairs after the last group of eight.
       const bytes = Uint8Array.from({length: 775}, (_, i) => i * 29 + 7).subarray(1);
@@ -466,3 +467,56 @@ def test_offline_dense_sweep_rechecks_full_rate_after_fallbacks_only():
       if (cases.length !== 6 || cases.some(c => c.confirm)) throw Error("changed connected trials");
       console.log(JSON.stringify(plan.map(c => c.confirm ? c.bpc : 0)));
     """) == [5, 4, 0, 0, 0, 0, 4, 5]
+
+
+@pytest.mark.parametrize("codec", ["rs", "zones"])
+def test_rs_browser_wasm_and_js_recover_missing_rows(codec):
+    from hdmi_transfer.core.protocols.reed_solomon import ReedSolomonDecoder
+    from hdmi_transfer.core.protocols.segmented import (
+        DATA_HEADER_SIZE,
+        parse_frame_bytes,
+        verified_segment_view,
+    )
+
+    source = "\n".join((SENDER / f).read_text(encoding="utf-8") for f in (
+        "wasm.generated.js", "rs.js", "segmented_sender.js",
+    ))
+    result = _run_node_snippet(f'\nconst codec = "{codec}";\n' + """
+      const name = "démo", width = 519, frameSize = width + inlinePrefixSize(name, codec);
+      const data = Uint8Array.from({ length: 11 * width - 63 }, (_, i) => i * 19);
+      const header = { name, transferId: 31n, segmentSize: data.length, totalSize: data.length,
+                       manifestSize: 41, segmentCount: 1 };
+      const job = {blob: new Blob([data]), header, index: 0, frameSize, target: 16, seed: 1, codec};
+      const first = await prepareInlineFrames(job);
+      if (!rsModule) throw new Error("Wasm module did not load");
+      rsModule = null;
+      const second = await prepareInlineFrames(job);
+      if (!first.every((f, i) => Buffer.from(f).equals(Buffer.from(second[i])))) throw Error("parity mismatch");
+      const repair = offlinePassPlan(11, 16, 1, true, true);
+      if (repair.target !== 1 || repair.seed !== 17) throw Error("repair position");
+      console.log(JSON.stringify(first.map(f => Buffer.from(f).toString("hex"))));
+    """, extra=source)
+    decoder = ReedSolomonDecoder(11, 519, codec == "zones")
+    for pos, encoded in enumerate(result):
+        raw = bytearray.fromhex(encoded)
+        size = len(raw) - DATA_HEADER_SIZE
+        corrupt = raw.copy()
+        corrupt[7] ^= 16
+        assert parse_frame_bytes(corrupt, size) is None
+        if pos in (0, 3, 5, 6, 9):
+            continue
+        if pos == 1:
+            corrupt = raw.copy()
+            corrupt[-1] ^= 1
+            partial = parse_frame_bytes(corrupt, size)
+            if codec == "zones":
+                assert partial.data.zones == 0x7FFF
+                decoder.add_droplet(2, partial.payload, partial.data.zones)
+                raw[-519] ^= 1
+            else:
+                assert partial is None
+        frame = parse_frame_bytes(raw, size)
+        assert frame.data.rs and frame.data.seed == pos + 1
+        decoder.add_droplet(frame.data.seed, frame.payload, frame.data.zones)
+    assert decoder.is_complete()
+    assert verified_segment_view(decoder.get_file_data()) == bytes(i * 19 % 256 for i in range(11 * 519 - 63))
