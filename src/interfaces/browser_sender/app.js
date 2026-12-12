@@ -169,6 +169,9 @@
   const fileSizeEl = document.getElementById("fileSize");
   const fileChunksEl = document.getElementById("fileChunks");
   const fileCountEl = document.getElementById("fileCount");
+  const linkReceiver = document.getElementById("linkReceiver");
+  const linkRow = document.getElementById("linkRow");
+  const segmentTotal = document.getElementById("segmentTotal");
   const startAtRow = document.getElementById("startAtRow");
   const startSegmentInput = document.getElementById("startSegment");
   const lastSentHint = document.getElementById("lastSentHint");
@@ -587,7 +590,7 @@
       fpsModeSelect,
       manualFpsInput,
       sequentialRedundancyInput,
-      startSegmentInput,
+      startSegmentInput, linkReceiver,
     ].forEach(el => el.disabled = !enabled);
     fountainRedundancyInput.disabled = !enabled || !config.fountainAutoStop;
     senderPcSelect.disabled = !enabled || state.tuning;
@@ -671,6 +674,10 @@
   }
 
   function updateCalibrationHint() {
+    if (isSegmentedLoaded() && (!isReceiverApiEnabled() || !linkReceiver.checked)) {
+      calibrationHint.textContent = "To resume, enter the first missing segment shown on the receiver.";
+      return;
+    }
     if (runtimeOptions.senderPc) {
       calibrationHint.textContent =
         "Calibration runs by itself before each file. Calibrate checks the signal now and saves the encoding to this sender PC.";
@@ -1101,10 +1108,16 @@
   }
 
   function updateStartSegmentUi() {
-    const show = isSegmentedLoaded() && !isReceiverApiEnabled();
+    const loaded = isSegmentedLoaded();
+    linkRow.hidden = !loaded || !isReceiverApiEnabled();
+    const show = loaded && (linkRow.hidden || !linkReceiver.checked);
+    startBtn.textContent = show && Number(startSegmentInput.value) > 1
+      ? "Resume transmission" : "Start transmission";
     startAtRow.hidden = !show;
+    updateCalibrationHint();
     if (!show) return;
     startSegmentInput.max = String(state.transfer.segmentCount);
+    segmentTotal.textContent = "of " + state.transfer.segmentCount;
     let last = null;
     try { last = localStorage.getItem(LAST_SEGMENT_KEY + state.transfer.hex); } catch {}
     lastSentHint.hidden = !last;
@@ -1348,8 +1361,8 @@
 
   async function planSegmentQueue(linked) {
     const t = state.transfer;
+    if (!linked) return offlineSegmentQueue(t.segmentCount, Number(startSegmentInput.value));
     const manifest = manifestSegmentIndices(state.stream.manifestSize, t.segmentSize);
-    if (!linked) return offlineSegmentQueue(t.segmentCount, manifest, Number(startSegmentInput.value));
     let missing = null;
     try {
       missing = await getReceiverMissingSegments(t.hex);
@@ -1467,11 +1480,14 @@
     if ((!calibrateOnly && !hasPayload()) || !validateConfig() || state.running) {
       return { started: false };
     }
+    if (!calibrateOnly && !options.trial && !startAtRow.hidden && !startSegmentInput.reportValidity()) {
+      return { started: false };
+    }
     state.running = true; state.seed = 1; state.frame = 0;
     state.calibrateOnly = calibrateOnly;
     state.trial = options.trial === true;
     state.segmented = !calibrateOnly && !state.trial && isSegmentedLoaded();
-    state.segLinked = isReceiverApiEnabled();
+    state.segLinked = isReceiverApiEnabled() && (!state.segmented || linkReceiver.checked);
     state.segQueue = []; state.segPos = 0; state.seg = null; state.nextSegPromise = null;
     state.segPasses = new Map();
     state.segHeaderOnly = false;
@@ -1506,7 +1522,7 @@
       state.startTime = performance.now();
       state.lastRenderAt = state.startTime;
       lastFrameTime = 0;
-      const receiverConnected = isReceiverApiEnabled();
+      const receiverConnected = state.segLinked;
       let direct = false;
       let directBpc = config.bpc;
       if (receiverConnected) {
@@ -1783,6 +1799,7 @@
     state.rawBytes = null; state.sha256Hash = null; state.rawWrapped = null;
     state.chunks = []; state.K = 0; state.fountainTargetFrames = 0;
     state.stream = null; state.transfer = null;
+    updateStartSegmentUi();
   }
 
   function showLoadError(err) {
@@ -2059,11 +2076,10 @@
   });
 
   startBtn.addEventListener("click", startSending);
-  startSegmentInput.addEventListener("change", () => {
-    const count = state.transfer ? state.transfer.segmentCount : 1;
-    const val = Math.floor(Number(startSegmentInput.value));
-    startSegmentInput.value = String(Number.isFinite(val) ? Math.max(1, Math.min(count, val)) : 1);
-  });
+  linkReceiver.addEventListener("change", updateStartSegmentUi);
+  for (const event of ["input", "change"]) {
+    startSegmentInput.addEventListener(event, updateStartSegmentUi);
+  }
   stopBtn.addEventListener("click", () => stopSending());
   recalibrateBtn.addEventListener("click", () => {
     calibrationMemory.forget();
@@ -2078,7 +2094,7 @@
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && state.running && state.phase === "preflight"
-        && !isReceiverApiEnabled() && state.offlineConfirmationReady) {
+        && !state.segLinked && state.offlineConfirmationReady) {
       e.preventDefault();
       state.offlineCalibrationConfirmed = true;
     } else if (e.key === "Escape") { e.preventDefault(); if (state.running) stopSending(); }
@@ -2588,6 +2604,7 @@
   // ── Init ───────────────────────────────
   loadSettings();
   const urlOptions = applyUrlParams();
+  linkReceiver.checked = runtimeOptions.receiverApi;
   updateModeCallout();
   updateCalibrationHint();
   recalcDerived();

@@ -22,14 +22,11 @@ function manifestSegmentIndices(manifestSize, segmentSize) {
   return Array.from({ length: last + 1 }, (_, i) => i);
 }
 
-// Offline: manifest segments, then startSegment (1-based) to the end, then the ones before it.
-function offlineSegmentQueue(count, manifestIndices, startSegment) {
+// The receiver's first missing segment implies it already has the prefix,
+// including any earlier manifest segments. Each pass repeats only the suffix.
+function offlineSegmentQueue(count, startSegment) {
   const start = Math.min(Math.max(1, Math.floor(startSegment) || 1), count) - 1;
-  const queue = [...manifestIndices];
-  const skip = new Set(manifestIndices);
-  for (let i = start; i < count; i++) if (!skip.has(i)) queue.push(i);
-  for (let i = 0; i < start; i++) if (!skip.has(i)) queue.push(i);
-  return queue;
+  return Array.from({ length: count - start }, (_, i) => start + i);
 }
 
 // Linked: only what the receiver lacks, missing manifest segments first. `missingRanges`
