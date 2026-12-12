@@ -25,6 +25,10 @@
 
 **HDMI Transfer** turns files into video frames on the sending PC. On the other PC, a USB capture card reads the HDMI signal and the receiver reconstructs the files. The two computers can stay on separate networks or entirely offline.
 
+**Fastest verified transfer on SentitoPC → Elgato 4K X → PCFIXE**
+
+[67.02 MiB/s (70.27 MB/s) for a 1 GiB file](#measured-file-transfers) at native 1080p60. Reception took 15.28 seconds, or 19.21 seconds from Start including calibration. At native 1080p30 the same file reached **49.88 MiB/s**.
+
 The screenshots follow a 95 MiB example file. The receiver has saved the first of three segments and shows **Resume at segment 2** under **Partial transfers**.
 
 <p align="center">
@@ -114,6 +118,8 @@ uv run --no-sync hdmi-web
 5. Move the sender window to the display connected to the capture card. Click **Start** on the receiver, then **Start transmission** on the sender. The signal must fill the captured display. On the first offline transfer, wait for **Calibration saved** on the receiver, then press **Enter on the sender** to send the file. The confirmed setup is remembered; later transfers use a short verification pattern.
 6. Once reception is complete, use **Download** on the receiver. Press **Esc** or **Space** in the sender to stop the repeating stream.
 
+**Avoid the fullscreen prompt on Windows.** Move Chrome to the HDMI display and press **F11** before starting or resuming. Wait for browser controls to disappear. The sender reuses browser fullscreen, so it skips the second request that triggers the `file://` exit notice. If you start from a normal window, Chrome can still show the notice.
+
 **Need to load the sender over a LAN or test on a single PC?** The [step-by-step guide](docs/getting-started.md) covers both options, display settings and common problems.
 
 See [calibration and saved setups](docs/calibration.md) for automatic confirmation in local test mode, forced recalibration, CLI options and persistent settings.
@@ -167,13 +173,17 @@ LAN mode uses the network to serve the interface. To avoid any network dependenc
 | --- | --- | ---: | --- |
 | **Balanced** | 1920 × 1080 | 60 | Start here with 8 px blocks |
 | 1080p · 6 px (`hd6`) | 1920 × 1080 | 60 | Use a denser grid when 4 px blocks are unreliable |
-| 1080p · 4 px (`hd4`) | 1920 × 1080 | 60 | Highest density on a clear Full HD signal |
+| 1080p · 4 px (`hd4`) | 1920 × 1080 | 60 | Use on a clear Full HD signal |
+| 1080p · 2 px (`hd2`) | 1920 × 1080 | 60 | Try when the capture preserves small blocks |
+| 1080p · 1 px (`hd1`) | 1920 × 1080 | 60 | Requires pixel-accurate capture at native resolution |
 | Speed | 1920 × 1080 | 240 | A high-refresh-rate HDMI path and compatible capture card |
 | Quality | 3840 × 2160 | 30 | Experiments with a 4K-compatible chain |
 
 Selecting Speed does not turn a 60 Hz capture card into a 240 Hz device. See [calibration and signal checks](docs/hardware-setup.md).
 
 ## Transfer speeds
+
+### Theoretical speeds at 2 bpc
 
 These **theoretical encoded-payload ceilings** assume Fountain v2, 2 bits per RGB channel and delivery of every frame at the stated cadence. Balanced, Speed and Quality use 8 px blocks.
 
@@ -182,6 +192,8 @@ These **theoretical encoded-payload ceilings** assume Fountain v2, 2 bits per RG
 | **Balanced** | 1920 × 1080 / 60 | 24,284 bytes | **1.46** | **11.66** |
 | 1080p · 6 px | 1920 × 1080 / 60 | 43,184 bytes | 2.59 | 20.73 |
 | 1080p · 4 px | 1920 × 1080 / 60 | 97,184 bytes | 5.83 | 46.65 |
+| 1080p · 2 px | 1920 × 1080 / 60 | 388,784 bytes | 23.33 | 186.62 |
+| 1080p · 1 px | 1920 × 1080 / 60 | 1,555,184 bytes | 93.31 | 746.49 |
 | Speed | 1920 × 1080 / 240 | 24,284 bytes | 5.83 | 46.63 |
 | Quality | 3840 × 2160 / 30 | 97,184 bytes | 2.92 | 23.32 |
 
@@ -189,7 +201,30 @@ The browser caps sending at the detected display refresh rate. Speed and Balance
 
 ### Measured file transfers
 
-These runs used the standalone sender on SentitoPC, an Elgato 4K X and the receiver on PCFIXE. Each file was generated on the sending PC and verified by SHA-256 on disk. The sender used segmented Fountain at 3 bpc with 15% redundancy and no network feedback. Receiver time starts at detection. Time from Start also includes the fullscreen transition and calibration.
+**SentitoPC → Elgato 4K X → PCFIXE** used standalone Chrome and segmented Fountain without receiver feedback. The sending PC generated the test files. The receiver reconstructed each file over HDMI and its SHA-256 was independently checked on disk. Useful rate divides the source file size by receiver time, including any repeats. Time from Start also includes preparation and calibration.
+
+#### 4 bpc at native 1920 × 1080
+
+The best 1 GiB run completed all 33 segments on the first pass at **67.02 MiB/s**. A second run at 20% reached 66.84 MiB/s with a short repeat. The offline tuner chose **`4-60-40-1`** for more correction margin. Both 40% runs reached 59.60 MiB/s. These are measurements on this particular HDMI path.
+
+| File | Grid | HDMI output | Sender target | Redundancy | Receiver time | From Start | Useful rate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 GiB | 1 px | 60 Hz | 60 fps | 20% | 15.28 s | 19.21 s | **67.02 MiB/s** |
+| 1 GiB | 1 px | 60 Hz | 60 fps | 40% | 17.18 s | 20.97 s | 59.60 MiB/s |
+| 1 GiB | 1 px | 60 Hz | 30 fps | 30% | 19.36 s | 23.18 s | 52.89 MiB/s |
+| 1 GiB | 1 px | 30 Hz | 30 fps | 45% | 20.53 s | 22.20 s | **49.88 MiB/s** |
+| 1 GiB | 2 px | 60 Hz | 60 fps | 20% | 38.42 s | 42.42 s | 26.65 MiB/s |
+| 63 MiB | 1 px | 30 Hz | 30 fps | 30% | 1.38 s | 5.67 s | 45.65 MiB/s |
+| 63 MiB | 2 px | 30 Hz | 30 fps | 25% | 3.59 s | 7.46 s | 17.55 MiB/s |
+| 63 MiB | 4 px | 30 Hz | 30 fps | 20% | 13.49 s | 17.37 s | 4.67 MiB/s |
+
+Check the **active HDMI signal** as well as the desktop resolution. The 1 px runs used native 1080p output and capture. A 1080p desktop scaled to a 4K signal can lose the individual pixel values. Keep the pointer, taskbar and notifications off the signal. Use matching sender and receiver builds with 4 bpc support.
+
+The 63 MiB checks cover just two segments. On 1 GiB files a lost segment near the end can cost most of a second pass. At 1 px and 60 Hz, 15% redundancy gave 34.34 MiB/s and two 30% runs gave 35.07 and 59.67 MiB/s. Verify several large files before reducing the margin.
+
+#### Earlier 3 bpc runs
+
+These measurements used 15% redundancy and the earlier display configuration. The grid, encoding, signal and sender implementation changed between the two series.
 
 | Source file | Grid | HDMI output | Sender | Receiver time | From Start | Useful rate |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -204,11 +239,13 @@ The 60 fps rows used a saved calibration. The 30 fps rows included manual confir
 
 **Find best settings** works over HDMI alone, including with the standalone **sender.html**. Use **Balanced** on both PCs and choose the capture card in **Receive**. Click **Find best settings** on the receiver first, then on the sender on the HDMI display. After [30–60 seconds](docs/calibration.md#find-best-settings-tuning), enter the receiver's code on the sender and click **Apply**. For example, `2-30-20` selects 2 bpc, 30 fps and 20% redundancy.
 
-At 1080p and 30 Hz the sender compares 4, 6 and 8 px blocks at both 3 and 2 bpc. The receiver verifies consecutive segments and the file SHA-256 before recommending a setting. For example, `3-30-15-4` selects 3 bpc, 30 fps, 15% redundancy and the 4 px grid. Use the same grid on both ends. **Balanced** still uses 8 px blocks. You can select 1 bpc manually.
+At 1080p and 30 Hz the standard Balanced sweep compares 4, 6 and 8 px blocks at both 3 and 2 bpc. The receiver verifies consecutive segments and the file SHA-256 before recommending a setting. For example, `3-30-15-4` selects 3 bpc, 30 fps, 15% redundancy and the 4 px grid. Use the same grid on both ends. **Balanced** still uses 8 px blocks. You can select 1 bpc manually.
+
+For the high-density sweep, choose **4 bpc** on the Balanced sender before starting **Find best settings**. It tests 1, 2 and 4 px at 4 bpc alongside fallbacks. On SentitoPC the offline sweep took 48.9 seconds and selected `4-60-40-1`. Its estimate is separate from the verified file transfers above.
 
 In **Send** or **sender.html**, select **Fountain** and set **Redundancy (%)** below **Mode**. The default of **50%** schedules about 150 data frames per 100 source chunks in each offline pass. The sender remembers the setting in that browser. **Estimated rate** accounts for the extra frames and periodic segment headers. Only the receiver can confirm successful reconstruction.
 
-At 1080p, 30 fps and 2 bpc, full 32 MiB segments take about 70 seconds at 50%, 66 seconds at 40% and 63 seconds at 35%. These are first-pass estimates. Start at 50% and reduce in steps of five percentage points. Check several large transfers with different files for missing segments and verify the output hashes. Leave a margin above the lowest reliable setting. A second pass can cost more time than a lower percentage saves.
+At 1080p, 8 px, 30 fps and 2 bpc, full 32 MiB segments take about 70 seconds at 50%, 66 seconds at 40% and 63 seconds at 35%. These are first-pass estimates. Start at 50% and reduce in steps of five percentage points. Check several large transfers with different files for missing segments and verify the output hashes. Leave a margin above the lowest reliable setting. A second pass can cost more time than a lower percentage saves.
 
 
 To compare settings on your own hardware, divide the verified file size by the receiver's transfer duration. Record the time from Start separately to include setup and calibration.
@@ -242,7 +279,7 @@ Video encoding and fountain codes are not encryption. Encrypt the file before se
 
 ### What throughput should I expect?
 
-See [Transfer speeds](#transfer-speeds): the recommended Balanced configuration has a theoretical ceiling of **1.46 MB/s (11.66 Mbps)** at 60 FPS. Actual file throughput depends on your hardware and protocol overhead; this POC does not guarantee that speed.
+The [measured transfers](#measured-file-transfers) range from 1.77 MiB/s on the 8 px grid at 3 bpc to 67.02 MiB/s on the 1 px grid at 4 bpc for a 1 GiB file. Your capture card, resolution, refresh rate and error rate determine which settings work.
 
 ### Why is the preview black, or why does decoding fail?
 

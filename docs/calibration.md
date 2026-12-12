@@ -57,11 +57,14 @@ timeout and encoding fallback timers after this settling interval. This is a
 display allowance, not an acknowledgement from the receiver. Browser or system
 notifications that remain longer still require stopping and recalibrating.
 
-The sender keeps the short saved check in native fullscreen. In F11 or
-kiosk mode, it checks the available desktop area. If the OS reserves space
-for a taskbar or dock, the sender requests native fullscreen even when the
-viewport matches the screen size. A direct transfer with saved calibration
-also waits for any new fullscreen notification to clear before sending data.
+To avoid a second fullscreen prompt, move the sender to the HDMI display
+and press **F11 in Chrome on Windows** before starting. Wait for the browser
+controls to disappear. When the browser reports fullscreen and the viewport
+fills the display, the sender reuses it for calibration, tuning, transfers
+and resume, even if Windows reports space reserved for the taskbar.
+The browser controls any exit notice, including the `file://` label.
+Keep the taskbar, pointer and other overlays off the signal. If the taskbar
+stays visible, bring the sender to the foreground and re-enter F11.
 
 Saved geometry reduces repeated computation; it does not increase the physical
 refresh rate or guarantee a particular transfer speed.
@@ -120,13 +123,22 @@ phase explicitly. Video-file reception keeps its existing playback path.
    repeating the measurement.
 
 The sender measures the fullscreen display's refresh rate and caps the
-cadence at the preset limit. On a 1080p30 display, Balanced and the two
-dense presets compare 4, 6 and 8 px blocks at both 3 and 2 bpc. At 50 Hz
+cadence at the preset limit. On a 1080p30 display, the standard Balanced
+sweep compares 4, 6 and 8 px blocks at both 3 and 2 bpc. At 50 Hz
 and above the sweep includes selected half-rate trials to account for a
 slower capture card. Smaller or slower displays also get a 1 bpc pass.
 The Full HD sweep always sends the calibration pattern and binary markers
 on the 8 px grid. This lets the receiver find the next pass even when it
 cannot read the preceding grid.
+
+For a pixel-accurate HDMI path, choose **4 bpc** on the Balanced sender
+before starting the sweep, or select a 1 or 2 px preset. On a Full HD
+display at 30 Hz or higher the sweep then tries 4 bpc at 1, 2 and 4 px,
+with lower-density fallbacks. At 50 Hz or above it also tests 1 and 2 px
+at half rate. Check the **active signal** in the sending PC's display
+settings. A 1920 × 1080 desktop upscaled to 4K and captured at 1080p can
+lose data. On a clean native 1080p60 link, `4-60-40-1` selects 4 bpc,
+60 fps, 40% redundancy and 1 px blocks.
 
 Use the same grid on both ends when sending a file. After a manual Enter
 confirmation in native fullscreen, the sender keeps showing the pattern
@@ -142,7 +154,11 @@ uses one byte per chunk for this projection.
 
 The receiver takes the larger requirement from the replay and the measured
 segments, adds ten percentage points, rounds up to a multiple of five and
-sets a minimum of 15%. A pass requiring more than 65% is rejected. Ranking
+sets a minimum of 15%. When a full segment has eleven chunks, the minimum
+is 40%. This schedules eleven source frames and five parity frames,
+enough to recover any three missing frames from that group. The sender
+can still use a lower manual value. A pass requiring more than 65% is
+rejected. Ranking
 uses estimated useful speed at the recommended redundancy. The measured
 speed includes the full 65% budget, headers and the redundant tail.
 The default manual setting remains 50%. Trial data stays out of the
