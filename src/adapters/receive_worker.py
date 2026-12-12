@@ -43,6 +43,7 @@ from hdmi_transfer.application.receive_geometry import (
     sample_grid,
 )
 from hdmi_transfer.application.receive_session import ReceiveSession
+from hdmi_transfer.core.capture.threaded import ThreadedCapture
 from hdmi_transfer.core.config import (
     ResolutionProfile,
 )
@@ -67,6 +68,13 @@ _DIRECT_START_STALE_AFTER_S = 20.0
 
 class _CaptureFallbackRequested(RuntimeError):
     """Internal control-flow exception used to retry another capture target."""
+
+
+def _capture_reader(cap, *, prefetch: bool):
+    """Keep reading a direct camera during dense decoding and return it only when idle."""
+    if prefetch and getattr(cap, "can_prefetch", False) is True:
+        return ThreadedCapture(cap, buffer_size=4, join_timeout_s=None)
+    return contextlib.nullcontext(cap)
 
 
 class _FirstFrameCapture:
@@ -507,7 +515,8 @@ class ReceiverWorker(threading.Thread):
                 and not self._wait_for_preflight(cap):
             return False
         if self._offline_tune:
-            self._run_offline_tune(cap)
+            with _capture_reader(cap, prefetch=True) as source:
+                self._run_offline_tune(source)
             return True
         if self._calibrate_only:
             self._finish_calibration()
@@ -792,7 +801,7 @@ class ReceiverWorker(threading.Thread):
 
         return decode
 
-    def _run_fountain(self, cap: CaptureSource) -> None:
+    def _run_fountain(self, cap: CaptureSource, *, first_frame=None) -> None:
         session = self._new_fountain_session()
 
         def process(result, frames_captured):
@@ -818,7 +827,14 @@ class ReceiverWorker(threading.Thread):
 
         try:
             with FountainPipeline(process, self._profile.bits_per_frame // 8) as pipeline:
-                frames_captured = self._capture_fountain(cap, session, pipeline)
+                # A 1 px decode can occupy most of the 16.7 ms frame interval.
+                # Read ahead independently, and join before returning the card.
+                dense = self._profile.block_size == 1 and self._profile.bits_per_channel >= 4
+                with _capture_reader(cap, prefetch=dense) as source:
+                    # Keep Auto's detection frame outside the dropping ring.
+                    if first_frame is not None:
+                        source = _FirstFrameCapture(first_frame, source)
+                    frames_captured = self._capture_fountain(source, session, pipeline)
         finally:
             session.close()
         if not pipeline.completed and self._stop_event.is_set():
@@ -1102,11 +1118,10 @@ class ReceiverWorker(threading.Thread):
                     "protocol": protocol_name,
                 })
                 # Detection must not consume the first payload/START packet.
-                replay = _FirstFrameCapture(raw_frame, cap)
                 if protocol_name == "sequential":
-                    self._run_sequential(replay)
+                    self._run_sequential(_FirstFrameCapture(raw_frame, cap))
                 else:  # Fountain v2 and segmented v3 share the fountain loop.
-                    self._run_fountain(replay)
+                    self._run_fountain(cap, first_frame=raw_frame)
                 return
 
             # Only failed payload probes count toward switching devices.

@@ -90,14 +90,11 @@ def test_capture_source_opens_named_ffmpeg_dshow_source(monkeypatch):
             self._payload = bytearray(payload)
             self.closed = False
 
-        def read(self, size: int) -> bytes:
-            if size <= 0:
-                return b""
-            if not self._payload:
-                return b""
-            chunk = bytes(self._payload[:size])
-            del self._payload[:size]
-            return chunk
+        def readinto(self, dest) -> int:
+            count = min(len(dest), len(self._payload), 5)
+            dest[:count] = self._payload[:count]
+            del self._payload[:count]
+            return count
 
         def close(self) -> None:
             self.closed = True
@@ -154,8 +151,54 @@ def test_capture_source_opens_named_ffmpeg_dshow_source(monkeypatch):
         "nobuffer",
     ]
     assert "video=Elgato 4K X" in created["cmd"]
+    assert not cap.can_prefetch
     assert cap.actual_width == 4
     assert cap.actual_height == 2
     assert ret is True
     assert np.array_equal(decoded, frame)
     cap.release()
+
+
+def test_ffmpeg_fragmented_reads_do_not_expose_partial_or_reused_frames():
+    import io
+
+    from hdmi_transfer.receiver.capture.source import _FFmpegDshowCapture
+
+    capture = object.__new__(_FFmpegDshowCapture)
+    capture._closed = False
+    stream = io.BytesIO(bytes(range(53)))
+    first, second = [np.empty((2, 4, 3), dtype=np.uint8) for _ in range(2)]
+    assert capture._read_frame(stream, first)
+    assert capture._read_frame(stream, second)
+    assert first.tobytes() == bytes(range(24))
+    assert second.tobytes() == bytes(range(24, 48))
+    assert not capture._read_frame(stream, second)
+    capture._closed = True
+    assert not capture._read_frame(io.BytesIO(bytes(24)), first)
+
+
+def test_ffmpeg_disconnect_reaches_worker_after_last_complete_frame(monkeypatch):
+    import io
+    import subprocess
+    from types import SimpleNamespace
+
+    import pytest
+    from hdmi_transfer.receiver.capture.source import _FFmpegDshowCapture
+
+    class InterruptedPipe(io.BytesIO):
+        def readinto(self, dest):
+            if self.tell() == 24:
+                raise BrokenPipeError("signal lost")
+            return super().readinto(dest)
+
+    process = SimpleNamespace(stdout=InterruptedPipe(bytes(range(24))), poll=lambda: 1)
+    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: process)
+    camera = _FFmpegDshowCapture("capture", 4, 2, 60)
+    try:
+        camera._reader.join(2)
+        ok, image = camera.read(timeout_s=0)
+        assert ok and image.tobytes() == bytes(range(24))
+        with pytest.raises(OSError, match="signal lost"):
+            camera.read(timeout_s=0)
+    finally:
+        camera.release()

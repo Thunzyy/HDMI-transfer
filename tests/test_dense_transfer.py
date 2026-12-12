@@ -216,3 +216,25 @@ def test_pipeline_propagates_decoder_failure_even_with_full_queue():
             for n in range(5):
                 pipeline.submit(None, n)
     assert pipeline.finished.is_set()
+
+
+def test_dense_payload_is_immutable_and_does_not_alias_the_capture():
+    from hdmi_transfer.core.protocols.encoding import pixels_to_buffer
+    from hdmi_transfer.core.protocols.segmented import (
+        DATA_HEADER_SIZE,
+        parse_frame_bytes,
+    )
+
+    for bpc in (4, 5):
+        source = np.zeros((8, 24, 3), dtype=np.uint8)
+        packed = pixels_to_buffer(source, bpc)
+        assert isinstance(packed, memoryview) and packed.readonly
+        payload = bytes(len(packed) - DATA_HEADER_SIZE)
+        frame = bytearray(encode_data_frame_bytes(
+            DataFrameHeader(1, 0, 1, 123, 1, 1), payload, len(packed),
+        ))
+        parsed = parse_frame_bytes(memoryview(frame), len(payload))
+        assert parsed is not None
+        frame[-1] = 123
+        assert type(parsed.payload) is bytes and parsed.payload == payload
+        assert parse_frame_bytes(memoryview(frame), len(payload)) is None

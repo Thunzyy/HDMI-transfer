@@ -141,6 +141,11 @@ def pixels_to_bytes(sampled_grid: np.ndarray, bpc: int) -> bytes:
     Applies multi-level quantization based on bpc, then packs to bytes.
     The input grid should already be in RGB order (caller flips BGR→RGB).
     """
+    return bytes(pixels_to_buffer(sampled_grid, bpc))
+
+
+def pixels_to_buffer(sampled_grid: np.ndarray, bpc: int) -> bytes | memoryview:
+    """Expose the fresh packed buffer for CRC checks without copying a whole frame."""
     thresholds = DECODE_THRESHOLDS[bpc]
     if bpc in (4, 5) and sampled_grid.size:
         # Estimate range on a subgrid. Expanding a full 1080p image into
@@ -153,10 +158,10 @@ def pixels_to_bytes(sampled_grid: np.ndarray, bpc: int) -> bytes:
         lut = np.digitize(levels, thresholds).astype(np.uint8)
         if bpc == 5:
             if sampled_grid.ndim == 3 and sampled_grid.shape[2] == 3:
-                return _pack_rgb555(sampled_grid, lut).tobytes()
+                return memoryview(_pack_rgb555(sampled_grid, lut)).toreadonly()
             return np.packbits(_SYMBOL_BITS[bpc][lut[sampled_grid.reshape(-1)]]).tobytes()
         if sampled_grid.ndim == 3 and sampled_grid.shape[2] == 3 and not sampled_grid.shape[1] % 2:
-            return _pack_rgb444(sampled_grid, lut).tobytes()
+            return memoryview(_pack_rgb444(sampled_grid, lut)).toreadonly()
         values = lut[sampled_grid.reshape(-1)]
         return ((values[::2] << 4) | np.pad(values[1::2], (0, len(values) % 2))).tobytes()
     flat = sampled_grid.reshape(-1)

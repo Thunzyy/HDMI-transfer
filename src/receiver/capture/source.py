@@ -40,8 +40,8 @@ class _FFmpegDshowCapture:
         self._width = int(width)
         self._height = int(height)
         self._fps = float(fps)
-        self._frame_size = self._width * self._height * 3
         self._closed = False
+        self._error: OSError | None = None
         self._frames: queue.Queue[np.ndarray] = queue.Queue(maxsize=2)
         self._process = subprocess.Popen(
             _build_ffmpeg_dshow_command(
@@ -77,8 +77,9 @@ class _FFmpegDshowCapture:
         try:
             frame = self._frames.get(timeout=timeout_s)
         except queue.Empty:
-            if self._process.poll() is not None:
-                return False, None
+            if self._error is not None and not self._closed:
+                self.release()
+                raise self._error from None
             return False, None
         return True, frame
 
@@ -104,28 +105,31 @@ class _FFmpegDshowCapture:
             return
 
         while not self._closed:
-            payload = self._read_exact(stdout, self._frame_size)
-            if payload is None:
-                break
-            frame = np.frombuffer(payload, dtype=np.uint8).reshape(
-                (self._height, self._width, 3),
-            ).copy()
+            # A frame owns its buffer until the consumer drops it. Read
+            # directly into it, even when the pipe fragments a large image.
+            frame = np.empty((self._height, self._width, 3), dtype=np.uint8)
+            try:
+                if not self._read_frame(stdout, frame):
+                    if not self._closed:
+                        self._error = OSError("FFmpeg capture stream ended")
+                    return
+            except (OSError, ValueError) as exc:
+                self._error = OSError(f"FFmpeg capture failed: {exc}")
+                return
             while self._frames.full():
                 with contextlib.suppress(queue.Empty):
                     self._frames.get_nowait()
             with contextlib.suppress(queue.Full):
                 self._frames.put_nowait(frame)
 
-    def _read_exact(self, stream, expected_size: int) -> bytes | None:
-        chunks = bytearray()
-        while len(chunks) < expected_size and not self._closed:
-            chunk = stream.read(expected_size - len(chunks))
-            if not chunk:
-                return None
-            chunks.extend(chunk)
-        if len(chunks) != expected_size:
-            return None
-        return bytes(chunks)
+    def _read_frame(self, stream, frame: np.ndarray) -> bool:
+        remaining = memoryview(frame).cast("B")
+        while remaining and not self._closed:
+            count = stream.readinto(remaining)
+            if not count:
+                return False
+            remaining = remaining[count:]
+        return not remaining
 
 
 def _get_backends() -> list[int]:
@@ -167,7 +171,11 @@ def _try_open(
             height,
             fps,
         )
-        ret, frame = cap.read(timeout_s=3.0)
+        try:
+            ret, frame = cap.read(timeout_s=3.0)
+        except OSError:
+            cap.release()
+            return None
         if not ret or not isinstance(frame, np.ndarray):
             cap.release()
             return None
@@ -279,6 +287,11 @@ class CaptureSource:
         self._actual_fps = self._cap.get(cv2.CAP_PROP_FPS)
 
     # -- Properties ----------------------------------------------------------
+
+    @property
+    def can_prefetch(self) -> bool:
+        """Only direct camera readers need a ring, FFmpeg already has one."""
+        return self._cap is not None and not isinstance(self._cap, _FFmpegDshowCapture)
 
     @property
     def actual_width(self) -> int:

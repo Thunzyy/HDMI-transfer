@@ -176,3 +176,26 @@ class TestThreadedCapture:
             cap.stop()
 
         assert source.read_count < 200
+
+
+def test_capture_failure_reaches_consumer_after_queued_frames():
+    import threading
+
+    failed = threading.Event()
+
+    class Source:
+        reads = 0
+
+        def read(self):
+            self.reads += 1
+            if self.reads == 1:
+                return True, 123
+            failed.set()
+            raise OSError("camera disconnected")
+
+    with ThreadedCapture(Source(), buffer_size=4, join_timeout_s=None) as camera:
+        assert failed.wait(2)
+        camera.stop()
+        assert camera.read() == (True, 123)
+        with pytest.raises(OSError, match="camera disconnected"):
+            camera.read()

@@ -79,8 +79,11 @@ class ThreadedCapture:
         buffer_size: int = 16,
         *,
         failed_read_sleep_s: float = 0.005,
+        join_timeout_s: float | None = 2.0,
     ) -> None:
         self._source = source
+        self._join_timeout_s = join_timeout_s
+        self._error: Exception | None = None
         self._buffer: deque = deque(maxlen=buffer_size)
         self._stopped = False
         self._thread = threading.Thread(target=self._capture_loop, daemon=True)
@@ -95,7 +98,11 @@ class ThreadedCapture:
     def _capture_loop(self) -> None:
         """Continuously read frames from source into the ring buffer."""
         while not self._stopped:
-            ret, frame = self._source.read()
+            try:
+                ret, frame = self._source.read()
+            except Exception as exc:  # noqa: BLE001 - re-raised on the consumer thread
+                self._error = exc
+                return
             if ret:
                 self._buffer.append(frame)
                 self._fps_reporter.tick()
@@ -114,6 +121,8 @@ class ThreadedCapture:
         try:
             return True, self._buffer.popleft()
         except IndexError:
+            if self._error is not None:
+                raise self._error from None
             return False, None
 
     @property
@@ -149,7 +158,7 @@ class ThreadedCapture:
         """Signal the capture thread to stop and wait for it to finish."""
         self._stopped = True
         if self._thread.is_alive():
-            self._thread.join(timeout=2.0)
+            self._thread.join(timeout=self._join_timeout_s)
 
     # -- Context manager -----------------------------------------------------
 

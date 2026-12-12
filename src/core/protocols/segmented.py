@@ -114,7 +114,7 @@ def encode_header_frame_bytes(h: TransferHeader, frame_size: int) -> bytes:
     return _pad(pre + name + struct.pack(">I", crc), frame_size)
 
 
-def parse_frame_bytes(raw: bytes, payload_size: int, *, magic: int = SEGMENTED_MAGIC) -> SegmentedFrame | None:
+def parse_frame_bytes(raw: bytes | memoryview, payload_size: int, *, magic: int = SEGMENTED_MAGIC) -> SegmentedFrame | None:
     """Parse a v3 frame; ``None`` on wrong magic/kind, bad CRC or lengths.
 
     Frames whose fields cannot describe a real transfer (``K < 1``, zero
@@ -153,7 +153,9 @@ def parse_frame_bytes(raw: bytes, payload_size: int, *, magic: int = SEGMENTED_M
         return SegmentedFrame(
             kind="data", data=DataFrameHeader(tid, seg_idx, seg_count, seg_size, seed, k),
             header=TransferHeader(tid, total, manifest_size, seg_size, seg_count, name),
-            payload=payload,
+            # The decoder can retain a systematic droplet for several passes.
+            # Make it immutable only after it has passed the CRC.
+            payload=bytes(payload),
         )
 
     if kind == KIND_DATA:
@@ -162,7 +164,7 @@ def parse_frame_bytes(raw: bytes, payload_size: int, *, magic: int = SEGMENTED_M
             return None
         pre = raw[:DATA_HEADER_PRE_CRC]
         (stored_crc,) = struct.unpack(">I", raw[DATA_HEADER_PRE_CRC:DATA_HEADER_SIZE])
-        payload = bytes(raw[DATA_HEADER_SIZE:end])
+        payload = raw[DATA_HEADER_SIZE:end]
         if zlib.crc32(payload, zlib.crc32(pre)) & 0xFFFFFFFF != stored_crc:
             return None
         _, _, tid, seg_idx, seg_count, seg_size, seed, k = struct.unpack(
@@ -174,7 +176,7 @@ def parse_frame_bytes(raw: bytes, payload_size: int, *, magic: int = SEGMENTED_M
             kind="data",
             data=DataFrameHeader(tid, seg_idx, seg_count, seg_size, seed, k),
             header=None,
-            payload=payload,
+            payload=bytes(payload),
         )
 
     if kind == KIND_HEADER:
@@ -191,7 +193,7 @@ def parse_frame_bytes(raw: bytes, payload_size: int, *, magic: int = SEGMENTED_M
             return None
         name_bytes = bytes(raw[HEADER_FRAME_PRE_CRC:name_end])
         (stored_crc,) = struct.unpack(">I", raw[name_end:name_end + 4])
-        if zlib.crc32(pre + name_bytes) & 0xFFFFFFFF != stored_crc:
+        if zlib.crc32(name_bytes, zlib.crc32(pre)) & 0xFFFFFFFF != stored_crc:
             return None
         try:
             name = name_bytes.decode("utf-8")
@@ -319,14 +321,14 @@ class SegmentedProtocol(EncodingProtocol):
         return img[..., ::-1]
 
     def decode_frame(self, sampled_grid: np.ndarray) -> FrameResult:
-        from hdmi_transfer.core.protocols.encoding import pixels_to_bytes
+        from hdmi_transfer.core.protocols.encoding import pixels_to_buffer
 
         invalid = FrameResult(
             data=None, frame_type=None, frame_index=None,
             total_frames=None, is_valid=False,
         )
         try:
-            raw = pixels_to_bytes(
+            raw = pixels_to_buffer(
                 sampled_grid[..., ::-1], self._profile.bits_per_channel,
             )
             frame = parse_frame_bytes(raw, self._payload_size)
