@@ -104,11 +104,11 @@ function segmentCount(totalSize, segmentSize) {
 }
 
 // Stream bytes [start, end): manifest prefix, then only the covered slice of each file.
-async function readStreamRange(stream, start, end) {
-  const out = new Uint8Array(Math.max(0, end - start));
+function streamRangeBlob(stream, start, end) {
+  const parts = [];
   if (end > start && start < stream.manifestSize) {
     const hi = Math.min(end, stream.manifestSize);
-    out.set(stream.bytes.subarray(start, hi), 0);
+    parts.push(stream.bytes.subarray(start, hi));
   }
   for (const e of stream.entries) {
     if (e.kind !== "file" || e.size === 0) continue;
@@ -116,15 +116,22 @@ async function readStreamRange(stream, start, end) {
     if (fileStart >= end) break;
     const lo = Math.max(start, fileStart), hi = Math.min(end, fileEnd);
     if (lo >= hi) continue;
-    const part = new Uint8Array(await e.file.slice(lo - fileStart, hi - fileStart).arrayBuffer());
-    if (part.length !== hi - lo) throw new Error(`short read from ${e.path}`);
-    out.set(part, lo - start);
+    const part = e.file.slice(lo - fileStart, hi - fileStart);
+    if (part.size !== hi - lo) throw new Error(`short read from ${e.path}`);
+    parts.push(part);
   }
-  return out;
+  const blob = new Blob(parts);
+  if (blob.size !== Math.max(0, end - start)) throw new Error("Incomplete segment");
+  return blob;
 }
 
-function wrapSegment(content, sha256) {
-  const wrapped = new Uint8Array(SEG_WRAP_PREFIX_LEN + content.length);
+async function readStreamRange(stream, start, end) {
+  return new Uint8Array(await streamRangeBlob(stream, start, end).arrayBuffer());
+}
+
+function wrapSegment(content, sha256, align = 1) {
+  const length = SEG_WRAP_PREFIX_LEN + content.length;
+  const wrapped = new Uint8Array(Math.ceil(length / align) * align);
   new DataView(wrapped.buffer).setUint32(0, content.length, false);
   wrapped.set(sha256, 4);
   wrapped.set(content, SEG_WRAP_PREFIX_LEN);
@@ -141,8 +148,8 @@ function segmentFirstSeed(pass, target) {
 
 function segmentChunks(wrapped, payloadSize) {
   const K = Math.max(1, Math.ceil(wrapped.length / payloadSize));
-  const padded = new Uint8Array(K * payloadSize);
-  padded.set(wrapped);
+  const padded = wrapped.length === K * payloadSize ? wrapped : new Uint8Array(K * payloadSize);
+  if (padded !== wrapped) padded.set(wrapped);
   const chunks = new Array(K);
   for (let i = 0; i < K; i++) chunks[i] = padded.subarray(i * payloadSize, (i + 1) * payloadSize);
   return { K, chunks };

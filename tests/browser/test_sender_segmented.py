@@ -373,6 +373,34 @@ def _start_offline(browser, wait):
     wait.until(lambda d: label(d) == "Transmitting")
 
 
+@pytest.mark.parametrize("failure", ["none", "blocked", "startup"])
+def test_dense_offline_worker_and_fallback(browser, failure):
+    wait = open_sender(browser, "&profile=hd1&bpc=4&segmentSize=1048576")
+    if failure == "blocked":
+        browser.execute_script("window.Worker = class { constructor() { throw Error('blocked'); } }")
+    elif failure == "startup":
+        browser.execute_script("""
+          window.Worker = class {
+            postMessage() { setTimeout(() => this.onerror(), 0); }
+            terminate() {}
+          };
+        """)
+    drop_fake_file(browser, wait, 4 * 1048576)
+    _start_offline(browser, wait)
+    wait.until(lambda d: debug(d)["frame"] >= 3)
+    _wait_for_pass(browser, wait, 1)
+
+    def active_pipeline(driver):
+        info = debug(driver)
+        return info["pipeline"] if info["seg"] else False
+
+    pipeline = wait.until(active_pipeline)
+    assert (pipeline["workers"] > 0) == (failure == "none")
+    assert pipeline["prepared"] == (failure == "none")
+    stop(browser)
+    wait.until(lambda d: debug(d)["pipeline"] == {"workers": 0, "prepared": False})
+
+
 def _wait_for_pass(browser, wait, wanted_pass):
     def reached(d):
         seg = d.execute_script("return window.__senderDebug().seg")

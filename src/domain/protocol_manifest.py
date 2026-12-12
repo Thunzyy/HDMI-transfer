@@ -20,9 +20,13 @@ from hdmi_transfer.domain.models import (
 # A full 32 MiB segment at 1080p, 1 px, 4 bpc has 11 chunks. These
 # ordinary LT seeds encode the eleven unit vectors, the four Hamming
 # parity equations and overall parity. No change to the frame format.
-# Each value is >16 and unique so swapping with 1..16 is reversible.
+# Extra checks 17..20 use the cubic syndrome over GF(16), with the
+# 16 Hamming positions labelled by their four check bits. Row 21 is
+# their XOR. Minimum distances at 16/20/21 frames are 4/5/6. Seeds
+# above 21 keep the mapping reversible for both transfers and trials.
 SEG_SEEDS_11 = (207, 298, 322, 27, 101, 88, 174, 238, 119, 42, 36,
-                63202, 37873, 13998, 53142, 727)
+                63202, 37873, 13998, 53142, 727,
+                6133, 1478, 7537, 4477, 1224)
 
 # 44 source symbols at 2 px, 4 bpc. The first 44 LT rows are the
 # identity. Parity rows were selected for distance >=3 at 53 and

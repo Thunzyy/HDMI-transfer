@@ -175,6 +175,32 @@ def _run_node_snippet(body: str):
     return json.loads(result.stdout)
 
 
+def test_worker_frames_match_synchronous_encoder_on_full_and_repair_passes():
+    assert _run_node_snippet((SENDER / "segmented_sender.js").read_text(encoding="utf-8") + """
+      const name = "vidéo.bin", payload = 511, frameSize = payload + inlinePrefixSize(name);
+      for (const k of [1, 11, 44]) {
+        const bytes = Uint8Array.from({length: k * payload - 87}, (_, i) => i * 19);
+        const blob = new Blob([bytes]);
+        const header = {name, transferId: 99n, segmentSize: bytes.length, totalSize: bytes.length*4,
+                        segmentCount: 4, manifestSize: 43};
+        const wrapped = wrapSegment(bytes, await computeSHA256(bytes));
+        const { K, chunks } = segmentChunks(wrapped, payload);
+        fillSegmentPadding(chunks[K - 1], wrapped.length - (K - 1) * payload);
+        const inline = inlineSegmentFrame(frameSize, header, 2, K);
+        for (const pass of [0, 1, 2]) {
+          const {target, seed} = offlinePassPlan(k, Math.ceil(k * 1.4), pass, true);
+          const frames = await prepareInlineFrames({blob, header, index: 2, frameSize, target, seed});
+          if (new Set(frames.map(f => f.buffer)).size !== target) throw Error("shared buffer");
+          for (let i = 0; i < target; i++) {
+            const expected = inline.render(chunks, segmentWireSeed(K, seed + i));
+            if (Buffer.compare(expected, frames[i])) throw Error([k, pass, i]);
+          }
+        }
+      }
+      console.log(true);
+    """)
+
+
 def test_padding_preserves_data_and_spans_the_hdmi_range_on_every_pass():
     assert _run_node_snippet("""
       for (const n of [0, 1, 23, 4095, 4096, 4097, 24284, 3110400]) {

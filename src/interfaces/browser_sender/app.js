@@ -1,3 +1,148 @@
+  // ── PRNG + Robust Soliton ─────────────
+  function createPRNG(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x9e3779b9) >>> 0;
+      let t = a ^ (a >>> 16); t = Math.imul(t, 0x21f0aaad) >>> 0;
+      t ^= t >>> 15; t = Math.imul(t, 0x735a2d97) >>> 0; t ^= t >>> 15;
+      return t >>> 0;
+    };
+  }
+  const RSD_C = 0.1, RSD_DELTA = 0.05;
+  const RSD_CDF_CACHE_MAX = 8;
+  const rsdCdfCache = new Map();
+  function robustSolitonCdf(K) {
+    const cached = rsdCdfCache.get(K);
+    if (cached) return cached;
+    if (K === 1) return [0.0, 1.0];
+    const rho = new Array(K+1).fill(0); rho[1] = 1.0/K;
+    for (let d = 2; d <= K; d++) rho[d] = 1.0/(d*(d-1));
+    const S = RSD_C * Math.log(K/RSD_DELTA) * Math.sqrt(K);
+    const pivot = Math.max(1, Math.floor(K/S));
+    const tau = new Array(K+1).fill(0);
+    for (let d = 1; d < Math.min(pivot,K+1); d++) tau[d] = S/(K*d);
+    if (pivot <= K) tau[pivot] += (S/K)*Math.log(S/RSD_DELTA);
+    let Z = 0; for (let d = 1; d <= K; d++) Z += rho[d]+tau[d];
+    const cdf = new Array(K+1).fill(0); let cum = 0;
+    for (let d = 1; d <= K; d++) { cum += (rho[d]+tau[d])/Z; cdf[d] = cum; }
+    cdf[K] = 1.0;
+    if (rsdCdfCache.size >= RSD_CDF_CACHE_MAX) rsdCdfCache.clear();
+    rsdCdfCache.set(K, cdf);
+    return cdf;
+  }
+  function sampleDegree(cdf, r) {
+    let lo = 1, hi = cdf.length-1;
+    while (lo < hi) { const mid = (lo+hi)>>1; if (cdf[mid] < r) lo = mid+1; else hi = mid; }
+    return Math.max(1, Math.min(lo, cdf.length-1));
+  }
+
+  // ── CRC32 ──────────────────────────────
+  const CRC32_TABLE = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let j = 0; j < 8; j++) c = (c & 1) ? ((c >>> 1) ^ 0xEDB88320) : (c >>> 1);
+    CRC32_TABLE[i] = c >>> 0;
+  }
+  // Slicing by eight removes the byte-at-a-time dependency on dense frames.
+  const crcLanes = [CRC32_TABLE];
+  for (let n = 1; n < 8; n++) {
+    crcLanes.push(crcLanes[n - 1].map(c => CRC32_TABLE[c & 255] ^ (c >>> 8)));
+  }
+  function crc32(bytes, previous = 0) {
+    let crc = previous ^ 0xFFFFFFFF;
+    let i = 0;
+    if (bytes.length >= 64 && bytes instanceof Uint8Array) {
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+      const [t0, t1, t2, t3, t4, t5, t6, t7] = crcLanes;
+      for (; i + 8 <= bytes.length; i += 8) {
+        const a = crc ^ view.getUint32(i, true), b = view.getUint32(i + 4, true);
+        crc = t7[a & 255] ^ t6[(a >>> 8) & 255] ^ t5[(a >>> 16) & 255] ^ t4[a >>> 24]
+            ^ t3[b & 255] ^ t2[(b >>> 8) & 255] ^ t1[(b >>> 16) & 255] ^ t0[b >>> 24];
+      }
+    }
+    for (; i < bytes.length; i++) crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+  async function computeSHA256(uint8Array) {
+    // crypto.subtle exists only in secure contexts. A sender page opened from
+    // the receiver over the LAN (http://<receiver>:5000/sender) is not one.
+    if (globalThis.crypto && crypto.subtle) {
+      return new Uint8Array(await crypto.subtle.digest('SHA-256', uint8Array));
+    }
+    return sha256Portable(uint8Array);
+  }
+
+  // FIPS 180-4 SHA-256, used only where crypto.subtle is unavailable.
+  const SHA256_K = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ]);
+
+  function sha256Portable(bytes) {
+    const h = new Uint32Array([
+      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ]);
+    const w = new Uint32Array(64);
+    const length = bytes.length;
+    const tailLength = ((length + 9 + 63) & ~63) - (length & ~63);
+    const tail = new Uint8Array(tailLength);
+    tail.set(bytes.subarray(length & ~63));
+    tail[length & 63] = 0x80;
+    const tailView = new DataView(tail.buffer);
+    tailView.setUint32(tailLength - 8, Math.floor(length / 0x20000000));
+    tailView.setUint32(tailLength - 4, (length * 8) >>> 0);
+    const block = (data, offset) => {
+      for (let i = 0; i < 16; i++) {
+        const j = offset + i * 4;
+        w[i] = (data[j] << 24) | (data[j + 1] << 16) | (data[j + 2] << 8) | data[j + 3];
+      }
+      for (let i = 16; i < 64; i++) {
+        const a = w[i - 15], b = w[i - 2];
+        const s0 = ((a >>> 7) | (a << 25)) ^ ((a >>> 18) | (a << 14)) ^ (a >>> 3);
+        const s1 = ((b >>> 17) | (b << 15)) ^ ((b >>> 19) | (b << 13)) ^ (b >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+      }
+      let a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], k = h[7];
+      for (let i = 0; i < 64; i++) {
+        const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+        const t1 = (k + S1 + ((e & f) ^ (~e & g)) + SHA256_K[i] + w[i]) | 0;
+        const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+        const t2 = (S0 + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+        k = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += k;
+    };
+    const fullBlocks = length & ~63;
+    for (let offset = 0; offset < fullBlocks; offset += 64) block(bytes, offset);
+    for (let offset = 0; offset < tailLength; offset += 64) block(tail, offset);
+    const out = new Uint8Array(32);
+    const outView = new DataView(out.buffer);
+    for (let i = 0; i < 8; i++) outView.setUint32(i * 4, h[i]);
+    return out;
+  }
+
+  // ── DOM-free worker entry ───────────────
+  // The standalone HTML carries the same codec in both contexts. A worker
+  // receives only a Blob spanning the next segment, never the whole stream.
+  if (typeof document === "undefined") {
+    self.onmessage = async ({ data }) => {
+      try {
+        const frames = await prepareInlineFrames(data);
+        self.postMessage(frames, frames.map(frame => frame.buffer));
+      } catch {
+        self.postMessage(null);
+      }
+    };
+    return;
+  }
+  const senderSource = document.currentScript.textContent;
+
   // Inside the receiver web UI the page already carries the brand and shell.
   if (window.self !== window.top) document.documentElement.classList.add("embedded");
 
@@ -115,97 +260,6 @@
       }
       requestAnimationFrame(measure);
     });
-  }
-
-  // ── CRC32 ──────────────────────────────
-  const CRC32_TABLE = new Uint32Array(256);
-  for (let i = 0; i < 256; i++) {
-    let c = i;
-    for (let j = 0; j < 8; j++) c = (c & 1) ? ((c >>> 1) ^ 0xEDB88320) : (c >>> 1);
-    CRC32_TABLE[i] = c >>> 0;
-  }
-  // Slicing by eight removes the byte-at-a-time dependency on dense frames.
-  const crcLanes = [CRC32_TABLE];
-  for (let n = 1; n < 8; n++) {
-    crcLanes.push(crcLanes[n - 1].map(c => CRC32_TABLE[c & 255] ^ (c >>> 8)));
-  }
-  function crc32(bytes, previous = 0) {
-    let crc = previous ^ 0xFFFFFFFF;
-    let i = 0;
-    if (bytes.length >= 64 && bytes instanceof Uint8Array) {
-      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
-      const [t0, t1, t2, t3, t4, t5, t6, t7] = crcLanes;
-      for (; i + 8 <= bytes.length; i += 8) {
-        const a = crc ^ view.getUint32(i, true), b = view.getUint32(i + 4, true);
-        crc = t7[a & 255] ^ t6[(a >>> 8) & 255] ^ t5[(a >>> 16) & 255] ^ t4[a >>> 24]
-            ^ t3[b & 255] ^ t2[(b >>> 8) & 255] ^ t1[(b >>> 16) & 255] ^ t0[b >>> 24];
-      }
-    }
-    for (; i < bytes.length; i++) crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
-    return (crc ^ 0xFFFFFFFF) >>> 0;
-  }
-  async function computeSHA256(uint8Array) {
-    // crypto.subtle exists only in secure contexts. A sender page opened from
-    // the receiver over the LAN (http://<receiver>:5000/sender) is not one.
-    if (globalThis.crypto && crypto.subtle) {
-      return new Uint8Array(await crypto.subtle.digest('SHA-256', uint8Array));
-    }
-    return sha256Portable(uint8Array);
-  }
-
-  // FIPS 180-4 SHA-256, used only where crypto.subtle is unavailable.
-  const SHA256_K = new Uint32Array([
-    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-  ]);
-
-  function sha256Portable(bytes) {
-    const h = new Uint32Array([
-      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
-    ]);
-    const w = new Uint32Array(64);
-    const length = bytes.length;
-    const tailLength = ((length + 9 + 63) & ~63) - (length & ~63);
-    const tail = new Uint8Array(tailLength);
-    tail.set(bytes.subarray(length & ~63));
-    tail[length & 63] = 0x80;
-    const tailView = new DataView(tail.buffer);
-    tailView.setUint32(tailLength - 8, Math.floor(length / 0x20000000));
-    tailView.setUint32(tailLength - 4, (length * 8) >>> 0);
-    const block = (data, offset) => {
-      for (let i = 0; i < 16; i++) {
-        const j = offset + i * 4;
-        w[i] = (data[j] << 24) | (data[j + 1] << 16) | (data[j + 2] << 8) | data[j + 3];
-      }
-      for (let i = 16; i < 64; i++) {
-        const a = w[i - 15], b = w[i - 2];
-        const s0 = ((a >>> 7) | (a << 25)) ^ ((a >>> 18) | (a << 14)) ^ (a >>> 3);
-        const s1 = ((b >>> 17) | (b << 15)) ^ ((b >>> 19) | (b << 13)) ^ (b >>> 10);
-        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
-      }
-      let a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], k = h[7];
-      for (let i = 0; i < 64; i++) {
-        const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
-        const t1 = (k + S1 + ((e & f) ^ (~e & g)) + SHA256_K[i] + w[i]) | 0;
-        const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
-        const t2 = (S0 + ((a & b) ^ (a & c) ^ (b & c))) | 0;
-        k = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
-      }
-      h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += k;
-    };
-    const fullBlocks = length & ~63;
-    for (let offset = 0; offset < fullBlocks; offset += 64) block(bytes, offset);
-    for (let offset = 0; offset < tailLength; offset += 64) block(tail, offset);
-    const out = new Uint8Array(32);
-    const outView = new DataView(out.buffer);
-    for (let i = 0; i < 8; i++) outView.setUint32(i * 4, h[i]);
-    return out;
   }
 
   // ── DOM ────────────────────────────────
@@ -343,7 +397,8 @@
     segLinked: false, // the run asks the receiver which segments it has
     segPasses: new Map(), // offline: segment index -> passes started, for fresh seeds
     segHeaderOnly: false, // linked: nothing missing, header frames until the receiver finishes
-    nextSegPromise: null, // { index, promise } read ahead while the current segment is sent
+    frameWorkers: [],
+    ahead: [], // ordered promises, at most one per worker or one normal read
   };
 
   // ── Config ─────────────────────────────
@@ -909,43 +964,6 @@
     return { K, chunks };
   }
 
-  // ── PRNG + Robust Soliton ─────────────
-  function createPRNG(seed) {
-    let a = seed >>> 0;
-    return () => {
-      a = (a + 0x9e3779b9) >>> 0;
-      let t = a ^ (a >>> 16); t = Math.imul(t, 0x21f0aaad) >>> 0;
-      t ^= t >>> 15; t = Math.imul(t, 0x735a2d97) >>> 0; t ^= t >>> 15;
-      return t >>> 0;
-    };
-  }
-  const RSD_C = 0.1, RSD_DELTA = 0.05;
-  const RSD_CDF_CACHE_MAX = 8;
-  const rsdCdfCache = new Map();
-  function robustSolitonCdf(K) {
-    const cached = rsdCdfCache.get(K);
-    if (cached) return cached;
-    if (K === 1) return [0.0, 1.0];
-    const rho = new Array(K+1).fill(0); rho[1] = 1.0/K;
-    for (let d = 2; d <= K; d++) rho[d] = 1.0/(d*(d-1));
-    const S = RSD_C * Math.log(K/RSD_DELTA) * Math.sqrt(K);
-    const pivot = Math.max(1, Math.floor(K/S));
-    const tau = new Array(K+1).fill(0);
-    for (let d = 1; d < Math.min(pivot,K+1); d++) tau[d] = S/(K*d);
-    if (pivot <= K) tau[pivot] += (S/K)*Math.log(S/RSD_DELTA);
-    let Z = 0; for (let d = 1; d <= K; d++) Z += rho[d]+tau[d];
-    const cdf = new Array(K+1).fill(0); let cum = 0;
-    for (let d = 1; d <= K; d++) { cum += (rho[d]+tau[d])/Z; cdf[d] = cum; }
-    cdf[K] = 1.0;
-    if (rsdCdfCache.size >= RSD_CDF_CACHE_MAX) rsdCdfCache.clear();
-    rsdCdfCache.set(K, cdf);
-    return cdf;
-  }
-  function sampleDegree(cdf, r) {
-    let lo = 1, hi = cdf.length-1;
-    while (lo < hi) { const mid = (lo+hi)>>1; if (cdf[mid] < r) lo = mid+1; else hi = mid; }
-    return Math.max(1, Math.min(lo, cdf.length-1));
-  }
   function chooseIndices(seed, K) {
     const next = createPRNG(seed);
     const cdf = (
@@ -1284,31 +1302,68 @@
     hudEta.textContent = eta;
   }
 
-  function nextQueuedIndex() {
-    const next = state.segPos + 1;
-    if (next < state.segQueue.length) return state.segQueue[next];
-    return state.segLinked ? null : state.segQueue[0]; // offline loops until stopped
+  function frameWorkersFor(count, block, fps) {
+    if (count < 2 || block > 2) return [];
+    const parallel = count > 2 && block === 1 && fps > 30
+      && navigator.hardwareConcurrency >= 4 && (navigator.deviceMemory || 4) >= 4;
+    const workers = [];
+    for (let i = 0; i < (parallel ? 2 : 1); i++) {
+      const worker = createFrameWorker(senderSource);
+      if (worker) workers.push(worker);
+    }
+    return workers;
   }
 
-  // The read of the next segment runs while this one is sent.
+  function prepareBatch(worker, stream, header, index, frameSize, target, seed, magic) {
+    if (!worker?.active || target * frameSize > 64 * 1024 * 1024) return null;
+    const start = index * header.segmentSize;
+    const end = Math.min(start + header.segmentSize, stream.totalSize);
+    const blob = streamRangeBlob(stream, start, end);
+    return worker.prepare({ blob, header, index, frameSize, target, seed, magic });
+  }
+
+  // Linked runs can renegotiate their grid mid-segment. Single-segment
+  // loops reuse their chunks. Only a fixed, dense offline pass is batched.
+  async function readForPass(index, runId, frameWorker) {
+    const { transfer, stream } = state;
+    const pass = startSegmentPass(index);
+    if (frameWorker?.active) {
+      const start = index * transfer.segmentSize;
+      const end = Math.min(start + transfer.segmentSize, stream.totalSize);
+      const payloadSize = segPayloadSize(), frameSize = config.bytesPerFrame;
+      const K = Math.ceil((end - start + SEG_WRAP_PREFIX_LEN) / payloadSize);
+      const { target, seed } = offlinePassPlan(K, segmentTarget(K), pass, true);
+      const frames = await prepareBatch(frameWorker, stream, transfer.header, index, frameSize, target, seed);
+      if (state.runId !== runId) return null;
+      if (frames && payloadSize === segPayloadSize()) {
+        return { frames, inline: true, index, K, payloadSize, target, seed, pass, sent: 0, pos: 0 };
+      }
+    }
+    const { wrapped } = await readWrappedSegment(stream, transfer, index);
+    return state.runId === runId ? chunkSegment(index, wrapped, pass) : null;
+  }
+
+  // A fixed FIFO preserves wire order even if the second worker wins.
+  // Never queue a second copy of the active segment or wrap a linked run.
   function activateSegment(runId) {
     const index = state.segQueue[state.segPos];
-    const ahead = state.nextSegPromise;
-    state.nextSegPromise = null;
-    const read = ahead && ahead.index === index
-      ? ahead.promise
-      : readWrappedSegment(state.stream, state.transfer, index);
+    const read = state.ahead.shift() || readForPass(index, runId, state.frameWorkers[0]);
     state.seg = null;
     showSegmentStatus(`Reading segment ${index + 1}…`);
-    read.then(({ wrapped }) => {
+    read.then(seg => {
       if (!state.running || state.runId !== runId) return;
-      state.seg = chunkSegment(index, wrapped, startSegmentPass(index));
+      state.seg = seg;
       updateSegmentHud();
-      const nextIndex = nextQueuedIndex();
-      if (nextIndex !== null && nextIndex !== index) {
-        const promise = readWrappedSegment(state.stream, state.transfer, nextIndex);
+      const count = state.segQueue.length;
+      const limit = Math.min(count - 1, state.frameWorkers.length || 1);
+      while (state.ahead.length < limit) {
+        const pos = state.segPos + state.ahead.length + 1;
+        if (state.segLinked && pos >= count) break;
+        const worker = state.frameWorkers.shift();
+        if (worker?.active) state.frameWorkers.push(worker);
+        const promise = readForPass(state.segQueue[pos % count], runId, worker);
         promise.catch(() => {}); // a failure surfaces when the segment is activated
-        state.nextSegPromise = { index: nextIndex, promise };
+        state.ahead.push(promise);
       }
     }).catch((error) => {
       if (!state.running || state.runId !== runId) return;
@@ -1435,7 +1490,7 @@
     }
     let seg = state.seg;
     if (!seg) return false;
-    if (seg.payloadSize !== segPayloadSize()) {
+    if (!seg.frames && seg.payloadSize !== segPayloadSize()) {
       seg = state.seg = chunkSegment(seg.index, new Uint8Array(seg.chunks[0].buffer, 0, seg.wrappedLength), seg.pass);
     }
     const t = state.transfer;
@@ -1445,11 +1500,16 @@
       frameBytes = segmentHeaderFrame();
     } else {
       droplet = true;
-      const seed = segmentWireSeed(seg.K, seg.seed);
-      frameBytes = seg.inline ? seg.inline.render(seg.chunks, seed) : buildSegmentedDataFrame(config.bytesPerFrame, {
-        transferId: t.id, segmentIndex: seg.index, segmentCount: t.segmentCount,
-        segmentSize: t.segmentSize, seed, K: seg.K,
-      }, buildSegmentedDroplet(seg.chunks, seed, seg.payload), seg.frame);
+      if (seg.frames) {
+        frameBytes = seg.frames[seg.sent];
+        seg.frames[seg.sent] = null;
+      } else {
+        const seed = segmentWireSeed(seg.K, seg.seed);
+        frameBytes = seg.inline ? seg.inline.render(seg.chunks, seed) : buildSegmentedDataFrame(config.bytesPerFrame, {
+          transferId: t.id, segmentIndex: seg.index, segmentCount: t.segmentCount,
+          segmentSize: t.segmentSize, seed, K: seg.K,
+        }, buildSegmentedDroplet(seg.chunks, seed, seg.payload), seg.frame);
+      }
       seg.seed = ((seg.seed + 1) >>> 0) || 1;
       seg.sent += 1;
     }
@@ -1611,7 +1671,7 @@
     state.segmented = !calibrateOnly && isSegmentedLoaded();
     // A saved PC profile alone must never enable network feedback for file resume.
     state.segLinked = state.trial || (state.segmented ? runtimeOptions.receiverApi : isReceiverApiEnabled());
-    state.segQueue = []; state.segPos = 0; state.seg = null; state.nextSegPromise = null;
+    state.segQueue = []; state.segPos = 0; state.seg = null; state.ahead = [];
     state.segPasses = new Map();
     state.segHeaderOnly = false;
     segmentRow.hidden = !state.segmented;
@@ -1739,6 +1799,9 @@
         state.segHeaderOnly = queue.length === 0;
         state.segQueue = queue;
         state.segPos = 0;
+        if (!state.segLinked) {
+          state.frameWorkers = frameWorkersFor(queue.length, config.blockSize, getEffectiveFps());
+        }
       }
       state.receiverDrivenFountainStop = !state.segmented && receiverConnected
         && config.protocol === "fountain" && config.fountainAutoStop;
@@ -1859,6 +1922,8 @@
     const finalFrames = state.phase === "preflight" ? state.preflightFrames : state.frame;
     state.running = false;
     state.runId += 1;
+    for (const worker of state.frameWorkers) worker.stop();
+    state.frameWorkers = [];
     for (const request of receiverStatusRequests) request.abort();
     receiverStatusRequests.clear();
     state.offlineConfirmationReady = false;
@@ -1875,7 +1940,7 @@
     state.segmented = false;
     state.segHeaderOnly = false;
     state.seg = null;
-    state.nextSegPromise = null;
+    state.ahead = [];
     updateStartSegmentUi();
     state.phase = "idle";
     state.preflightFrames = 0;
@@ -2808,6 +2873,7 @@
       last = now;
     }
     const show = drawBytes;
+    let sweepWorkers = [];
     async function marker(header, index, info) {
       setSweepGrid(controlBlock);
       const name = JSON.stringify({ run, index, count, ...info });
@@ -2845,13 +2911,32 @@
         const frame = new Uint8Array(frameSize);
         const scratch = frame.subarray(SEG_DATA_HEADER_LEN);
         const signature = buildSegmentedHeaderFrame(frameSize, header, TUNE_DATA);
-        let read = readWrappedSegment(stream, transfer, 0);
+        sweepWorkers = frameWorkersFor(plan.count, block, fps);
+        const pending = [];
+        function queuePart(part) {
+          const worker = sweepWorkers[part % (sweepWorkers.length || 1)];
+          const batch = prepareBatch(worker, stream, header, part, frameSize, plan.target, 1, TUNE_DATA);
+          const read = batch || readWrappedSegment(stream, transfer, part);
+          read.catch(() => {}); // reported when this part is displayed
+          pending.push(read);
+        }
+        queuePart(0);
         await marker(header, index, { bpc, fps, profile, hash, inline });
         setSweepGrid(block);
         const start = performance.now();
         for (let part = 0; part < plan.count; part++) {
-          const { wrapped } = await read;
-          if (part + 1 < plan.count) read = readWrappedSegment(stream, transfer, part + 1);
+          const ready = await pending.shift();
+          while (pending.length < (sweepWorkers.length || 1) && part + pending.length + 1 < plan.count) {
+            queuePart(part + pending.length + 1);
+          }
+          if (Array.isArray(ready)) {
+            for (const bytes of ready) {
+              await tick(fps);
+              show(bytes, bpc);
+            }
+            continue;
+          }
+          const { wrapped } = ready || await readWrappedSegment(stream, transfer, part);
           const { K, chunks } = segmentChunks(wrapped, payload);
           const combined = inline ? inlineSegmentFrame(frameSize, header, part, K, TUNE_DATA) : null;
           const meta = { ...header, segmentIndex: part, K, seed: 1 };
@@ -2868,12 +2953,15 @@
           }
         }
         elapsed.push(Math.round(performance.now() - start + 1000 / fps));
+        for (const worker of sweepWorkers) worker.stop();
+        sweepWorkers = [];
       }
       await marker(header, count, { elapsed });
     }
     try {
       await transmit();
     } finally {
+      for (const worker of sweepWorkers) worker.stop();
       setSweepGrid(originalBlock);
     }
   }
@@ -3125,6 +3213,7 @@
     window.__senderDebug = () => ({
       segQueue: state.segQueue.slice(),
       segHeaderOnly: state.segHeaderOnly,
+      pipeline: { workers: state.frameWorkers.filter(w => w.active).length, prepared: !!state.seg?.frames },
       seg: state.seg && {
         index: state.seg.index, seed: state.seg.seed, sent: state.seg.sent,
         target: state.seg.target, pass: state.seg.pass,

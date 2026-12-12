@@ -61,6 +61,58 @@ async function readWrappedSegment(stream, transfer, index) {
   return { index, wrapped: wrapSegment(content, await computeSHA256(content)) };
 }
 
+// One batch per worker. Each frame owns its buffer, so posting the batch
+// back needs no copies. Align the wrap to avoid copying a full segment.
+async function prepareInlineFrames({ blob, header, index, frameSize, target, seed, magic }) {
+  const payload = frameSize - inlinePrefixSize(header.name);
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const wrapped = wrapSegment(bytes, await computeSHA256(bytes), payload);
+  const { K, chunks } = segmentChunks(wrapped, payload);
+  fillSegmentPadding(wrapped, SEG_WRAP_PREFIX_LEN + bytes.length);
+  const frames = [];
+  for (let i = 0; i < target; i++) {
+    const inline = inlineSegmentFrame(frameSize, header, index, K, magic);
+    frames.push(inline.render(chunks, segmentWireSeed(K, seed)));
+    seed = ((seed + 1) >>> 0) || 1;
+  }
+  return frames;
+}
+
+// Worker creation can be blocked by browser policy. A failed batch is read
+// again through the synchronous codec. A cancelled run never starts a retry.
+function createFrameWorker(source) {
+  let worker, pending, timeout;
+  function settle(frames) {
+    clearTimeout(timeout);
+    if (pending) pending(frames);
+    pending = null;
+  }
+  function stop() {
+    worker?.terminate();
+    worker = null;
+    settle(null);
+  }
+  try {
+    const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+    try { worker = new Worker(url); }
+    finally { URL.revokeObjectURL(url); }
+  } catch { return null; }
+  worker.onmessage = event => event.data ? settle(event.data) : stop();
+  worker.onerror = worker.onmessageerror = stop;
+  return {
+    stop,
+    get active() { return !!worker; },
+    prepare(job) {
+      if (!worker || pending) return Promise.resolve(null);
+      return new Promise(resolve => {
+        pending = resolve;
+        timeout = setTimeout(stop, 15000);
+        try { worker.postMessage(job); } catch { stop(); }
+      });
+    },
+  };
+}
+
 function fmtDuration(seconds) {
   const total = Math.max(0, Math.round(seconds));
   const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;

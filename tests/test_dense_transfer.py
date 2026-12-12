@@ -66,6 +66,18 @@ def test_rgb444_full_and_limited_range_and_odd_width():
         assert pixels_to_bytes(even, 4) == expected_even
 
 
+def test_eleven_chunk_repair_rows_raise_distance_without_repeating_seeds():
+    # Exhaust every nonzero source word. For a binary linear code the
+    # smallest encoded weight is the minimum distance, hence d-1 erasures.
+    seeds = [trial_seed(11, n) for n in range(1, 22)]
+    assert [trial_seed(11, seed) for seed in seeds] == list(range(1, 22))
+    rows = [sum(1 << i for i in choose_indices(seed, 11)) for seed in seeds]
+    for count, distance in ((16, 4), (20, 5), (21, 6)):
+        weights = (sum((word & row).bit_count() % 2 for row in rows[:count])
+                   for word in range(1, 1 << 11))
+        assert min(weights) == distance
+
+
 def test_eleven_chunks_are_systematic_and_recover_any_three_missing_frames():
     chunks = [bytes([n, 255 - n]) for n in range(11)]
     seeds = [trial_seed(11, n) for n in range(1, 17)]
