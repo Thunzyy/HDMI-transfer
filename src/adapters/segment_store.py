@@ -28,6 +28,7 @@ import shutil
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -148,6 +149,28 @@ def _header_to_json(h: TransferHeader) -> dict:
     }
 
 
+def _hash_large_file(stream, digest, size: int) -> None:
+    """Overlap the next disk read with SHA-256, keeping updates in file order."""
+    buffers = [bytearray(_HASH_CHUNK), bytearray(_HASH_CHUNK)]
+    remaining = size
+    pending = None
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="file-sha256") as pool:
+        while remaining:
+            block = memoryview(buffers[0])[:remaining]
+            count = stream.readinto(block)
+            if not count:
+                raise OSError("File truncated during verification")
+            if pending is not None:
+                pending.result()
+            pending = pool.submit(digest.update, block[:count])
+            buffers.reverse()
+            remaining -= count
+        if pending is not None:
+            pending.result()
+    if stream.read(1):
+        raise OSError("File grew during verification")
+
+
 class PartialTransfer:
     """One in-progress transfer on disk.  Methods are thread-safe."""
 
@@ -262,6 +285,10 @@ class PartialTransfer:
                 if self._tree_ready:
                     self._place(index, content)
                     self._mark_done(index)
+                elif index == 0 and self._manifest_segments == 1 and not self._done:
+                    # No earlier data to spool. Commit the first segment only
+                    # after its final files have been flushed successfully.
+                    self._build_tree(initial=content)
                 else:
                     self._spool.mkdir(parents=True, exist_ok=True)
                     _fsync_write(self._spool_file(index), content)
@@ -293,13 +320,14 @@ class PartialTransfer:
             raise UnsafePathError(f"path resolves to the tree itself: {entry.path!r}")
         return target
 
-    def _build_tree(self) -> None:
+    def _build_tree(self, *, initial: bytes | memoryview | None = None) -> None:
         """Decode the manifest, create the tree and place spooled segments.
 
         Idempotent: safe to re-run after a crash at any point.
         """
         h = self.header
-        manifest = self._read_spooled_manifest()
+        manifest = (bytes(initial[:h.manifest_size]) if initial is not None
+                    else self._read_spooled_manifest())
         entries = decode_manifest(manifest)  # before anything is created
         if stream_size(entries, h.manifest_size) != h.total_size:
             raise ManifestError("manifest sizes do not match the transfer total size")
@@ -320,7 +348,12 @@ class PartialTransfer:
                 self._done = self._done - {index}
                 continue
             self._place(index, spool_file.read_bytes())
-        self._save_state(self._done, True)
+        done = self._done
+        if initial is not None:
+            self._place(0, initial)
+            done = done | {0}
+        self._save_state(done, True)
+        self._done = done
         self._tree_ready = True
         shutil.rmtree(self._spool, ignore_errors=True)
 
@@ -376,8 +409,11 @@ class PartialTransfer:
                 if target.stat().st_size != e.size:
                     raise RuntimeError(f"{e.path} has the wrong size on disk")
                 with open(target, "rb") as f:
-                    while chunk := f.read(_HASH_CHUNK):
-                        digest.update(chunk)
+                    if e.size >= 16 * _HASH_CHUNK:
+                        _hash_large_file(f, digest, e.size)
+                    else:
+                        while chunk := f.read(_HASH_CHUNK):
+                            digest.update(chunk)
             self._restore_mtimes(entries)
 
             output_dir = self._dir.parent.parent

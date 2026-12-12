@@ -581,3 +581,56 @@ def test_place_writes_at_offsets_beyond_4_gib(tmp_path, monkeypatch):
     assert writes[0][1] > 2 ** 32
     assert index in p.done
     assert (tree / "a.bin").stat().st_size < seg  # nothing near 5 GiB was written
+
+
+def test_single_segment_manifest_goes_straight_to_tree_and_recovers_after_interruption(tmp_path, monkeypatch):
+    header, _, segs = build({"data.bin": b"x" * 2048}, seg=1024)
+    partial = SegmentStore(tmp_path).open(header)
+    assert header.manifest_size < header.segment_size
+    with monkeypatch.context() as patch:
+        def fail_commit(*args):
+            raise OSError("interrupted state write")
+
+        patch.setattr(partial, "_save_state", fail_commit)
+        with pytest.raises(OSError, match="interrupted"):
+            partial.write_segment(0, segs[0])
+    assert not partial.done
+    assert not partial._spool.exists()
+    assert (partial._tree / "data.bin").exists()
+    reopened = SegmentStore(tmp_path).open(header)
+    assert not reopened.done
+    for i, segment in enumerate(segs):
+        reopened.write_segment(i, segment)
+    assert reopened.finalize().sha256 == hashlib.sha256(b"x" * 2048).hexdigest()
+
+
+def test_large_file_hash_reads_final_disk_contents_and_keeps_folder_order(tmp_path, monkeypatch):
+    import hdmi_transfer.adapters.segment_store as store
+
+    monkeypatch.setattr(store, "_HASH_CHUNK", 128)
+    files = {"dir/a": os.urandom(4099), "dir/b": os.urandom(5127), "dir/c": b"end"}
+    header, stream, segs = build(files, seg=1000)
+    partial = SegmentStore(tmp_path).open(header)
+    for i in reversed(range(len(segs))):
+        partial.write_segment(i, segs[i])
+    altered = b"abc" + files["dir/a"][3:]
+    (partial._tree / "dir/a").write_bytes(altered)
+    result = partial.finalize()
+    assert result.sha256 == hashlib.sha256(stream.replace(files["dir/a"], altered)).hexdigest()
+
+
+def test_hash_read_ahead_checks_truncation_growth_and_worker_errors():
+    import io
+
+    from hdmi_transfer.adapters.segment_store import _hash_large_file
+
+    for size in (1, 3):
+        with pytest.raises(OSError):
+            _hash_large_file(io.BytesIO(b"ab"), hashlib.sha256(), size)
+
+    class FailedDigest:
+        def update(self, block):
+            raise ValueError("hash failed")
+
+    with pytest.raises(ValueError, match="hash failed"):
+        _hash_large_file(io.BytesIO(b"abc"), FailedDigest(), 3)
