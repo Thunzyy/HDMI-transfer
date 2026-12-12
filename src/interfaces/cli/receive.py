@@ -413,13 +413,6 @@ def _preview_enabled() -> bool:
     return bool(sys.stdin.isatty() and sys.stdout.isatty())
 
 
-def _print_receive_stats(total_bytes: int, start_time: float) -> None:
-    """Print timing and throughput statistics."""
-    duration = time.time() - start_time
-    speed = (total_bytes * 8) / duration / 1_000_000 if duration > 0 else 0
-    print(f"Time: {duration:.2f}s, Speed: {speed:.2f} Mbps")
-
-
 def _print_capture_stats(cap: object) -> None:
     """Print capture thread statistics if available."""
     if hasattr(cap, "capture_fps_reporter"):

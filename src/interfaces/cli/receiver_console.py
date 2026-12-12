@@ -15,9 +15,6 @@ import argparse
 from dataclasses import replace
 import contextlib
 import os
-import re
-import subprocess
-import sys
 
 from InquirerPy import inquirer
 from InquirerPy.separator import Separator
@@ -49,41 +46,6 @@ def _suppress_stderr():
         os.dup2(old_fd, 2)
         os.close(old_fd)
         os.close(devnull)
-
-
-def _get_device_names_ffmpeg() -> list[str] | None:
-    """Get DirectShow video device names via ffmpeg (order matches OpenCV indices)."""
-    try:
-        result = subprocess.run(
-            ["ffmpeg", "-list_devices", "true", "-f", "dshow", "-i", "dummy"],
-            capture_output=True, text=True, timeout=10,
-        )
-        names = []
-        for line in result.stderr.split("\n"):
-            m = re.search(r'"(.+?)"\s*\(video\)', line)
-            if m:
-                names.append(m.group(1))
-        return names if names else None
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        return None
-
-
-def _get_device_names_wmi() -> list[str] | None:
-    """Get video device names via PowerShell/WMI (Windows fallback)."""
-    if sys.platform != "win32":
-        return None
-    try:
-        result = subprocess.run(
-            ["powershell", "-NoProfile", "-Command",
-             "Get-PnpDevice -Class Camera,Image -Status OK "
-             "| Select-Object -ExpandProperty FriendlyName"],
-            capture_output=True, text=True, timeout=10,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return [n.strip() for n in result.stdout.strip().split("\n") if n.strip()]
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        pass
-    return None
 
 
 def _detect_devices(max_index: int = 10) -> list[dict]:

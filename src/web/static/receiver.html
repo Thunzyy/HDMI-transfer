@@ -1287,12 +1287,6 @@ a.tb-file:hover svg{color:var(--accent)}
     transferBar.classList.toggle("done", done);
   }
 
-  function fmtEta(s) {
-    if (s < 0) return "--";
-    const h = Math.floor(s/3600), m = Math.floor((s%3600)/60), sec = Math.floor(s%60);
-    return h > 0 ? `${h}:${String(m).padStart(2,"0")}:${String(sec).padStart(2,"0")}` : `${m}:${String(sec).padStart(2,"0")}`;
-  }
-
   function fmtBytes(b) {
     if (b < 1024) return b + " B";
     if (b < 1048576) return (b/1024).toFixed(1) + " KB";

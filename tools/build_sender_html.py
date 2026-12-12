@@ -14,6 +14,7 @@ from hdmi_transfer.interfaces.browser_sender import (
     render_protocol_javascript,
     render_sender_html,
 )
+
 _DEFAULT_PROTOCOL_OUTPUT = (
     _REPO_ROOT
     / "src"
@@ -64,11 +65,11 @@ def check_sender_assets(
     stale_paths: list[Path] = []
     for path, expected in expected_assets.items():
         try:
-            actual = path.read_text(encoding="utf-8")
+            actual = path.read_bytes()
         except FileNotFoundError:
             stale_paths.append(path)
             continue
-        if actual != expected:
+        if actual != expected.encode("utf-8"):
             stale_paths.append(path)
     return stale_paths
 

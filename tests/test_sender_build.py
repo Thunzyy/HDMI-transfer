@@ -1,7 +1,14 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from hdmi_transfer.domain.protocol_manifest import get_protocol_manifest
-from tools.build_sender_html import build_sender_assets, build_sender_html, check_sender_assets
+
+from tools.build_sender_html import (
+    build_sender_assets,
+    build_sender_html,
+    check_sender_assets,
+)
 
 
 def test_build_sender_html_uses_protocol_manifest(tmp_path):
@@ -48,3 +55,22 @@ def test_check_sender_assets_detects_drift(tmp_path):
         protocol_output=protocol_output,
         sender_output=sender_output,
     ) == [sender_output]
+
+
+def test_standalone_matches_served_and_packaged_sender(tmp_path, monkeypatch):
+    from hdmi_transfer.interfaces.browser_sender import render_sender_html
+    from hdmi_transfer.interfaces.web import create_app
+
+    monkeypatch.setenv("HDMI_TRANSFER_STATE_DIR", str(tmp_path / "state"))
+    standalone = Path(__file__).resolve().parents[1] / "sender.html"
+    expected = standalone.read_bytes()
+    assert expected == render_sender_html().encode("utf-8")
+    app = create_app(output_dir=str(tmp_path / "out"), runtime=False)
+    try:
+        for path in (standalone, tmp_path / "absent.html"):
+            app.config["SENDER_HTML"] = str(path)
+            with app.test_client().get("/sender/app") as response:
+                assert response.status_code == 200
+                assert response.data == expected
+    finally:
+        app.shutdown_runtime()
