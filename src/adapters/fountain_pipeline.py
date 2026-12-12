@@ -25,6 +25,7 @@ class FountainPipeline:
         self.finished = threading.Event()
         self._error: Exception | None = None
         self.completed = False
+        self._last_inline = None
 
     def _consume(self) -> None:
         try:
@@ -49,6 +50,16 @@ class FountainPipeline:
                 continue
 
     def submit(self, result: FrameResult, captured: int) -> None:
+        # A 60 Hz capture can repeat a 3 MiB droplet many times while
+        # the sender reads ahead. Keep space for new repair equations
+        # during disk flushes, without retaining a second payload here.
+        frame = result.segmented if result is not None else None
+        identity = (frame.header, frame.data, len(frame.payload)) if (
+            frame and frame.header and frame.data
+        ) else None
+        if identity and identity == self._last_inline and not self._frames.empty():
+            return
+        self._last_inline = identity
         self._put((result, captured))
 
     def __enter__(self) -> FountainPipeline:

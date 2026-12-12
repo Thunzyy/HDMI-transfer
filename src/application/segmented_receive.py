@@ -165,11 +165,12 @@ class SegmentedReceive:
     def feed(self, frame: SegmentedFrame) -> list[ReceiveEvent]:
         if self._started_at is None:
             self._started_at = time.monotonic()
-        if frame.kind == "header" and frame.header is not None:
-            return self._on_header(frame.header)
+        events = self._on_header(frame.header) if frame.header is not None else []
         if frame.kind == "data" and frame.data is not None:
-            return self._on_data(frame.data, frame.payload)
-        return []
+            # Opening the header can finalize a previously completed partial.
+            if frame.header is None or frame.data.transfer_id in self._partials:
+                events.extend(self._on_data(frame.data, frame.payload))
+        return events
 
     # -- header ---------------------------------------------------------
     def _on_header(self, header: TransferHeader) -> list[ReceiveEvent]:

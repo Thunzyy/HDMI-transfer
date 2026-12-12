@@ -5,19 +5,22 @@ import hashlib
 from dataclasses import dataclass
 
 from hdmi_transfer.core.protocols.fountain import FountainDecoder
-from hdmi_transfer.domain.protocol_manifest import SEG_SEEDS_11
+from hdmi_transfer.domain.protocol_manifest import SEG_SEEDS_11, SEG_SEEDS_44
 from hdmi_transfer.core.protocols.segmented import (
     DEFAULT_SEGMENT_SIZE, SegmentedFrame, TransferHeader, segment_k,
 )
 
 
 # The same permutation maps a wire seed back to its one-based position.
-_SEED_SWAP = {i: seed for i, seed in enumerate(SEG_SEEDS_11, 1)}
-_SEED_SWAP.update({seed: i for i, seed in enumerate(SEG_SEEDS_11, 1)})
+def _seed_swap(seeds: tuple[int, ...]) -> dict[int, int]:
+    return {v: w for i, seed in enumerate(seeds, 1) for v, w in ((i, seed), (seed, i))}
+
+
+_SEED_SWAP = {11: _seed_swap(SEG_SEEDS_11), 44: _seed_swap(SEG_SEEDS_44)}
 
 
 def trial_seed(k: int, value: int) -> int:
-    return _SEED_SWAP.get(value, value) if k == 11 else value
+    return _SEED_SWAP.get(k, {}).get(value, value)
 
 
 @dataclass(frozen=True)

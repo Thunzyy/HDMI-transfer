@@ -597,7 +597,7 @@
     }
     const segmented = isSegmentedLoaded() || !state.rawBytes;
     const payload = segmented ? segPayloadSize() : config.payloadSize;
-    const dataShare = segmented ? 1 - 1 / SEG_HEADER_INTERVAL_FRAMES : 1;
+    const dataShare = segmented && !inlineEnabled() ? 1 - 1 / SEG_HEADER_INTERVAL_FRAMES : 1;
     return payload * fps * dataShare / Math.max(1, config.fountainRedundancy) / 1024;
   }
 
@@ -1174,8 +1174,13 @@
   }
 
   // ── Segmented (v3) sending ─────────────
-  function segPayloadSize() {
-    return config.bytesPerFrame - SEG_DATA_HEADER_LEN;
+  // Keep the original framing for standard grids and older receivers.
+  function inlineEnabled(bpc = config.bpc, block = config.blockSize) {
+    return bpc === 4 || block <= 2;
+  }
+
+  function segPayloadSize(name = state.transfer?.header.name || "") {
+    return config.bytesPerFrame - (inlineEnabled() ? inlinePrefixSize(name) : SEG_DATA_HEADER_LEN);
   }
 
   function isSegmentedLoaded() {
@@ -1218,12 +1223,17 @@
   function chunkSegment(index, wrapped, pass) {
     const payloadSize = segPayloadSize();
     const { K, chunks } = segmentChunks(wrapped, payloadSize);
-    const target = segmentTarget(K);
-    const frame = new Uint8Array(config.bytesPerFrame);
+    const inline = inlineEnabled() ? inlineSegmentFrame(config.bytesPerFrame, state.transfer.header, index, K) : null;
+    const frame = inline ? inline.frame : new Uint8Array(config.bytesPerFrame);
+    const repair = !!inline && !state.segLinked && state.segQueue.length > 1;
+    const { target, seed } = offlinePassPlan(K, segmentTarget(K), pass, repair);
+    // The wrap length and SHA-256 exclude the unused tail. Fill it
+    // even on the last, often nearly empty, systematic frame.
+    if (inline) fillSegmentPadding(chunks[K - 1], wrapped.length - (K - 1) * payloadSize);
     return {
-      frame, payload: frame.subarray(SEG_DATA_HEADER_LEN),
+      inline, frame, payload: inline ? inline.payload : frame.subarray(SEG_DATA_HEADER_LEN),
       index, K, chunks, payloadSize, wrappedLength: wrapped.length,
-      sent: 0, target, pos: 0, pass, seed: segmentFirstSeed(pass, target),
+      sent: 0, target, pos: 0, pass, seed,
     };
   }
 
@@ -1240,6 +1250,9 @@
     const t = state.transfer;
     if (!t.headerFrame || t.headerFrame.length !== config.bytesPerFrame) {
       t.headerFrame = buildSegmentedHeaderFrame(config.bytesPerFrame, t.header);
+      // The standalone v3 header CRC ends after the name. Unused pixels
+      // (including the manual resume lead) need not be black.
+      fillSegmentPadding(t.headerFrame, SEG_HEADER_FRAME_PRE_CRC + segmentsUtf8.encode(t.header.name).length + 4);
     }
     return t.headerFrame;
   }
@@ -1251,11 +1264,14 @@
 
   // Frames left in this pass: the rest of the current segment, then full segments.
   function segmentedRemainingFrames() {
-    const perSegment = (target) => target + Math.ceil(target / (SEG_HEADER_INTERVAL_FRAMES - 1));
+    const perSegment = (target) => inlineEnabled() ? target
+      : target + Math.ceil(target / (SEG_HEADER_INTERVAL_FRAMES - 1));
     const fullK = Math.ceil((state.transfer.segmentSize + SEG_WRAP_PREFIX_LEN) / segPayloadSize());
     const current = state.seg ? perSegment(Math.max(0, state.seg.target - state.seg.sent)) : 0;
     const after = Math.max(0, state.segQueue.length - state.segPos - 1);
-    return current + after * perSegment(segmentTarget(fullK));
+    const plan = offlinePassPlan(fullK, segmentTarget(fullK), state.seg?.pass || 0,
+      inlineEnabled() && !state.segLinked && state.segQueue.length > 1);
+    return current + after * perSegment(plan.target);
   }
 
   function updateSegmentHud() {
@@ -1409,8 +1425,8 @@
   // obscure these frames without costing a single droplet of the chosen segment.
   const RESUME_LEAD_FRAMES = 12;
 
-  // One header frame at each segment start and every SEG_HEADER_INTERVAL_FRAMES,
-  // droplets otherwise. Returns false (the last frame stays up) while reading.
+  // Inline droplets also carry the transfer header. Legacy grids keep
+  // periodic headers. Hold the previous frame while reading ahead.
   function renderSegmentedFrame() {
     const leading = !state.segLinked && state.segQueue[0] > 0 && state.frame < RESUME_LEAD_FRAMES;
     if (leading || state.segHeaderOnly) {
@@ -1425,12 +1441,12 @@
     const t = state.transfer;
     let frameBytes;
     let droplet = false;
-    if (seg.pos % SEG_HEADER_INTERVAL_FRAMES === 0) {
+    if (!seg.inline && seg.pos % SEG_HEADER_INTERVAL_FRAMES === 0) {
       frameBytes = segmentHeaderFrame();
     } else {
       droplet = true;
       const seed = segmentWireSeed(seg.K, seg.seed);
-      frameBytes = buildSegmentedDataFrame(config.bytesPerFrame, {
+      frameBytes = seg.inline ? seg.inline.render(seg.chunks, seed) : buildSegmentedDataFrame(config.bytesPerFrame, {
         transferId: t.id, segmentIndex: seg.index, segmentCount: t.segmentCount,
         segmentSize: t.segmentSize, seed, K: seg.K,
       }, buildSegmentedDroplet(seg.chunks, seed, seg.payload), seg.frame);
@@ -2041,7 +2057,7 @@
         : e));
       const stream = buildStreamManifest(items);
       setFileStatus(`Preparing ${stream.rootName}...`);
-      const transfer = await planSegmentedTransfer(stream, segPayloadSize(), runtimeOptions.segmentSizeLimit);
+      const transfer = await planSegmentedTransfer(stream, segPayloadSize(stream.rootName), runtimeOptions.segmentSizeLimit);
       if (token !== state.loadToken) return;
       clearFileError();
       applySegmentedStream(stream, transfer, !selection.single);
@@ -2732,8 +2748,8 @@
     const result = { ...candidate, probe, ok: false };
     resetPayloadState();
     applySenderPcSettings(runtimeOptions.senderPc, { profile: candidate.profile, mode: "fountain", bpc, fps, redundancy_pct: extra });
-    const payload = segPayloadSize();
-    const plan = tuningPlan(payload, fps, seconds, extra, probe);
+    const payload = segPayloadSize("tuning.bin");
+    const plan = tuningPlan(payload, fps, seconds, extra, probe, inlineEnabled());
     const { stream, transfer, hash, size } = await makeTrialFile(payload, plan);
     const hex = transfer.hex;
     if (!state.tuning || performance.now() >= deadline) return { ...result, reason: "stopped" };
@@ -2821,26 +2837,29 @@
         const seconds = Math.min(19, 38 / count, ((deadline - performance.now()) / 1000 - 3) / (count - index) - 1.1);
         if (seconds < 2.5) throw new Error("Display too slow. Try a lower profile.");
         const frameSize = bytesPerFrameForBpc(bpc);
-        const payload = frameSize - SEG_DATA_HEADER_LEN;
-        const plan = tuningPlan(payload, fps, seconds, 65, false);
+        const inline = inlineEnabled(bpc, block);
+        const payload = frameSize - (inline ? inlinePrefixSize("tuning.bin") : SEG_DATA_HEADER_LEN);
+        const plan = tuningPlan(payload, fps, seconds, 65, false, inline);
         const { stream, transfer, hash } = await makeTrialFile(payload, plan);
         header = transfer.header;
         const frame = new Uint8Array(frameSize);
         const scratch = frame.subarray(SEG_DATA_HEADER_LEN);
         const signature = buildSegmentedHeaderFrame(frameSize, header, TUNE_DATA);
         let read = readWrappedSegment(stream, transfer, 0);
-        await marker(header, index, { bpc, fps, profile, hash });
+        await marker(header, index, { bpc, fps, profile, hash, inline });
         setSweepGrid(block);
         const start = performance.now();
         for (let part = 0; part < plan.count; part++) {
           const { wrapped } = await read;
           if (part + 1 < plan.count) read = readWrappedSegment(stream, transfer, part + 1);
           const { K, chunks } = segmentChunks(wrapped, payload);
+          const combined = inline ? inlineSegmentFrame(frameSize, header, part, K, TUNE_DATA) : null;
           const meta = { ...header, segmentIndex: part, K, seed: 1 };
           let position = 1;
           for (let pos = 0; position <= plan.target; pos++) {
             await tick(fps);
-            if (pos % SEG_HEADER_INTERVAL_FRAMES === 0) show(signature, bpc);
+            if (combined) show(combined.render(chunks, segmentWireSeed(K, position++)), bpc);
+            else if (pos % SEG_HEADER_INTERVAL_FRAMES === 0) show(signature, bpc);
             else {
               meta.seed = segmentWireSeed(K, position++);
               const data = buildSegmentedDroplet(chunks, meta.seed, scratch);

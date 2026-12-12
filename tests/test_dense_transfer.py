@@ -82,6 +82,33 @@ def test_eleven_chunks_are_systematic_and_recover_any_three_missing_frames():
         assert bytes(decoder.get_file_data()) == b"".join(chunks)
 
 
+def test_systematic_44_parity_distance_and_recorded_losses():
+    seeds = [trial_seed(44, n) for n in range(1, 59)]
+    indices = [choose_indices(s, 44) for s in seeds]
+    assert indices[:44] == [{i} for i in range(44)]
+    assert [trial_seed(44, s) for s in seeds] == list(range(1, 59))
+    # In a systematic code, any r erasures are correctable iff every
+    # subset of <= r parity-check columns has nonzero XOR.
+    for count, erasures in ((53, 2), (55, 3)):
+        checks = indices[44:count]
+        columns = [sum(1 << i for i, row in enumerate(checks) if j in row) for j in range(44)]
+        columns.extend(1 << i for i in range(len(checks)))
+        assert 0 not in columns and len(set(columns)) == count
+        if erasures == 3:
+            assert not any(a ^ b in columns for a, b in combinations(columns, 2))
+
+    # Real gaps on SentitoPC (one-based positions, first and seventh segments).
+    chunks = [bytes([i + 1, i ^ 17]) for i in range(44)]
+    for missing, budget in (({17, 21, 28, 32, 43}, 53),
+                            ({1, 2, 5, 27, 31, 35, 38, 42, 49, 53}, 55)):
+        decoder = FountainDecoder(44, 2)
+        for pos, seed in enumerate(seeds[:budget], 1):
+            if pos not in missing:
+                decoder.add_droplet(seed, build_droplet(chunks, seed))
+        assert decoder.is_complete()
+        assert bytes(decoder.get_file_data()) == b"".join(chunks)
+
+
 def test_hd4_avoids_chroma_bleed_at_second_centre():
     profile = replace(PROFILES["hd4"], bits_per_channel=3)
     pattern = build_calibration_frame(profile, 1)
@@ -113,6 +140,40 @@ def test_slow_segment_does_not_block_capture_or_reorder_frames():
             release.set()
     assert processed == list(range(1, 402))
     assert pipeline.completed
+
+
+def test_stalled_consumer_queues_each_inline_equation_once():
+    from hdmi_transfer.core.protocols.base import FrameResult
+    from hdmi_transfer.core.protocols.segmented import SegmentedFrame, TransferHeader
+
+    entered, release = threading.Event(), threading.Event()
+    processed = []
+
+    def consume(result, number):
+        if number == 1:
+            entered.set()
+            assert release.wait(3)
+        processed.append(number)
+        return False
+
+    def frame(index, seed):
+        header = TransferHeader(1, 200, 8, 100, 2, "demo.bin")
+        data = DataFrameHeader(1, index, 2, 100, seed, 11)
+        inline = SegmentedFrame("data", data, header, bytes(13))
+        return FrameResult(inline.payload, 1, seed, 11, True, segmented=inline)
+
+    with FountainPipeline(consume, 3 << 20) as pipeline:
+        pipeline.submit(frame(0, 1), 1)
+        assert entered.wait(1)
+        try:
+            pipeline.submit(frame(0, 2), 2)
+            for n in range(3, 30):
+                pipeline.submit(frame(0, 2), n)
+            pipeline.submit(frame(1, 2), 30)
+            pipeline.submit(frame(1, 3), 31)
+        finally:
+            release.set()
+    assert processed == [1, 2, 30, 31]
 
 
 def test_pipeline_propagates_decoder_failure_even_with_full_queue():

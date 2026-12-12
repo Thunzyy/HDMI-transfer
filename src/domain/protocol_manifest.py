@@ -24,6 +24,23 @@ from hdmi_transfer.domain.models import (
 SEG_SEEDS_11 = (207, 298, 322, 27, 101, 88, 174, 238, 119, 42, 36,
                 63202, 37873, 13998, 53142, 727)
 
+# 44 source symbols at 2 px, 4 bpc. The first 44 LT rows are the
+# identity. Parity rows were selected for distance >=3 at 53 and
+# >=4 at 55 rows. The last three provide additional repair equations.
+SEG_SEEDS_44 = (
+    207, 859, 1132, 1406, 112, 168, 1074, 478, 1325, 279,
+    519, 915, 2022, 322, 256, 237, 501, 552, 328, 703,
+    600, 228, 1101, 313, 734, 604, 101, 229, 679, 343,
+    231, 490, 448, 649, 2205, 390, 410, 538, 103, 174,
+    503, 450, 283, 1225, 57693, 79256, 86799, 50545, 13754, 58363,
+    33123, 34218, 76241, 47200, 80816, 31560, 86376, 89912,
+)
+# Inline data frames carry the v3 transfer fields plus segment index,
+# seed, K, UTF-8 name, CRC32 and payload.
+SEG_KIND_INLINE = 3
+SEG_INLINE_FMT = ">HBQQIIIHIIH"
+SEG_INLINE_FIXED = struct.calcsize(SEG_INLINE_FMT) + 4
+
 SEQ_HEADER_FMT = ">HBIIH"
 SEQ_HEADER_PRE_CRC = struct.calcsize(SEQ_HEADER_FMT)
 SEQ_CRC_SIZE = 4

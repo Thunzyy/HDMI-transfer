@@ -175,13 +175,69 @@ def _run_node_snippet(body: str):
     return json.loads(result.stdout)
 
 
+def test_padding_preserves_data_and_spans_the_hdmi_range_on_every_pass():
+    assert _run_node_snippet("""
+      for (const n of [0, 1, 23, 4095, 4096, 4097, 24284, 3110400]) {
+        const first = new Uint8Array(53+n).fill(17), next = first.slice();
+        next.fill(0, 53);
+        fillSegmentPadding(first, 53);
+        fillSegmentPadding(next, 53);
+        if (first.some((v,i) => v !== next[i] || (i < 53 && v !== 17))) throw Error(n);
+        if (n >= 4096 && new Set(first.subarray(53, 53+4096)).size < 250) throw Error(n);
+      }
+      console.log(true);
+    """)
+
+
+def test_inline_droplet_survives_late_join_and_rejects_corruption():
+    from hdmi_transfer.application.segmented_receive import SegmentedReceive
+    from hdmi_transfer.core.protocols.segmented import DATA_HEADER_SIZE, parse_frame_bytes
+    from tests.test_segmented_receive import FakeStore
+
+    raw = bytes(_run_node_snippet("""
+      const h = { transferId: 23, totalSize: 12, segmentSize: 6, segmentCount: 2,
+                  manifestSize: 3, name: "vidéo.bin" };
+      const frame = inlineSegmentFrame(512, h, 1, 1);
+      const content = Uint8Array.from([9, 8, 7, 6, 5, 4]);
+      const {chunks} = segmentChunks(wrapSegment(content, await computeSHA256(content)), frame.payload.length);
+      console.log(JSON.stringify(Array.from(frame.render(chunks, 89))));
+    """))
+    capacity = len(raw) - DATA_HEADER_SIZE
+    frame = parse_frame_bytes(raw, capacity)
+    assert frame.header.name == "vidéo.bin" and frame.data.segment_index == 1
+    assert frame.header.transfer_id == frame.data.transfer_id == 23
+    for pos in (0, 3, 31, 33, 37, 41, 43, 52, 60, 511):
+        bad = bytearray(raw)
+        bad[pos] ^= 1
+        assert parse_frame_bytes(bad, capacity) is None
+    assert parse_frame_bytes(raw[:-1], capacity) is None
+    store = FakeStore()
+    store.preset(frame.header, {0})
+    session = SegmentedReceive(store, progress_due=lambda _: True)
+    events = session.feed(frame)
+    assert events[-1].kind == "complete"
+    assert store.partials[23].written == {1: bytes([9, 8, 7, 6, 5, 4])}
+
+
+def test_repair_sweeps_are_short_and_send_new_equations_only():
+    result = _run_node_snippet((SENDER / "segmented_sender.js").read_text(encoding="utf-8") + """
+      console.log(JSON.stringify([true, false].map(repair =>
+        Array.from({length: 6}, (_, i) => offlinePassPlan(44, 53, i, repair)))));
+    """)
+    assert [p["target"] for p in result[0]] == [53, 5] * 3
+    assert [p["target"] for p in result[1]] == [53] * 6
+    for plans in result:
+        for before, after in zip(plans, plans[1:]):
+            assert before["seed"] + before["target"] == after["seed"]
+
+
 def test_wire_seed_matches_trial_positions() -> None:
     from hdmi_transfer.adapters.trial_segments import trial_seed
     got = _run_node_snippet("""
-      console.log(JSON.stringify([10,11,12].map(k =>
+      console.log(JSON.stringify([10,11,12,44].map(k =>
         Array.from({length: 400}, (_, i) => segmentWireSeed(k, i+1)))));
     """)
-    assert got == [[trial_seed(k, i) for i in range(1, 401)] for k in (10, 11, 12)]
+    assert got == [[trial_seed(k, i) for i in range(1, 401)] for k in (10, 11, 12, 44)]
 
 
 def test_segment_first_seed_per_pass() -> None:

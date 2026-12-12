@@ -178,10 +178,11 @@ def test_start_segment_field_offline(browser):
     stop(browser)
 
 
-def test_manual_resume_without_receiver_feedback(browser):
+@pytest.mark.parametrize("query,first_payload", [("", 14), ("&profile=hd2&bpc=4", 13)])
+def test_manual_resume_without_receiver_feedback(browser, query, first_payload):
     from tests.browser.test_sender_calibration import simulate_native_fullscreen
 
-    wait = open_sender(browser, "&segmentSize=65536")
+    wait = open_sender(browser, "&segmentSize=65536" + query)
     simulate_native_fullscreen(browser)
     browser.execute_script("""
         window.requests = [];
@@ -210,7 +211,7 @@ def test_manual_resume_without_receiver_feedback(browser):
     """)
     _start_offline(browser, wait)
     frame, index, elapsed = wait.until(lambda d: d.execute_script("return window.firstData"))
-    assert frame == 14  # 12 lead frames, regular segment header, first payload
+    assert frame == first_payload  # 12 lead frames, then inline data or a standalone header
     assert index == 2 and elapsed >= 8000
     assert _wait_for_pass(browser, wait, 1)["index"] == 2
     assert debug(browser)["segQueue"] == [2]
@@ -321,7 +322,8 @@ def test_protocol_switch_reloads_the_selection(browser, tmp_path):
     assert debug(browser)["stream"]["fileCount"] == 2
 
 
-def test_canvas_carries_v3_frames_with_the_python_transfer_id(browser, tmp_path):
+@pytest.mark.parametrize("grid,bpc", [("balanced", 2), ("hd2", 4)])
+def test_canvas_carries_v3_frames_with_the_python_transfer_id(browser, tmp_path, grid, bpc):
     """Decode real canvas pixels: header and data frames, and the same id as Python."""
     payload = tmp_path / "clip.bin"
     content = bytes((i * 31 + 7) & 0xFF for i in range(5000))
@@ -332,7 +334,7 @@ def test_canvas_carries_v3_frames_with_the_python_transfer_id(browser, tmp_path)
     expected_id = compute_transfer_id(manifest, manifest + content)
 
     # A tiny target: the single segment restarts (header first) every couple of frames.
-    wait = open_sender(browser, "&fountainRedundancy=0.01")
+    wait = open_sender(browser, f"&fountainRedundancy=0.01&profile={grid}&bpc={bpc}")
     browser.find_element(By.ID, "fileInput").send_keys(str(payload))
     wait.until(lambda d: d.find_element(By.ID, "startBtn").is_enabled())
     assert debug(browser)["transfer"]["hex"] == f"{expected_id:016x}"
@@ -341,7 +343,7 @@ def test_canvas_carries_v3_frames_with_the_python_transfer_id(browser, tmp_path)
     browser.find_element(By.TAG_NAME, "body").send_keys(Keys.ENTER)
     wait.until(lambda d: label(d) == "Transmitting")
 
-    profile = replace(PROFILES["balanced"], bits_per_channel=2)
+    profile = replace(PROFILES[grid], bits_per_channel=bpc)
     protocol = get_protocol("segmented", profile=profile)
     kinds = {}
     for _ in range(60):
@@ -349,6 +351,9 @@ def test_canvas_carries_v3_frames_with_the_python_transfer_id(browser, tmp_path)
         frame = cv2.imdecode(np.frombuffer(base64.b64decode(png), dtype=np.uint8), cv2.IMREAD_COLOR)
         result = protocol.decode_frame(sample_frame(frame, profile.rows, profile.cols, profile.block_size))
         assert result.is_valid
+        if bpc == 4:
+            assert result.segmented.header and result.segmented.data
+            kinds["header"] = result.segmented
         kinds[result.segmented.kind] = result.segmented
         if len(kinds) == 2:
             break

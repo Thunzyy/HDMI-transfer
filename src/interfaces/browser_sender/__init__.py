@@ -23,6 +23,9 @@ from hdmi_transfer.application.preflight import (
 from hdmi_transfer.core.config import FRAME_TYPE_DATA, FRAME_TYPE_END, FRAME_TYPE_START
 from hdmi_transfer.domain.protocol_manifest import (
     SEG_SEEDS_11,
+    SEG_SEEDS_44,
+    SEG_KIND_INLINE,
+    SEG_INLINE_FIXED,
     SEG_WRAP_PREFIX_LEN,
     get_protocol_manifest,
 )
@@ -63,6 +66,9 @@ def render_protocol_javascript() -> str:
         f"const SEG_HEADER_INTERVAL_FRAMES = {manifest.segmented.header_interval_frames};",
         f"const SEG_WRAP_PREFIX_LEN = {SEG_WRAP_PREFIX_LEN};",
         f"const SEG_SEEDS_11 = {json.dumps(SEG_SEEDS_11)};",
+        f"const SEG_SEEDS_44 = {json.dumps(SEG_SEEDS_44)};",
+        f"const SEG_KIND_INLINE = {SEG_KIND_INLINE};",
+        f"const SEG_INLINE_FIXED = {SEG_INLINE_FIXED};",
         "",
         f"const SEQ_MAGIC = 0x{manifest.sequential.magic:04X};",
         f"const SEQ_HEADER_PRE_CRC = {manifest.sequential.header_pre_crc};",

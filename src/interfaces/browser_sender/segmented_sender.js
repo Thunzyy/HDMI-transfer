@@ -29,6 +29,16 @@ function offlineSegmentQueue(count, startSegment) {
   return Array.from({ length: count - start }, (_, i) => start + i);
 }
 
+// A short sweep of fresh equations gives each incomplete segment another
+// chance before repeating full segments. No knowledge of receiver state.
+// Alternate with full passes so a late receiver or an evicted decoder can
+// still reconstruct from scratch. Never change the manual resume suffix.
+function offlinePassPlan(k, budget, pass, repair) {
+  const short = repair ? Math.min(budget, Math.max(4, Math.ceil(k / 10))) : budget;
+  const offset = Math.floor(pass / 2) * (budget + short) + (pass % 2) * budget;
+  return { target: pass % 2 ? short : budget, seed: ((offset + 1) >>> 0) || 1 };
+}
+
 // Linked: only what the receiver lacks, missing manifest segments first. `missingRanges`
 // is null when the receiver does not know the transfer: then everything is missing.
 function linkedSegmentQueue(count, manifestIndices, missingRanges) {
@@ -60,15 +70,15 @@ function fmtDuration(seconds) {
 
 // Size synthetic files by frame time, not bytes. Two or more equal segments
 // exercise the transition while keeping the sender's working set bounded.
-function tuningPlan(payload, fps, seconds, redundancy, probe) {
+function tuningPlan(payload, fps, seconds, redundancy, probe, inline = false) {
   const ratio = 1 + redundancy / 100;
   const maxK = Math.ceil((SEG_DEFAULT_SEGMENT_SIZE + SEG_WRAP_PREFIX_LEN) / payload);
-  const frames = fps * seconds * (1 - 1 / SEG_HEADER_INTERVAL_FRAMES);
+  const frames = fps * seconds * (inline ? 1 : 1 - 1 / SEG_HEADER_INTERVAL_FRAMES);
   // Limit each dense synthetic file to three full segments (96 MiB).
   const count = probe ? 1 : Math.min(maxK <= 16 ? 3 : 8, Math.max(2, Math.ceil(frames / (ratio * maxK))));
   const chunks = Math.max(1, Math.min(maxK, Math.floor(frames / (ratio * count))));
   const segmentSize = Math.min(SEG_DEFAULT_SEGMENT_SIZE, chunks * payload - SEG_WRAP_PREFIX_LEN);
-  return { count, segmentSize, chunks, target: Math.ceil(chunks * ratio) };
+  return { count, segmentSize, chunks, inline, target: Math.ceil(chunks * ratio) };
 }
 
 // Charge every frame in the offline pass, including the redundant tail.
@@ -96,8 +106,8 @@ function tuningMeasurement(status, trial) {
   peak = Math.max(peak, large.last_seed / largeK);
   const required = (peak - 1) * 100;
   // For eleven chunks send all sixteen protected frames (ceil(11 * 1.4)).
-  const recommended = Math.max(largeK === 11 ? 40 : 15, Math.ceil((required + 10 - 1e-8) / 5) * 5);
-  const headers = Math.ceil(plan.target / (SEG_HEADER_INTERVAL_FRAMES - 1));
+  const recommended = Math.max(largeK === 11 ? 40 : largeK === 44 ? 25 : 15, Math.ceil((required + 10 - 1e-8) / 5) * 5);
+  const headers = plan.inline ? 0 : Math.ceil(plan.target / (SEG_HEADER_INTERVAL_FRAMES - 1));
   const seconds = Math.max(elapsedMs / 1000, plan.count * (plan.target + headers) / fps,
     Number(status.duration_s) || 0);
   const kbps = Math.round(size / 1024 / seconds * 10) / 10;

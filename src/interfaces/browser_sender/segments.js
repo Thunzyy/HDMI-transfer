@@ -172,9 +172,10 @@ function segmentsChooseIndices(seed, K) {
 // The v3 receiver already accepts arbitrary seeds. Swap positions so a
 // repeat pass never reuses any of the systematic or parity droplets.
 function segmentWireSeed(k, position) {
-  if (k !== 11) return position;
-  if (position <= SEG_SEEDS_11.length) return SEG_SEEDS_11[position - 1];
-  const index = SEG_SEEDS_11.indexOf(position);
+  const seeds = k === 11 ? SEG_SEEDS_11 : k === 44 ? SEG_SEEDS_44 : null;
+  if (!seeds) return position;
+  if (position <= seeds.length) return seeds[position - 1];
+  const index = seeds.indexOf(position);
   return index < 0 ? position : index + 1;
 }
 
@@ -218,6 +219,52 @@ function buildSegmentedDataFrame(frameSize, meta, payload, frame = new Uint8Arra
   view.setUint32(SEG_DATA_HEADER_PRE_CRC, segmentsFrameCrc(frame.subarray(0, SEG_DATA_HEADER_PRE_CRC), payload), false);
   if (frame.buffer !== payload.buffer) frame.set(payload, SEG_DATA_HEADER_LEN);
   return frame;
+}
+
+// A constant grey tail can fool the receiver's HDMI range calibration.
+// Use the same full-range filler on every pass so XOR equations agree.
+// Only bytes beyond the protected content length are filled.
+function fillSegmentPadding(bytes, start) {
+  if (start >= bytes.length) return;
+  const next = createPRNG(0x5E67);
+  const end = Math.min(bytes.length, start + 4096);
+  for (let i = start; i < end; i++) bytes[i] = next() & 255;
+  for (let i = end; i < bytes.length; i += i - start) {
+    bytes.copyWithin(i, start, i);
+  }
+}
+
+// Inline format: a compact copy of the transfer metadata in each droplet.
+// Allocate and encode the static fields once per segment. CRC covers both
+// the metadata and the payload, including any last-chunk padding.
+function inlinePrefixSize(name) {
+  return SEG_INLINE_FIXED + segmentsUtf8.encode(name).length;
+}
+
+function inlineSegmentFrame(frameSize, h, index, K, magic = SEGMENTED_MAGIC) {
+  const name = segmentsUtf8.encode(h.name);
+  const end = SEG_INLINE_FIXED + name.length;
+  if (name.length > SEG_MAX_NAME_BYTES || end >= frameSize) throw new Error("Invalid inline header size");
+  const frame = new Uint8Array(frameSize);
+  const view = new DataView(frame.buffer);
+  view.setUint16(0, magic, false);
+  view.setUint8(2, SEG_KIND_INLINE);
+  view.setBigUint64(3, BigInt(h.transferId), false);
+  view.setBigUint64(11, BigInt(h.totalSize), false);
+  view.setUint32(19, h.manifestSize, false);
+  view.setUint32(23, h.segmentSize, false);
+  view.setUint32(27, h.segmentCount, false);
+  view.setUint16(31, name.length, false);
+  view.setUint32(33, index, false);
+  view.setUint16(41, K, false);
+  frame.set(name, SEG_INLINE_FIXED - 4);
+  const pre = frame.subarray(0, end - 4), payload = frame.subarray(end);
+  return { frame, payload, render(chunks, seed) {
+    view.setUint32(37, seed, false);
+    buildSegmentedDroplet(chunks, seed, payload);
+    view.setUint32(end - 4, segmentsFrameCrc(pre, payload), false);
+    return frame;
+  } };
 }
 
 function buildSegmentedHeaderFrame(frameSize, h, magic = SEGMENTED_MAGIC) {

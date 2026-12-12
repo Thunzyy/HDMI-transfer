@@ -8,6 +8,7 @@ import re
 from hdmi_transfer.adapters.trial_segments import TrialSegments, trial_seed
 from hdmi_transfer.application.segmented_receive import SegmentedReceive
 from hdmi_transfer.core.config import PROFILES, ResolutionProfile
+from hdmi_transfer.domain.protocol_manifest import SEG_INLINE_FIXED
 from hdmi_transfer.core.protocols.encoding import pixels_to_bytes
 from hdmi_transfer.core.protocols.segmented import (
     DATA_HEADER_SIZE, DEFAULT_SEGMENT_SIZE, HEADER_INTERVAL_FRAMES, parse_frame_bytes, segment_k,
@@ -103,7 +104,11 @@ class OfflineTuning:
             symbols = profile.blocks_per_frame * 3
         else:
             return None
-        payload = symbols * bpc // 8 - DATA_HEADER_SIZE
+        inline = meta.get("inline", False)
+        if not isinstance(inline, bool):
+            return None
+        prefix = SEG_INLINE_FIXED + len(b"tuning.bin") if inline else DATA_HEADER_SIZE
+        payload = symbols * bpc // 8 - prefix
         if payload <= 0 or segment_k(h.segment_size, payload) > 4096:
             return None
         self.run, self.index, self.count = run, index, count
@@ -115,7 +120,7 @@ class OfflineTuning:
         self._session = SegmentedReceive(self._store, progress_due=lambda _: False)
         self._session.feed(marker)
         self.results.append(dict(index=index, bpc=bpc, fps=fps, profile=profile.name,
-                                 block_size=profile.block_size, ok=False, reason="incomplete"))
+                                 block_size=profile.block_size, inline=inline, ok=False, reason="incomplete"))
         return dict(state="tuning", message=f"Measuring {index + 1}/{count} · {profile.block_size} px · {bpc} bpc · {fps} fps")
 
     def _finish(self, times: list) -> dict:
@@ -132,7 +137,7 @@ class OfflineTuning:
             ratio = max(s["last_seed"] / s["chunks"] for s in [*store.samples, projection])
             required = (ratio - 1) * 100
             # Keep all 16 protected positions for the 11-chunk RGB444 grid.
-            floor = 40 if projection["chunks"] == 11 else 15
+            floor = {11: 40, 44: 25}.get(projection["chunks"], 15)
             extra = max(floor, 5 * math.ceil((required + 10 - 1e-8) / 5))
             if extra > 65:
                 row["reason"] = "low margin"
@@ -141,7 +146,8 @@ class OfflineTuning:
 
             def frame_count(percent: int) -> int:
                 data = math.ceil(k * ((100 + percent) / 100))
-                return len(store.samples) * (data + math.ceil(data / (HEADER_INTERVAL_FRAMES - 1)))
+                headers = 0 if row["inline"] else math.ceil(data / (HEADER_INTERVAL_FRAMES - 1))
+                return len(store.samples) * (data + headers)
 
             frames = frame_count(65)
             seconds = max(elapsed / 1000, frames / row["fps"])

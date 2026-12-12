@@ -10,6 +10,8 @@ Data frame:   ``>HBQIIIIH`` (magic, kind, transfer_id, segment_index,
 Header frame: ``>HBQQIIIH`` (magic, kind, transfer_id, total_size,
               manifest_size, segment_size, segment_count, name_len)
               + name (UTF-8) + CRC32.
+Inline frame: header fields followed by segment index, seed, K, name,
+              CRC32 and droplet. CRC32 covers both metadata and payload.
 """
 
 from __future__ import annotations
@@ -26,7 +28,9 @@ import numpy as np
 from hdmi_transfer.core.config import DEFAULT_PROFILE, ResolutionProfile
 from hdmi_transfer.core.prng import choose_indices
 from hdmi_transfer.core.protocols.base import EncodingProtocol, FrameResult
-from hdmi_transfer.domain.protocol_manifest import get_protocol_manifest
+from hdmi_transfer.domain.protocol_manifest import (
+    SEG_INLINE_FIXED, SEG_INLINE_FMT, SEG_KIND_INLINE, get_protocol_manifest,
+)
 
 _SPEC = get_protocol_manifest().segmented
 
@@ -121,6 +125,36 @@ def parse_frame_bytes(raw: bytes, payload_size: int, *, magic: int = SEGMENTED_M
     tag, kind = struct.unpack(">HB", raw[:3])
     if tag != magic:
         return None
+
+    if kind == SEG_KIND_INLINE:
+        # payload_size is the legacy data capacity. Inline metadata replaces
+        # the data prefix and is protected together with the whole droplet.
+        if len(raw) != payload_size + DATA_HEADER_SIZE or len(raw) <= SEG_INLINE_FIXED:
+            return None
+        (_, _, tid, total, manifest_size, seg_size, seg_count, name_len,
+         seg_idx, seed, k) = struct.unpack_from(SEG_INLINE_FMT, raw)
+        end = SEG_INLINE_FIXED + name_len
+        if (name_len > MAX_NAME_BYTES or end >= len(raw) or not 0 < k <= MAX_CHUNKS
+                or not seg_size or seg_count != segment_count(total, seg_size)
+                or seg_idx >= seg_count or not 0 < manifest_size <= total):
+            return None
+        length = min(seg_size, total - seg_idx * seg_size)
+        if k != segment_k(length, len(raw) - end):
+            return None
+        crc_at = end - 4
+        (stored_crc,) = struct.unpack_from(">I", raw, crc_at)
+        payload = raw[end:]
+        if zlib.crc32(payload, zlib.crc32(raw[:crc_at])) & 0xFFFFFFFF != stored_crc:
+            return None
+        try:
+            name = bytes(raw[SEG_INLINE_FIXED - 4:crc_at]).decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+        return SegmentedFrame(
+            kind="data", data=DataFrameHeader(tid, seg_idx, seg_count, seg_size, seed, k),
+            header=TransferHeader(tid, total, manifest_size, seg_size, seg_count, name),
+            payload=payload,
+        )
 
     if kind == KIND_DATA:
         end = DATA_HEADER_SIZE + payload_size
