@@ -27,7 +27,7 @@ def _open_receiver(browser, server):
     _wait_stream(browser)
 
 
-@pytest.mark.parametrize("page", ["/", "/history", "/settings", "/sender", "/settings/sender-pcs/1"])
+@pytest.mark.parametrize("page", ["/", "/history", "/settings", "/sender", "/sender/test", "/settings/sender-pcs/1"])
 def test_brand_is_centered_in_the_header(browser, server, page):
     _open(browser, server + page, NO_PARTIALS)
     brand, header = browser.execute_script("""
@@ -36,6 +36,10 @@ def test_brand_is_centered_in_the_header(browser, server, page):
         return [b.left + b.width / 2, h.left + h.width / 2];
     """)
     assert abs(brand - header) <= 2
+    assert browser.execute_script("""
+        return getComputedStyle(document.querySelector('#header')).backgroundColor
+            === getComputedStyle(document.body).backgroundColor;
+    """)
     assert browser.execute_script("return getComputedStyle(document.querySelector('#header')).borderBottomWidth") == "0px"
     if page.startswith("/settings"):
         assert browser.execute_script(
