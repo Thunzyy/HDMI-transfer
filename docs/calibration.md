@@ -57,8 +57,11 @@ timeout and encoding fallback timers after this settling interval. This is a
 display allowance, not an acknowledgement from the receiver. Browser or system
 notifications that remain longer still require stopping and recalibrating.
 
-When the browser is already fullscreen (including F11 or kiosk mode), the sender
-does not request native fullscreen again and retains the one-second saved check.
+The sender keeps the short saved check in native fullscreen. In F11 or
+kiosk mode, it checks the available desktop area. If the OS reserves space
+for a taskbar or dock, the sender requests native fullscreen even when the
+viewport matches the screen size. A direct transfer with saved calibration
+also waits for any new fullscreen notification to clear before sending data.
 
 Saved geometry reduces repeated computation; it does not increase the physical
 refresh rate or guarantee a particular transfer speed.

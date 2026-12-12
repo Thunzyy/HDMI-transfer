@@ -240,11 +240,32 @@ def wait_until_elapsed(browser, seconds):
     )
 
 
+@pytest.mark.parametrize("button", ["startBtn", "tuneBtn", "recalibrateBtn"])
+def test_kiosk_with_reserved_taskbar_requests_native_fullscreen(browser, tmp_path, button):
+    prepare(browser, tmp_path, with_file=button == "startBtn")
+    simulate_native_fullscreen(browser)
+    browser.execute_script("""
+      // Chrome kiosk fills the monitor at 125% scaling, even when the
+      // Windows taskbar still covers the last 60 physical pixels.
+      Object.defineProperty(screen, 'width', {configurable:true, value:innerWidth});
+      Object.defineProperty(screen, 'height', {configurable:true, value:innerHeight});
+      Object.defineProperty(screen, 'availWidth', {configurable:true, value:innerWidth});
+      Object.defineProperty(screen, 'availHeight', {configurable:true, value:innerHeight-48});
+      Object.defineProperty(window, 'devicePixelRatio', {configurable:true, value:1.25});
+    """)
+    click_ready(browser, button)
+    assert browser.execute_script("return window.fullscreenRequests") == 1
+    assert browser.execute_script("return !!document.fullscreenElement")
+    stop(browser)
+
+
 def test_already_fullscreen_skips_native_request_and_keeps_short_saved_check(browser, tmp_path):
     wait = prepare(browser, tmp_path)
     browser.execute_script("""
       Object.defineProperty(screen, 'width', {configurable:true, value:innerWidth});
       Object.defineProperty(screen, 'height', {configurable:true, value:innerHeight});
+      Object.defineProperty(screen, 'availWidth', {configurable:true, value:innerWidth});
+      Object.defineProperty(screen, 'availHeight', {configurable:true, value:innerHeight});
       window.fullscreenRequests = 0;
       document.documentElement.requestFullscreen = () => {
         window.fullscreenRequests++;
@@ -383,8 +404,9 @@ def test_find_best_settings_measures_candidates_and_saves_the_fastest(browser):
         browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)
 
 
-def test_saved_calibration_sends_data_at_once_without_the_pattern(browser, tmp_path):
-    """Receiver ready on its saved calibration: the first frame out is data."""
+@pytest.mark.parametrize("native_transition", [False, True])
+def test_saved_calibration_sends_data_without_the_pattern(browser, tmp_path, native_transition):
+    """A saved direct path waits for the fullscreen notice only after a transition."""
     browser.set_window_size(1920, 1080)
     browser.get((ROOT / "sender.html").as_uri()
                 + "?debugTitle=1&fountainAutoStop=0&receiverApi=1&apiBaseUrl=http://127.0.0.1:59999")
@@ -420,8 +442,12 @@ def test_saved_calibration_sends_data_at_once_without_the_pattern(browser, tmp_p
     payload.write_bytes(bytes(range(256)) * 400)
     browser.find_element(By.ID, "fileInput").send_keys(str(payload))
     wait.until(lambda d: d.find_element(By.ID, "startBtn").is_enabled())
+    if native_transition:
+        simulate_native_fullscreen(browser)
     click_ready(browser, "startBtn")
     wait.until(lambda d: label(d) == "Transmitting")
+    if native_transition:
+        assert browser.execute_script("return performance.now() - window.fullscreenStartedAt") >= 5000
     assert browser.execute_script("return window.starts") == 1
     titles = browser.execute_script("return window.titles")
     # pf counts calibration frames drawn: none may go out before the data.

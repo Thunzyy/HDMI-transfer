@@ -716,8 +716,8 @@
     }
   }
 
-  async function waitForFullscreenSettle(runId) {
-    while (state.running && state.runId === runId && state.phase === "preflight") {
+  async function waitForFullscreenSettle(runId, phase = "preflight") {
+    while (state.running && state.runId === runId && state.phase === phase) {
       if (performance.now() >= state.fullscreenSettleUntil) return true;
       await sleep(100);
     }
@@ -1492,8 +1492,9 @@
   }
 
   function checkViewportGeometry() {
-    const vw = canvasWrap.clientWidth || window.innerWidth;
-    const vh = canvasWrap.clientHeight || window.innerHeight;
+    const scale = window.devicePixelRatio || 1;
+    const vw = Math.round((canvasWrap.clientWidth || window.innerWidth) * scale);
+    const vh = Math.round((canvasWrap.clientHeight || window.innerHeight) * scale);
     if (vw === config.width && vh === config.height) {
       if (!state.running) {
         configWarningEl.style.display = "none";
@@ -1510,11 +1511,12 @@
   // ── Start / Stop ───────────────────────
   function hasFullscreenViewport() {
     if (document.fullscreenElement) return true;
-    // Browser fullscreen (F11/kiosk) does not set fullscreenElement. Re-entering
-    // the DOM fullscreen API there would unnecessarily cover the signal again.
-    return window.screen.width > 0 && window.screen.height > 0
-      && Math.abs(window.innerWidth - window.screen.width) <= 2
-      && Math.abs(window.innerHeight - window.screen.height) <= 2;
+    // A kiosk viewport can fill the monitor behind the Windows taskbar.
+    // Ask for native fullscreen whenever the OS reserves any screen area.
+    const { width, height, availWidth, availHeight } = window.screen;
+    return width > 0 && height > 0 && availWidth === width && availHeight === height
+      && Math.abs(window.innerWidth - width) <= 2
+      && Math.abs(window.innerHeight - height) <= 2;
   }
 
   // options.calibrateOnly: show the calibration pattern without a file and
@@ -1558,6 +1560,8 @@
     statusLabel.textContent = "Starting";
     statusLabel.classList.remove("dim");
     statusLabel.style.color = "var(--yellow)";
+    // Never hold a frame from the preceding transfer during fullscreen entry.
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
     canvasWrap.classList.add("active");
     hud.classList.add("active");
     updateDebugTitle();
@@ -1605,7 +1609,9 @@
       state.preflightPayload = await getPreflightPayload();
       if (!state.running || state.runId !== runId) return;
       state.preflightPayloads = {};
-      state.phase = "preflight";
+      // Keep direct sends idle until the payload is ready. Otherwise the
+      // render watchdog could start a pattern during the fullscreen delay.
+      if (!direct) state.phase = "preflight";
       state.preflightFrames = 0;
       state.preflightPhase = "transfer";
       state.preflightRenderBpc = config.bpc;
@@ -1619,8 +1625,13 @@
         : calibrateOnly
         ? "Calibrating. When the receiver shows Calibrated, press Enter here."
         : "When the receiver confirms calibration, press Enter to send. No receiver confirmation is available over HDMI alone.";
-      // Saved calibration on the receiver: no pattern, the data goes out at once.
-      if (!direct) renderLoop(0);
+      // Direct sends skip the pattern, but the fullscreen notice can still
+      // cover the first data frames, including a manually resumed segment.
+      if (direct) {
+        if (!await waitForFullscreenSettle(runId, "idle")) return;
+      } else {
+        renderLoop(0);
+      }
       const preflight = direct
         ? { ok: true, transferBpc: directBpc }
         : receiverConnected
