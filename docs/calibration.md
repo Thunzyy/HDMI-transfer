@@ -164,7 +164,15 @@ speed at the recommended redundancy. The measured speed includes the
 full 65% budget and any separate header frames. At 4 bpc or on the 1 and
 2 px grids each data frame carries its own transfer header.
 The default manual setting remains 50%. Trial data stays out of the
-output directory and history.
+output directory and history. On the 1 and 2 px grids the offline sweep
+uses the same background frame preparation as file transfers.
+
+For long transfers on a native 1080p60 link with 4 bpc and 1 px blocks,
+try **85%** in **Redundancy (%)** if short passes leave gaps. That sends
+21 frames per full 11-chunk segment and can recover any five missing
+frames in that group. At 80%, 20 frames recover any four losses.
+Both are manual settings outside the 65% sweep. Check a multi-gigabyte
+file on the actual HDMI path before choosing between speed and margin.
 
 ### Connected diagnostics
 

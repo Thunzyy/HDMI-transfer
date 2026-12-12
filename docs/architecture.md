@@ -130,8 +130,25 @@ to avoid black flashes and preserve the receiver’s range calibration.
 At 1080p and 4 bpc a full segment has 11 chunks on the 1 px grid and
 44 on the 2 px grid. A reversible permutation of LT seeds sends each
 source chunk once, followed by parity equations. The first 16 or 55
-frames respectively recover any three erasures. Other seeds remain
-available for later passes.
+frames respectively recover any three erasures. With 11 chunks, the
+first 20 frames recover any four losses and the first 21 recover any
+five. Short repair passes continue at the next position in the same
+permutation. A decoder still needs the actual seed carried by each frame.
+
+For offline transfers of multiple segments on a 1 or 2 px grid, a browser
+worker reads the next segment from a Blob slice, hashes it and builds
+the frames. It transfers their buffers to the display thread in one batch.
+At 1 px above 30 fps, a second worker can prepare the following segment
+when at least three segments remain in the selected queue and the device
+has enough logical cores and memory. The display always consumes batches
+in queue order. Each batch is capped at 64 MiB of encoded frames. Larger
+batches, single-segment loops and browsers without workers use the
+synchronous encoder. Stopping a transfer terminates both workers.
+
+The receiver checks CRCs before the bounded reconstruction queue. Valid
+frames bypass the grayscale signal check. Immutable systematic droplets
+stay in their original buffers until reconstruction. The receiver verifies
+the SHA-256 of an assembled segment and writes the same buffer to disk.
 
 **Identity.** `transfer_id` is the first 8 bytes of
 `SHA-256(manifest bytes + SHA-256 of segment 0)`, shown as 16 lowercase hex
@@ -159,8 +176,8 @@ disk space is checked when a transfer is first seen. When every segment is done,
 the receiver moves `tree/` to the output folder with the usual duplicate naming,
 restores modification times, records history and deletes `.partial/<id>`. The
 complete event's SHA-256 is the file's own hash for a single file (what
-`Get-FileHash` shows) and the whole stream's hash for a folder, both computed in
-the same read. A partial that has every segment but was not finalized (the
+`Get-FileHash` shows) and the whole stream's hash for a folder. Finalization
+rereads the files on disk and computes only the required digest. A partial that has every segment but was not finalized (the
 receiver stopped while finishing) is finalized by any frame of its id, and by a
 Fountain or Auto worker when it starts, before it opens the capture device.
 Frames whose `transfer_id` matches a completed history entry are ignored; the

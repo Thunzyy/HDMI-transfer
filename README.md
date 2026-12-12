@@ -27,7 +27,7 @@
 
 **Fastest verified transfer during development on SentitoPC → Elgato 4K X → PCFIXE**
 
-[75.91 MiB/s (79.60 MB/s) for a 1 GiB file](#measured-file-transfers) at native 1080p60. Reception took 13.49 seconds, or 17.24 seconds from Start including calibration. At native 1080p30 the same file reached **52.49 MiB/s**. On the final build, the recommended 40% redundancy reached **68.49 MiB/s** at 1080p60.
+[94.38 MiB/s (98.96 MB/s) for a 1 GiB file](#measured-file-transfers) at native 1080p60. Reception took 10.85 seconds, or 12.80 seconds from Start including calibration. A 10 GiB transfer reached **70.64 MiB/s** with 85% redundancy. At native 1080p30 a 1 GiB transfer reached **53.28 MiB/s**.
 
 The screenshots follow a 95 MiB example file. The receiver has saved the first of three segments and shows **Resume at segment 2** under **Partial transfers**.
 
@@ -205,7 +205,22 @@ The browser caps sending at the detected display refresh rate. Speed and Balance
 
 #### 4 bpc at native 1920 × 1080
 
-At 4 bpc, each data frame now carries transfer metadata. This removes the separate, mostly black header frames during transmission. Use matching sender and receiver builds. With 20% redundancy, all 33 segments arrived on the first pass at **75.91 MiB/s** in the fastest run.
+At 4 bpc, each data frame carries transfer metadata. This removes the separate, mostly black header frames during transmission. Use matching sender and receiver builds. The standalone sender and the hosted page can prepare the next frames in background workers while Canvas displays the current segment.
+
+| File | Grid | HDMI output | Sender target | Redundancy | Receiver time | From Start | Useful rate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 GiB | 1 px | 60 Hz | 60 fps | 40% | 10.85 s | 12.80 s | **94.38 MiB/s** |
+| 1 GiB | 1 px | 60 Hz | 60 fps | 40% | 15.12 s | 17.02 s | 67.72 MiB/s |
+| 1 GiB | 1 px | 60 Hz | 60 fps | 85% | 14.08 s | 16.05 s | 72.73 MiB/s |
+| 1 GiB | 1 px | 30 Hz | 30 fps | 45% | 19.22 s | 23.42 s | **53.28 MiB/s** |
+| 10 GiB | 1 px | 60 Hz | 60 fps | 40% | 272.87 s | 274.92 s | 37.53 MiB/s |
+| 10 GiB | 1 px | 60 Hz | 60 fps | 85% | 144.96 s | 146.94 s | **70.64 MiB/s** |
+
+At 40%, the fastest 1 GiB run completed in one pass. The repeat needed a short repair pass. The 10 GiB tests used a virtual file with ten copies of the same random 1 GiB source. All 10 GiB went over HDMI and the receiver wrote a single file to disk. These runs used successive development builds. The 85% run included the extra parity equations for 11-chunk segments.
+
+At 40%, the first pass recovered 301 of 321 segments. The remaining 20 exceeded the eight unfinished segments the receiver keeps in memory, so a second full pass was needed. With **85%** entered manually under **Redundancy (%)**, all 321 segments arrived on the first pass. Try this setting on long transfers if your link regularly drops groups of frames. The offline sweep tests up to 65%. The manual default stays at 50%.
+
+#### Earlier 4 bpc runs with inline headers
 
 | File | Grid | HDMI output | Sender target | Redundancy | Receiver time | From Start | Useful rate |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -295,7 +310,7 @@ Video encoding and fountain codes are not encryption. Encrypt the file before se
 
 ### What throughput should I expect?
 
-The [measured transfers](#measured-file-transfers) range from 1.77 MiB/s on the 8 px grid at 3 bpc to 75.91 MiB/s on the 1 px grid at 4 bpc for a 1 GiB file. Your capture card, resolution, refresh rate and error rate determine which settings work.
+The [measured transfers](#measured-file-transfers) range from 1.77 MiB/s on the 8 px grid at 3 bpc to 94.38 MiB/s on the 1 px grid at 4 bpc for a 1 GiB file. Your capture card, resolution, refresh rate and error rate determine which settings work.
 
 ### Why is the preview black, or why does decoding fail?
 
