@@ -27,7 +27,7 @@
 
 **Fastest verified transfer during development on SentitoPC → Elgato 4K X → PCFIXE**
 
-[130.06 MiB/s (136.38 MB/s) for a 10 GiB file](#measured-file-transfers) at native 1080p60, with **69.39 MiB/s at 30 Hz** on the same link. Both files arrived in one pass with 5 bpc, 1 px blocks and Reed-Solomon across 16 zones. The receiver verified all 321 segments and the final file hash in each run.
+[130.06 MiB/s (136.38 MB/s) for a 10 GiB file](#measured-file-transfers) at native 1080p60, with **80.83 MiB/s at 30 Hz** on the same link. Both files arrived in one pass with 5 bpc, 1 px blocks and Reed-Solomon across 16 zones. The receiver verified all 321 segments and the final file hash in each run.
 
 The screenshots follow a 95 MiB example file. The receiver has saved the first of three segments and shows **Resume at segment 2** under **Partial transfers**.
 
@@ -213,12 +213,20 @@ All rows below use 1 px blocks. The 10 GiB source reads the same random 1 GiB fi
 
 #### Reed-Solomon over HDMI · 12 December 2026
 
-On the sender, select **Fountain** mode, **5 bpc**, and **1080p · 1 px**. Under **Advanced → Error correction**, choose **Reed-Solomon · 16 zones**. Set redundancy to **35%** and the frame rate to your HDMI refresh rate. Leave **GPU rendering** and **Align segments** off for this comparison. Match the grid and encoding on Receive. Use an updated receiver for either Reed-Solomon option. Older senders and existing Fountain transfers remain supported.
+On the sender, select **Fountain** mode, **5 bpc**, and **1080p · 1 px**. Under **Advanced → Error correction**, choose **Reed-Solomon · 16 zones**. For this hardware, start with **35% at 60 Hz** or **20% at 30 Hz**. Match the frame rate to the HDMI refresh rate. Leave **GPU rendering** and **Align segments** off for this comparison. Match the grid and encoding on Receive. Use an updated receiver for either Reed-Solomon option. Older senders and existing Fountain transfers remain supported.
 
 | File | Sender code | Rendering | Receiver time | From Start | Useful rate |
 | --- | --- | --- | ---: | ---: | ---: |
 | 10 GiB | `5-60-35-1-z` | CPU | 78.73 s | 80.60 s | **130.06 MiB/s** |
-| 10 GiB | `5-30-35-1-z` | CPU | 147.58 s | 151.61 s | **69.39 MiB/s** |
+| 10 GiB | `5-60-25-1-z` | CPU | 102.33 s | 104.16 s | 100.07 MiB/s |
+| 10 GiB | `5-60-20-1-z` | CPU | 164.43 s | 166.37 s | 62.28 MiB/s |
+| 10 GiB | `5-60-35-1-zm` | CPU | 84.32 s | 86.20 s | **121.44 MiB/s** |
+| 10 GiB | `5-60-25-1-zm` | CPU | 184.40 s | 186.33 s | 55.53 MiB/s |
+| 10 GiB | `5-60-25-1-zm` (repeat) | CPU | 184.28 s | 186.23 s | 55.57 MiB/s |
+| 10 GiB | `5-30-20-1-z` | CPU | 126.69 s | 128.53 s | **80.83 MiB/s** |
+| 10 GiB | `5-30-35-1-z` | CPU | 147.58 s | 151.61 s | 69.39 MiB/s |
+| 1 GiB | `5-30-20-1-zm` | CPU | 13.84 s | 15.60 s | 73.99 MiB/s |
+| 1 GiB | `5-60-20-1-zm` | CPU | 9.36 s | 13.39 s | 109.40 MiB/s |
 | 10 GiB | `4-60-30-1-r` | CPU | 92.82 s | 94.69 s | 110.32 MiB/s |
 | 1 GiB | `5-60-35-1-z` | CPU | 8.13 s | 11.99 s | 125.95 MiB/s |
 | 1 GiB | `5-60-35-1-r` | CPU | 13.59 s | 17.73 s | 75.35 MiB/s |
@@ -228,11 +236,17 @@ On the sender, select **Fountain** mode, **5 bpc**, and **1080p · 1 px**. Under
 | 1 GiB | `4-60-30-1-z` | WebGL2 | 9.01 s | 12.90 s | 113.65 MiB/s |
 | 1 GiB | `5-60-35-1-z` | WebGL2 | 15.83 s | 17.64 s | 64.69 MiB/s |
 
-Each row is one verified run with DirectShow and native receiver acceleration. The two 5 bpc runs on 10 GiB took one pass each. At 4 bpc, one segment needed a repair frame. The 5 bpc GPU run needed two more passes. Rates can change with frame loss, so test a large file on your own link before relying on a short calibration.
+Each row is one verified run with DirectShow and native receiver acceleration. The 10 GiB RGB555 runs at 35% and the 30 Hz RGB555 run at 20% each took one pass. At 60 Hz, reducing RGB555 redundancy to 25% left six segments to repair. At 20%, the receiver needed another full pass. The RGB555 runs at 35% were measured before the single-bit correction update.
 
-The code ends in `r` for Reed-Solomon or `z` for its 16-zone variant. The latter keeps the intact parts of a partially corrupted image. An extra `a` enables **Align segments**, which reduces padding by fitting a whole number of frames into each segment. **For resume, keep the same alignment, grid and error correction** so the segment boundaries stay the same. The sender still needs only the first missing segment displayed by the receiver.
+At 30 Hz, the updated receiver corrected isolated bit errors inside each strip before Reed-Solomon recovery. On the same 1 GiB input at 20%, the number of captured frames with incomplete strips dropped from 166 to 2. On 10 GiB, the new 20% run finished 20.89 seconds faster than the earlier 35% run. Both the redundancy and the receiver changed between those runs.
 
-At 4 bpc the encoder uses all 12 bits per pixel. At 1920 × 1080 that gives 3,110,400 bytes per frame before headers, checksums and redundancy. On three random images per channel layout, this link also reproduced all tested 13- and 14-bit RGB layouts. The 16- and 18-bit tests lost symbols. These were image tests only. The selectable file modes remain 1 through 5 bpc.
+At 60 Hz, the new RGB545 mode with 35% redundancy delivered all 321 segments in one pass. Both 10 GiB RGB545 runs at 25% needed an extra full pass. The first pass missed 85 segments in one run and seven in the other. The longest segment write took 4.22 s and 0.11 s respectively. Both runs had zero incomplete strips in accepted frames. A short HDMI test cannot predict long write stalls or bursts of dropped frames.
+
+At 4 bpc, one segment needed a repair frame. The 5 bpc GPU run needed two more passes. Rates can change with frame loss, so test a large file on your own link before relying on a short calibration.
+
+The code suffix starts with `r` for Reed-Solomon or `z` for its 16-zone variant. The latter keeps the intact parts of a partially corrupted image. An extra `a` enables **Align segments**, which reduces padding by fitting a whole number of frames into each segment. A final `m` selects **14-bit RGB**. **For resume, keep the same bit layout, alignment, grid and error correction** so the segment boundaries stay the same. The sender still needs only the first missing segment displayed by the receiver.
+
+At 4 bpc the encoder uses all 12 bits per pixel. At 1920 × 1080 that gives 3,110,400 bytes per frame before headers, checksums and redundancy. For an intermediate density, select **5 bpc**, **1 px** and either Reed-Solomon option, then enable **14-bit RGB** in Advanced. This uses 5 red, 4 green and 5 blue bits (3,628,800 bytes per frame), compared with 3,888,000 bytes for the standard 5 bpc layout. Leave Receive at 5 bpc. The receiver detects the layout automatically. Image-only tests at 13 bits also worked, while 16 and 18 bits lost symbols.
 
 #### Fountain baseline · 12 December 2026
 
@@ -343,9 +357,9 @@ The 60 fps rows used a saved calibration. The 30 fps rows included manual confir
 
 At 1080p and 30 Hz the standard Balanced sweep compares 4, 6 and 8 px blocks at both 3 and 2 bpc. The receiver verifies consecutive segments and the file SHA-256 before recommending a setting. For example, `3-30-15-4` selects 3 bpc, 30 fps, 15% redundancy and the 4 px grid. Use the same grid on both ends. **Balanced** still uses 8 px blocks. You can select 1 bpc manually.
 
-Choose **4 bpc** on the Balanced sender to test 1, 2 and 4 px alongside fallbacks. Choose **5 bpc** to compare 5 and 4 bpc at 1 px. Update both PCs before running a dense sweep. The sender now repeats the fastest 1 px trials at the end with fresh data, for up to 11 trials at 60 Hz. Both passes must verify. The receiver [replays one additional lost frame](docs/calibration.md#find-best-settings-tuning) at each observed position and increases redundancy if needed. It ranks the slower estimate of each pair using the fraction of frames received.
+Choose **4 bpc** on the Balanced sender to test 1, 2 and 4 px alongside fallbacks. Choose **5 bpc** to compare 5 and 4 bpc at 1 px. Update both PCs before running a dense sweep. The sender now repeats the fastest 1 px trials at the end with fresh data, for up to 11 trials at 60 Hz with Fountain or 13 with Reed-Solomon. The extra pair tests 14-bit RGB. Both passes must verify. The receiver [replays one additional lost frame](docs/calibration.md#find-best-settings-tuning) at each observed position and increases redundancy if needed. It ranks the slower estimate of each pair using the fraction of frames received.
 
-For a dense Reed-Solomon sweep, select 5 bpc, choose 1 px under **Advanced**, and set **Error correction** before clicking **Find best settings**. The receiver reads the selected code from the HDMI signal. A 39.75-second sweep at 60 Hz on SentitoPC recommended `4-60-30-1-z`. The [10 GiB file tests](#measured-file-transfers) reached a higher rate at `5-60-35-1-z`. You can still set colour depth, frame rate, block size, error correction and redundancy manually in the app or **sender.html**.
+For a dense Reed-Solomon sweep, select 5 bpc, choose 1 px under **Advanced**, and set **Error correction** before clicking **Find best settings**. The receiver reads the selected code from the HDMI signal. On SentitoPC an initial 41.32-second sweep selected `5-60-25-1-zm`. After two [10 GiB file tests](#measured-file-transfers) needed another full pass, we raised the 60 Hz RGB545 minimum to 35% for ten source frames. A new 41.30-second sweep selected `5-60-35-1-zm`, which delivered 121.44 MiB/s on 10 GiB. At 30 Hz, a confirmed 16-zone setup can use 20% if both passes have two spare intact frames per replayed segment. You can still set colour depth, frame rate, block size, error correction and redundancy manually in the app or **sender.html**.
 
 In **Send** or **sender.html**, select **Fountain** and set **Redundancy (%)** below **Mode**. The default of **50%** schedules about 150 data frames per 100 source chunks in each full offline pass. The sender remembers the setting in that browser. **Estimated rate** accounts for the extra frames and the header format. Only the receiver can confirm successful reconstruction.
 
