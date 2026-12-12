@@ -242,12 +242,12 @@ def test_sidebar_follows_header_across_tabs(browser, server):
         if page != "/":
             button.click()
         for width in (232, 52):
-            assert browser.execute_script("""
+            WebDriverWait(browser, 5).until(lambda d, expected=width: d.execute_script("""
                 const rect = selector => document.querySelector(selector).getBoundingClientRect();
                 const b = rect('#toggleLeftPanel'), h = rect('#header'), s = rect('#sidebar');
                 return s.width === arguments[0] && b.left >= s.left && b.right <= s.right
                     && b.top >= s.top && Math.abs(b.top + b.height/2 - h.top - h.height/2) < 1;
-            """, width), (page, width)
+            """, expected), message=f"{page} sidebar width {width}")
             if width == 232:
                 button.click()
     original = browser.get_window_size()
@@ -284,7 +284,7 @@ def test_sender_settings_collapse_and_reopen(browser, server, embedded):
         if embedded:
             assert toggle().rect["y"] == browser.find_element(By.ID, "toggleLeftPanel").rect["y"]
         toggle().click()
-        assert width() == 52
+        WebDriverWait(browser, 5).until(lambda _: width() == 52)
         browser.refresh()
         assert toggle().get_attribute("aria-expanded") == "false"
         assert width() == 52
@@ -293,7 +293,7 @@ def test_sender_settings_collapse_and_reopen(browser, server, embedded):
         browser.set_window_size(original["width"], original["height"])
         WebDriverWait(browser, 5).until(lambda _: toggle().is_displayed() and width() == 52)
         toggle().click()
-        assert width() == 296
+        WebDriverWait(browser, 5).until(lambda _: width() == 296)
         assert toggle().get_attribute("aria-expanded") == "true"
     finally:
         browser.set_window_size(original["width"], original["height"])

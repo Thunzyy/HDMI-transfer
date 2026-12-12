@@ -95,9 +95,16 @@ def test_slow_folder_drop_reports_scan_and_error(browser):
     """)
     status = browser.find_element(By.ID, "fileStatus")
     assert "VRAC" in status.text
-    assert browser.execute_script(
-        "return getComputedStyle(arguments[0], '::before').animationName", status
-    ) != "none"
+    try:
+        for preference, expected in [("reduce", "none"), ("no-preference", "scan-spin")]:
+            browser.execute_cdp_cmd("Emulation.setEmulatedMedia", {
+                "features": [{"name": "prefers-reduced-motion", "value": preference}],
+            })
+            assert browser.execute_script(
+                "return getComputedStyle(arguments[0], '::before').animationName", status
+            ) == expected
+    finally:
+        browser.execute_cdp_cmd("Emulation.setEmulatedMedia", {"features": []})
     browser.execute_script("window.failRead(new Error('Access denied'))")
     WebDriverWait(browser, 5).until(lambda _: "Access denied" in status.text)
     assert "VRAC" in status.text
