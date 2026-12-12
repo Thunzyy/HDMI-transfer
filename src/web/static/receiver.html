@@ -1243,13 +1243,13 @@ a.tb-file:hover svg{color:var(--accent)}
         if (best) {
           const fields = [best.bpc, best.fps, best.redundancy_pct];
           if (["hd1", "hd2", "hd4", "hd6"].includes(best.profile)) fields.push(best.block_size);
-          if (best.codec === "rs" || best.codec === "zones") fields.push((best.codec === "rs" ? "r" : "z") + (best.aligned ? "a" : ""));
+          if (best.codec === "rs" || best.codec === "zones") fields.push((best.codec === "rs" ? "r" : "z") + (best.aligned ? "a" : "") + (best.mixed ? "m" : ""));
           const code = fields.join("-");
           if (best.profile) {
             profileSelect.value = best.profile;
             updateBadge();
           }
-          offlineTuneResult.textContent = "Sender code " + code + " · " + best.bpc + " bpc · "
+          offlineTuneResult.textContent = "Sender code " + code + " · " + (best.mixed ? "14-bit RGB" : best.bpc + " bpc") + " · "
             + best.fps + " fps · " + best.redundancy_pct + "% redundancy"
             + (best.block_size ? " · " + best.block_size + " px" : "");
           modeSelect.value = "fountain";

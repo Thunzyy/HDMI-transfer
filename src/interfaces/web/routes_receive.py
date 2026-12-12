@@ -175,6 +175,7 @@ def start_receiver_worker(
         return app._profile_store.update(profile_id, {
             "profile": best["profile"], "mode": "fountain", "bpc": best["bpc"],
             "fps": best["fps"], "redundancy_pct": best["redundancy_pct"],
+            "rgb545": best.get("mixed", False),
             "codec": best.get("codec", "fountain"), "align_segments": best.get("aligned", False),
             "tuned_at": time.time(), "tuned_kbps": best["kbps"],
             "tuning_json": result["tuning_json"],

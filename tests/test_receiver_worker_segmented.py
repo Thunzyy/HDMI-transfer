@@ -836,20 +836,23 @@ def test_offline_rs_confirmation_uses_distinct_rows_and_protects_one_more_loss()
     from hdmi_transfer.adapters.offline_tuning import OfflineTuning
     from hdmi_transfer.core.protocols.segmented import SegmentedFrame, TransferHeader
 
-    def result(available):
+    def result(available, *, fps=60, mixed=False, switch_layout=False):
         tune = OfflineTuning()
         for index in (0, 1):
+            if index == 1 and switch_layout:
+                mixed = not mixed
             name = json.dumps({
                 "run": "0000000000000001", "count": 2, "index": index,
-                "bpc": 5, "fps": 60, "profile": "hd1", "inline": True,
-                "hash": "a" * 64, "confirm": True, "codec": "zones",
+                "bpc": 5, "fps": fps, "profile": "hd1", "inline": True,
+                "hash": "a" * 64, "confirm": True, "codec": "zones", "mixed": mixed,
             })
             header = TransferHeader(index + 1, 96 << 20, 32, 32 << 20, 3, name)
             assert tune._control(SegmentedFrame("header", None, header, b""), 0)
-            assert tune._k == 9
+            k = 10 if mixed else 9
+            assert tune._k == k
             tune._verified[index] = SimpleNamespace(
-                header=header, samples=[{"chunks": 9, "last_seed": 9}] * 3,
-                project_full_segment=lambda: {"chunks": 9, "last_seed": 9},
+                header=header, samples=[{"chunks": k, "last_seed": k}] * 3,
+                project_full_segment=lambda chunks=k: {"chunks": chunks, "last_seed": chunks},
             )
             tune._confirm[index] = {(i, j) for i in range(2) for j in range(1, available + 1)}
         return tune._finish([1000, 1000])["best"]
@@ -857,3 +860,10 @@ def test_offline_rs_confirmation_uses_distinct_rows_and_protects_one_more_loss()
     assert result(9) is None
     best = result(10)
     assert best["codec"] == "zones" and best["redundancy_pct"] == 35
+    assert result(11, fps=30)["redundancy_pct"] == 20
+    assert result(10, fps=30)["redundancy_pct"] > 25
+    assert result(12, fps=30, mixed=True)["redundancy_pct"] == 20
+    assert result(12, fps=60, mixed=True)["mixed"] is True
+    assert result(12, fps=60, mixed=True)["redundancy_pct"] == 35
+    # Neither layout can confirm the other, even with ample frames.
+    assert result(14, fps=30, switch_layout=True) is None

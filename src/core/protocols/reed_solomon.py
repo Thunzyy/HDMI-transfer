@@ -164,8 +164,14 @@ class ReedSolomonDecoder:
                     for row, c in zip(rows, _inverse(rows)[i], strict=True):
                         _madd(out[i, part], self.chunks[row][part], int(c))
 
+        # A clean image or a whole-frame loss needs only one matrix and
+        # one pass over the full rows, even when zone CRCs are enabled.
         if self.masks is None:
-            recover(tuple(sorted(self.chunks)[:self.K]), slice(None))
+            complete = list(self.chunks)
+        else:
+            complete = [r for r, m in self.masks.items() if m == (1 << SEG_ZONE_COUNT) - 1]
+        if len(complete) >= self.K:
+            recover(tuple(sorted(complete)[:self.K]), slice(None))
         else:
             for z in range(SEG_ZONE_COUNT):
                 valid = sorted(r for r, m in self.masks.items() if m & (1 << z))

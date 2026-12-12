@@ -508,11 +508,16 @@ def test_rs_browser_wasm_and_js_recover_missing_rows(codec):
         if pos == 1:
             corrupt = raw.copy()
             corrupt[-1] ^= 1
+            if codec == "zones":
+                repaired = parse_frame_bytes(corrupt, size)
+                assert repaired.data.zones == 0xFFFF
+                assert repaired.payload == raw[-519:]
+            corrupt[-1] ^= 2
             partial = parse_frame_bytes(corrupt, size)
             if codec == "zones":
                 assert partial.data.zones == 0x7FFF
                 decoder.add_droplet(2, partial.payload, partial.data.zones)
-                raw[-519] ^= 1
+                raw[-519] ^= 3
             else:
                 assert partial is None
         frame = parse_frame_bytes(raw, size)
@@ -520,3 +525,35 @@ def test_rs_browser_wasm_and_js_recover_missing_rows(codec):
         decoder.add_droplet(frame.data.seed, frame.payload, frame.data.zones)
     assert decoder.is_complete()
     assert verified_segment_view(decoder.get_file_data()) == bytes(i * 19 % 256 for i in range(11 * 519 - 63))
+
+
+def test_mixed_14_bit_sender_roundtrips_with_5_bpc_receiver():
+    import numpy as np
+    from hdmi_transfer.core.config import ResolutionProfile
+    from hdmi_transfer.core.protocols.segmented import SegmentedProtocol
+
+    source = (SENDER / "app.js").read_text(encoding="utf-8")
+    helpers = source[source.index("  const BPC_LEVELS ="):source.index("  const config =")]
+    helpers += source[source.index("  const rgb444 ="):source.index("  function bytesToValues")]
+    result = _run_node_snippet(helpers + """
+      const ctx = { putImageData() {} }, imageData = {}, gpuRender = { checked: false };
+      const config = {rows: 12, cols: 40, blockSize: 1}, buf = new Uint32Array(480);
+      const h = {name:"t.bin", transferId: 31n, segmentSize: 480,
+                 totalSize: 480, manifestSize: 35, segmentCount: 1};
+      const images = [];
+      for (const width of [840, 900]) {
+        const inline = inlineSegmentFrame(width, h, 0, 1, SEGMENTED_MAGIC, "zones");
+        const data = Uint8Array.from({length: inline.payload.length}, (_, i) => (i * 197 + 51) & 255);
+        drawBytes(inline.render([data], 1), 5);
+        images.push([...new Uint8Array(buf.buffer)]);
+      }
+      console.log(JSON.stringify(images));
+    """, extra=(SENDER / "rs.js").read_text(encoding="utf-8"))
+    protocol = SegmentedProtocol(ResolutionProfile("tiny", 40, 12, 1, 60, 5))
+    for image, width in zip(result, (840, 900), strict=True):
+        grid = np.array(image, dtype=np.uint8).reshape(12, 40, 4)
+        bgr = np.ascontiguousarray(grid[:, :, 2::-1])
+        frame = protocol.decode_frame(bgr)
+        assert frame.is_valid and frame.segmented.data.zones == 65535
+        assert frame.data == bytes((i * 197 + 51) % 256 for i in range(width - 47 - 5 - 64))
+        assert not protocol.decode_frame(bgr[:, :-4]).is_valid

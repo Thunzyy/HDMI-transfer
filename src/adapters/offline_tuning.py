@@ -36,6 +36,7 @@ class OfflineTuning:
         self.results = []
         self._verified = {}
         self._codec = "fountain"
+        self._mixed = False
         self._confirm: dict[int, set[tuple[int, int]]] = {}
         self._session = None
 
@@ -55,7 +56,10 @@ class OfflineTuning:
             if sample_data is None:
                 return None
             rgb = sample_data(self.data_profile)[..., ::-1]
-        raw = pixels_to_buffer(rgb, self.bpc)
+        raw = (pixels_to_buffer(rgb, self.bpc, rgb545_magic=TRIAL_MAGIC)
+               if self._mixed else pixels_to_buffer(rgb, self.bpc))
+        if self._mixed and len(raw) != rgb.shape[0] * rgb.shape[1] * 14 // 8:
+            return None
         frame = parse_frame_bytes(raw, len(raw) - DATA_HEADER_SIZE, magic=TRIAL_MAGIC)
         if not frame or not frame.data or frame.data.k != self._k:
             return None
@@ -90,7 +94,7 @@ class OfflineTuning:
         run, index, count = (meta.get(k) for k in ("run", "index", "count"))
         if not isinstance(run, str) or not re.fullmatch("[0-9a-f]{16}", run):
             return None
-        if type(count) is not int or type(index) is not int or not 1 <= count <= 11:
+        if type(count) is not int or type(index) is not int or not 1 <= count <= 13:
             return None
         if self.run is not None and (run != self.run or count != self.count):
             return None
@@ -134,7 +138,11 @@ class OfflineTuning:
             return None
         if codec == "zones":
             prefix += 4 * SEG_ZONE_COUNT
-        payload = symbols * bpc // 8 - prefix
+        mixed = meta.get("mixed", False)
+        if not isinstance(mixed, bool) or (mixed and (
+                codec == "fountain" or bpc != 5 or profile.block_size != 1)):
+            return None
+        payload = (symbols // 3 * 14 if mixed else symbols * bpc) // 8 - prefix
         if payload <= 0 or segment_k(h.segment_size, payload) > 4096:
             return None
         if confirm:
@@ -145,6 +153,7 @@ class OfflineTuning:
         self.run, self.index, self.count = run, index, count
         self.data_profile = profile
         self.bpc, self._hash = bpc, digest
+        self._mixed = mixed
         self._codec = codec
         self._k = segment_k(h.segment_size, payload)
         self._target = math.ceil(self._k * 1.65)
@@ -158,8 +167,9 @@ class OfflineTuning:
         self.results.append(dict(index=index, bpc=bpc, fps=fps, profile=profile.name,
                                  block_size=profile.block_size, inline=inline, ok=False, reason="incomplete"))
         if codec != "fountain":
-            self.results[-1].update(codec=codec, aligned=aligned)
-        return dict(state="tuning", message=f"Measuring {index + 1}/{count} · {profile.block_size} px · {bpc} bpc · {fps} fps")
+            self.results[-1].update(codec=codec, aligned=aligned, mixed=mixed)
+        label = "14-bit RGB" if mixed else f"{bpc} bpc"
+        return dict(state="tuning", message=f"Measuring {index + 1}/{count} · {profile.block_size} px · {label} · {fps} fps")
 
     @staticmethod
     def _frames(k: int, inline: bool, extra: int) -> int:
@@ -197,7 +207,13 @@ class OfflineTuning:
                 while extra <= 65:
                     target = self._frames(k, True, extra)
                     seen = {p for p in observed if p <= target}
-                    enough = len(seen) > k if item.get("codec") else self._survives_one_more(k, seen)
+                    if item.get("codec"):
+                        # At low redundancy keep two spare intact positions
+                        # across both passes, including a late burst of loss.
+                        reserve = 2 if extra <= 25 else 1
+                        enough = len(seen) >= k + reserve
+                    else:
+                        enough = self._survives_one_more(k, seen)
                     if target != previous and enough:
                         break
                     previous = target
@@ -212,7 +228,10 @@ class OfflineTuning:
         for row in self.results:
             key = row["index"]
             if key in self._confirm:
-                key = (row["profile"], row["bpc"], row["fps"], row["inline"], row.get("codec"), row.get("aligned"))
+                key = (
+                    row["profile"], row["bpc"], row["fps"], row["inline"],
+                    row.get("codec"), row.get("aligned"), row.get("mixed"),
+                )
             groups.setdefault(key, []).append(row)
         results = []
         for pair in groups.values():
@@ -268,6 +287,16 @@ class OfflineTuning:
             floor = {9: 50, 11: 40, 44: 25}.get(projection["chunks"], 15)
             if row.get("codec"):
                 floor = {9: 35, 11: 30, 44: 25}.get(projection["chunks"], 25)
+                # At full speed RGB545 needs a fourth parity row as well.
+                # Three rows passed short probes but lost long file segments.
+                if row.get("mixed") and projection["chunks"] == 10 and row["fps"] > 30:
+                    floor = 35
+                # Reduce protection only on the confirmed 30 Hz, 1 px path.
+                # A half-rate probe in a 60 Hz sweep is not a confirmation.
+                if (row["codec"] == "zones" and row["bpc"] == 5 and row["fps"] <= 30
+                        and row["index"] in self._confirm and not row.get("aligned")
+                        and projection["chunks"] in (9, 10)):
+                    floor = 20
             extra = max(floor, 5 * math.ceil((required + 10 - 1e-8) / 5))
             if extra > 65:
                 row["reason"] = "low margin"

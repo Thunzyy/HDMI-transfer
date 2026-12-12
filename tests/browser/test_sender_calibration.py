@@ -856,13 +856,15 @@ def test_offline_dense_sweep_repeats_full_rate_grids_with_new_files(browser):
             if frame and frame.header and sweep.feed(bgr):
                 marker = json.loads(frame.header.name)
                 markers[marker["index"]] = marker
-        assert list(markers) == list(range(12))
-        assert len(markers[11]["elapsed"]) == 11
+        assert list(markers) == list(range(14))
+        assert len(markers[13]["elapsed"]) == 13
         confirmed = [m for m in markers.values() if m.get("confirm")]
         assert [(m["bpc"], m["fps"], m["profile"]) for m in confirmed] == [
-            (5, 60, "hd1"), (4, 60, "hd1"), (4, 60, "hd1"), (5, 60, "hd1"),
+            (5, 60, "hd1"), (5, 60, "hd1"), (4, 60, "hd1"),
+            (4, 60, "hd1"), (5, 60, "hd1"), (5, 60, "hd1"),
         ]
-        assert len({m["hash"] for m in confirmed}) == 4
+        assert [m["mixed"] for m in confirmed] == [False, True, False, False, True, False]
+        assert len({m["hash"] for m in confirmed}) == 6
         assert all(m["codec"] == "zones" for m in confirmed)
     finally:
         browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)

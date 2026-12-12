@@ -28,6 +28,7 @@ import numpy as np
 from hdmi_transfer.core.config import DEFAULT_PROFILE, ResolutionProfile
 from hdmi_transfer.core.prng import choose_indices
 from hdmi_transfer.core.protocols.base import EncodingProtocol, FrameResult
+from hdmi_transfer.core.protocols.zone_crc import correct_single_bit
 from hdmi_transfer.domain.protocol_manifest import (
     SEG_INLINE_FIXED, SEG_INLINE_FMT, SEG_KIND_INLINE, SEG_KIND_RS, SEG_KIND_ZONED,
     SEG_RS_MAX_K, SEG_ZONE_COUNT, get_protocol_manifest,
@@ -158,12 +159,24 @@ def parse_frame_bytes(raw: bytes | memoryview, payload_size: int, *, magic: int 
             if zlib.crc32(raw[end:end + table], prefix_crc) != stored_crc:
                 return None
             zones = 0
+            parts: list[memoryview | bytearray] = []
             for z in range(SEG_ZONE_COUNT):
                 part = payload[width * z // SEG_ZONE_COUNT:width * (z + 1) // SEG_ZONE_COUNT]
-                if zlib.crc32(part) == struct.unpack_from(">I", raw, end + z * 4)[0]:
-                    zones |= 1 << z
+                expected = struct.unpack_from(">I", raw, end + z * 4)[0]
+                actual = zlib.crc32(part)
+                if actual != expected:
+                    fixed = correct_single_bit(part, actual, expected)
+                    if fixed is None:
+                        parts.append(part)
+                        continue
+                    parts.append(fixed)
+                else:
+                    parts.append(part)
+                zones |= 1 << z
             if not zones:
                 return None
+            # One immutable allocation even if several strips were corrected.
+            payload = b"".join(parts)
         elif zlib.crc32(payload, prefix_crc) != stored_crc:
             return None
         try:
@@ -348,10 +361,16 @@ class SegmentedProtocol(EncodingProtocol):
             total_frames=None, is_valid=False,
         )
         try:
+            p = self._profile
+            mixed = p.block_size == 1 and p.bits_per_channel == 5
             raw = pixels_to_buffer(
-                sampled_grid[..., ::-1], self._profile.bits_per_channel,
+                sampled_grid[..., ::-1], p.bits_per_channel,
+                rgb545_magic=SEGMENTED_MAGIC if mixed else None,
             )
-            frame = parse_frame_bytes(raw, self._payload_size)
+            size = self._payload_size
+            if mixed and len(raw) == p.blocks_per_frame * 14 // 8:
+                size = len(raw) - DATA_HEADER_SIZE
+            frame = parse_frame_bytes(raw, size)
         except Exception:
             return invalid
         if frame is None:

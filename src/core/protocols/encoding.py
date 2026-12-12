@@ -129,8 +129,38 @@ def _pack_rgb555(grid: np.ndarray, symbols: np.ndarray) -> np.ndarray:
     return packed
 
 
+@njit(nogil=True, cache=True)
+def _pack_rgb545(grid: np.ndarray, rb: np.ndarray, green: np.ndarray) -> np.ndarray:
+    """Pack groups of four 14-bit pixels into seven big-endian bytes."""
+    rows, cols = grid.shape[:2]
+    packed = np.empty(rows * cols * 7 // 4, dtype=np.uint8)
+    i = 0
+    for y in range(rows):
+        for x in range(0, cols, 4):
+            word = 0
+            for j in range(4):
+                word = ((word << 14) | (rb[grid[y, x + j, 0]] << 9)
+                        | (green[grid[y, x + j, 1]] << 5) | rb[grid[y, x + j, 2]])
+            for j in range(7):
+                packed[i + j] = word >> (48 - 8 * j)
+            i += 7
+    return packed
+
+
+def _matches_545(grid: np.ndarray, rb: np.ndarray, green: np.ndarray, magic: int) -> bool:
+    # Only segmented frames can use this layout. A 555 preflight always
+    # retains its usual format. Check the full tag before packing the image.
+    first = grid[0, 0]
+    tag = ((int(rb[first[0]]) << 11) | (int(green[first[1]]) << 7)
+           | (int(rb[first[2]]) << 2) | (int(rb[grid[0, 1, 0]]) >> 3))
+    return tag == magic
+
+
 def warmup_dense_rgb(bpc: int) -> None:
     """Compile the strided capture path before the first dense frame arrives."""
+    if bpc == 5:
+        lut = np.zeros(256, dtype=np.uint8)
+        _pack_rgb545(np.zeros((2, 4, 3), dtype=np.uint8)[..., ::-1], lut, lut)
     pack = _pack_rgb555 if bpc == 5 else _pack_rgb444
     pack(np.zeros((2, 2, 3), dtype=np.uint8)[..., ::-1], np.zeros(256, dtype=np.uint8))
 
@@ -144,7 +174,9 @@ def pixels_to_bytes(sampled_grid: np.ndarray, bpc: int) -> bytes:
     return bytes(pixels_to_buffer(sampled_grid, bpc))
 
 
-def pixels_to_buffer(sampled_grid: np.ndarray, bpc: int) -> bytes | memoryview:
+def pixels_to_buffer(
+    sampled_grid: np.ndarray, bpc: int, *, rgb545_magic: int | None = None,
+) -> bytes | memoryview:
     """Expose the fresh packed buffer for CRC checks without copying a whole frame."""
     thresholds = DECODE_THRESHOLDS[bpc]
     if bpc in (4, 5) and sampled_grid.size:
@@ -158,6 +190,10 @@ def pixels_to_buffer(sampled_grid: np.ndarray, bpc: int) -> bytes | memoryview:
         lut = np.digitize(levels, thresholds).astype(np.uint8)
         if bpc == 5:
             if sampled_grid.ndim == 3 and sampled_grid.shape[2] == 3:
+                if rgb545_magic is not None and sampled_grid.shape[1] % 4 == 0:
+                    green = np.digitize(levels, DECODE_THRESHOLDS[4]).astype(np.uint8)
+                    if _matches_545(sampled_grid, lut, green, rgb545_magic):
+                        return memoryview(_pack_rgb545(sampled_grid, lut, green)).toreadonly()
                 return memoryview(_pack_rgb555(sampled_grid, lut)).toreadonly()
             return np.packbits(_SYMBOL_BITS[bpc][lut[sampled_grid.reshape(-1)]]).tobytes()
         if sampled_grid.ndim == 3 and sampled_grid.shape[2] == 3 and not sampled_grid.shape[1] % 2:

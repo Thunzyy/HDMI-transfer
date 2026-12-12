@@ -45,6 +45,7 @@ _ADDED_COLUMNS = (
     ("codec", "TEXT NOT NULL DEFAULT 'fountain'"),
     ("align_segments", "INTEGER NOT NULL DEFAULT 0"),
     ("gpu", "INTEGER NOT NULL DEFAULT 0"),
+    ("rgb545", "INTEGER NOT NULL DEFAULT 0"),
     ("redundancy_pct", "INTEGER NOT NULL DEFAULT 50"),
     ("fps", "INTEGER"),          # sender frame rate; NULL = the profile's rate
     ("tuned_at", "REAL"),        # when "Find best settings" last chose this setup
@@ -57,9 +58,9 @@ _COLUMNS = (
 )
 _EDITABLE = (
     "name", "device_name", "device_index", "profile", "mode", "bpc", "preview_quality",
-    "codec", "align_segments", "gpu", "redundancy_pct", "fps", "tuned_at", "tuned_kbps", "tuning_json",
+    "codec", "align_segments", "gpu", "rgb545", "redundancy_pct", "fps", "tuned_at", "tuned_kbps", "tuning_json",
 )
-_DEFAULTS = {"codec": "fountain", "align_segments": False, "gpu": False,
+_DEFAULTS = {"codec": "fountain", "align_segments": False, "gpu": False, "rgb545": False,
              "device_name": None, "device_index": None, "profile": "balanced",
              "mode": "fountain", "bpc": 2, "preview_quality": 45,
              "redundancy_pct": 50, "fps": None, "tuned_at": None, "tuned_kbps": None, "tuning_json": None}
@@ -113,8 +114,8 @@ def _validated(data: dict) -> dict:
             raise ProfileError("Frame rate must be between 1 and 360")
     if data["codec"] not in ("fountain", "rs", "zones"):
         raise ProfileError("Unknown error correction")
-    if not isinstance(data["align_segments"], bool) or not isinstance(data["gpu"], bool):
-        raise ProfileError("Alignment and GPU settings must be boolean")
+    if not all(isinstance(data[k], bool) for k in ("align_segments", "gpu", "rgb545")):
+        raise ProfileError("Alignment, GPU and RGB545 settings must be boolean")
     redundancy = data["redundancy_pct"]
     if type(redundancy) is not int or not 0 <= redundancy <= 400:
         raise ProfileError("Redundancy must be an integer between 0 and 400 percent")
@@ -130,7 +131,7 @@ def _validated(data: dict) -> dict:
         "device_name": str(device_name).strip() or None if device_name is not None else None,
         "device_index": None if device_index is None else _int(device_index, "device"),
         "profile": data["profile"], "mode": data["mode"], "bpc": bpc, "preview_quality": preview,
-        "codec": data["codec"], "align_segments": data["align_segments"], "gpu": data["gpu"],
+        "codec": data["codec"], "align_segments": data["align_segments"], "gpu": data["gpu"], "rgb545": data["rgb545"],
         "redundancy_pct": redundancy, "fps": fps, "tuned_at": tuned_at, "tuned_kbps": tuned_kbps, "tuning_json": tuning_json,
     }
 
@@ -190,7 +191,7 @@ class ProfileStore:
         if not row:
             return None
         profile = dict(zip(_COLUMNS, row))
-        for name in ("align_segments", "gpu"):
+        for name in ("align_segments", "gpu", "rgb545"):
             profile[name] = bool(profile[name])
         # Stored as JSON text, served as a list of measured candidates.
         try:

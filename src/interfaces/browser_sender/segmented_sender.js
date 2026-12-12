@@ -122,9 +122,13 @@ function fmtDuration(seconds) {
 
 // Recheck the highest-rate 1 px modes after the other grids. Each pass
 // has a fresh file and the same memory bound. No return link is needed.
-function offlineTrials(candidates) {
+function offlineTrials(candidates, compare545 = false) {
   const top = Math.max(...candidates.map(c => c.fps));
-  const first = candidates.map(c =>
+  // Each full-rate layout gets its own fresh confirmation file.
+  const layouts = candidates.flatMap(c =>
+    compare545 && c.bpc === 5 && c.block_size === 1 && c.fps === top
+      ? [c, { ...c, mixed: true }] : [c]);
+  const first = layouts.map(c =>
     c.block_size === 1 && c.fps === top ? { ...c, confirm: true } : c);
   return first.concat(first.filter(c => c.confirm).reverse());
 }

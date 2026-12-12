@@ -297,6 +297,7 @@
   const protocolSelect = document.getElementById("protocolSelect");
   const profileSelect = document.getElementById("profileSelect");
   const resolutionSelect = document.getElementById("resolutionSelect");
+  const rgb545 = document.getElementById("rgb545");
   const gpuRender = document.getElementById("gpuRender");
   const alignSegments = document.getElementById("alignSegments");
   const codecSelect = document.getElementById("codecSelect");
@@ -443,7 +444,7 @@
   function saveSettings() {
     if (state.tuning) return;
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      settingsVersion: 2, codec: codecSelect.value, aligned: alignSegments.checked, gpu: gpuRender.checked,
+      settingsVersion: 2, codec: codecSelect.value, aligned: alignSegments.checked, gpu: gpuRender.checked, rgb545: rgb545.checked,
       protocol: config.protocol, bpc: config.bpc,
       profileName: config.profileName, width: config.width, height: config.height,
       blockSize: config.blockSize, fpsMode: config.fpsMode, manualFps: config.manualFps,
@@ -484,6 +485,7 @@
       const isLegacySettings = Number(d.settingsVersion || 0) < 2;
       alignSegments.checked = d.aligned === true;
       gpuRender.checked = d.gpu === true;
+      rgb545.checked = d.rgb545 === true;
       if (["rs", "zones"].includes(d.codec)) codecSelect.value = d.codec;
       if (d.protocol) config.protocol = d.protocol;
       if (d.bpc && [1,2,3,4,5].includes(d.bpc)) config.bpc = d.bpc;
@@ -667,7 +669,7 @@
     const fps = getEffectiveFps();
     const kbps = getDisplayedThroughputKbps();
     statGrid.textContent = `${config.cols} × ${config.rows}`;
-    statFrame.textContent = fmtSize(config.payloadSize);
+    statFrame.textContent = fmtSize(use545() ? segPayloadSize() : config.payloadSize);
     statRate.textContent = kbps >= 1024 ? `${(kbps / 1024).toFixed(2)} MB/s` : `${Math.round(kbps)} KB/s`;
     let targetLabel = "";
     let targetValue = "";
@@ -689,7 +691,8 @@
   }
 
   function updateChips() {
-    gpuRender.parentElement.hidden = config.blockSize !== 1 || config.bpc < 4;
+    rgb545.parentElement.hidden = !supports545(config.bpc, config.blockSize);
+    gpuRender.parentElement.hidden = config.blockSize !== 1 || config.bpc < 4 || use545();
     alignSegments.parentElement.hidden = config.protocol !== "fountain" || segmentCodec() === "fountain";
     codecSelect.parentElement.hidden = config.protocol !== "fountain" || !supportsRS(config.bpc, config.blockSize);
     const fps = getEffectiveFps();
@@ -712,6 +715,7 @@
       codecSelect,
       alignSegments,
       gpuRender,
+      rgb545,
       fountainAutoStopInput,
       fpsModeSelect,
       manualFpsInput,
@@ -1050,12 +1054,50 @@
     0xff000000 | (BPC_LEVELS[5][rgb & 31] << 16) |
     (BPC_LEVELS[5][(rgb >> 5) & 31] << 8) | BPC_LEVELS[5][rgb >> 10]);
 
+  const mixedPixels = Uint32Array.from({ length: 16384 }, (_, rgb) =>
+    0xff000000 | (BPC_LEVELS[5][rgb & 31] << 16) |
+    (BPC_LEVELS[4][(rgb >> 5) & 15] << 8) | BPC_LEVELS[5][rgb >> 9]);
+
+  // Four RGB545 pixels fill seven bytes. The two reads overlap at byte 3.
+  function pack545(bytes) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    for (let i = 0, dst = 0; i < bytes.length; i += 7, dst += 4) {
+      const a = view.getUint32(i), b = view.getUint32(i + 3);
+      buf[dst]     = mixedPixels[a >>> 18];
+      buf[dst + 1] = mixedPixels[(a >>> 4) & 16383];
+      buf[dst + 2] = mixedPixels[(b >>> 14) & 16383];
+      buf[dst + 3] = mixedPixels[b & 16383];
+    }
+  }
+
+  function pack555(bytes) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    for (let i = 0, dst = 0; i < bytes.length; i += 15, dst += 8) {
+      const a = view.getUint32(i), b = view.getUint32(i + 4);
+      const c = view.getUint32(i + 8), d = view.getUint32(i + 11);
+      buf[dst]     = rgb555[a >>> 17];
+      buf[dst + 1] = rgb555[(a >>> 2) & 32767];
+      buf[dst + 2] = rgb555[((a & 3) << 13) | (b >>> 19)];
+      buf[dst + 3] = rgb555[(b >>> 4) & 32767];
+      buf[dst + 4] = rgb555[((b & 15) << 11) | (c >>> 21)];
+      buf[dst + 5] = rgb555[(c >>> 6) & 32767];
+      buf[dst + 6] = rgb555[(d >>> 15) & 32767];
+      buf[dst + 7] = rgb555[d & 32767];
+    }
+  }
+
   let gpuCanvas, renderDense;
   function showCpuCanvas() {
     if (gpuCanvas && gpuCanvas.style.display !== "none") gpuCanvas.style.display = "none";
   }
 
   function drawBytes(bytes, bpc) {
+    if (bpc === 5 && config.blockSize === 1 && bytes.length * 4 === config.rows * config.cols * 7) {
+      showCpuCanvas();
+      pack545(bytes);
+      ctx.putImageData(imageData, 0, 0);
+      return;
+    }
     if (gpuRender.checked && config.blockSize === 1 && (bpc === 4 || bpc === 5)) {
       try {
         if (!gpuCanvas) {
@@ -1072,19 +1114,7 @@
     }
     showCpuCanvas();
     if (bpc === 5 && config.blockSize === 1 && bytes.length % 15 === 0) {
-      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-      for (let i = 0, dst = 0; i < bytes.length; i += 15, dst += 8) {
-        const a = view.getUint32(i), b = view.getUint32(i + 4);
-        const c = view.getUint32(i + 8), d = view.getUint32(i + 11);
-        buf[dst]     = rgb555[a >>> 17];
-        buf[dst + 1] = rgb555[(a >>> 2) & 32767];
-        buf[dst + 2] = rgb555[((a & 3) << 13) | (b >>> 19)];
-        buf[dst + 3] = rgb555[(b >>> 4) & 32767];
-        buf[dst + 4] = rgb555[((b & 15) << 11) | (c >>> 21)];
-        buf[dst + 5] = rgb555[(c >>> 6) & 32767];
-        buf[dst + 6] = rgb555[(d >>> 15) & 32767];
-        buf[dst + 7] = rgb555[d & 32767];
-      }
+      pack555(bytes);
       ctx.putImageData(imageData, 0, 0);
       return;
     }
@@ -1281,6 +1311,19 @@
     return supportsRS(bpc, block) ? codecSelect.value : "fountain";
   }
 
+  function supports545(bpc, block) {
+    return config.protocol === "fountain" && bpc === 5 && block === 1 && segmentCodec(bpc, block) !== "fountain";
+  }
+
+  function use545(bpc = config.bpc, block = config.blockSize) {
+    return rgb545.checked && supports545(bpc, block);
+  }
+
+  // Preflight and unsegmented frames always keep the full negotiated bpc.
+  function segmentFrameSize(bpc = config.bpc, mixed = use545(bpc)) {
+    return mixed ? config.rows * config.cols * 7 / 4 : bytesPerFrameForBpc(bpc);
+  }
+
   function segmentLimit(payload) {
     const limit = runtimeOptions.segmentSizeLimit;
     if (!alignSegments.checked || segmentCodec() === "fountain") return limit;
@@ -1289,7 +1332,7 @@
   }
 
   function segPayloadSize(name = state.transfer?.header.name || "") {
-    return config.bytesPerFrame - (inlineEnabled() ? inlinePrefixSize(name, segmentCodec()) : SEG_DATA_HEADER_LEN);
+    return segmentFrameSize() - (inlineEnabled() ? inlinePrefixSize(name, segmentCodec()) : SEG_DATA_HEADER_LEN);
   }
 
   function isSegmentedLoaded() {
@@ -1332,8 +1375,8 @@
   function chunkSegment(index, wrapped, pass) {
     const payloadSize = segPayloadSize();
     const { K, chunks } = segmentChunks(wrapped, payloadSize);
-    const inline = inlineEnabled() ? inlineSegmentFrame(config.bytesPerFrame, state.transfer.header, index, K, undefined, segmentCodec()) : null;
-    const frame = inline ? inline.frame : new Uint8Array(config.bytesPerFrame);
+    const inline = inlineEnabled() ? inlineSegmentFrame(segmentFrameSize(), state.transfer.header, index, K, undefined, segmentCodec()) : null;
+    const frame = inline ? inline.frame : new Uint8Array(segmentFrameSize());
     const repair = !!inline && !state.segLinked && state.segQueue.length > 1;
     const { target, seed } = offlinePassPlan(K, segmentTarget(K), pass, repair, segmentCodec() !== "fountain");
     // The wrap length and SHA-256 exclude the unused tail. Fill it
@@ -1357,8 +1400,8 @@
 
   function segmentHeaderFrame() {
     const t = state.transfer;
-    if (!t.headerFrame || t.headerFrame.length !== config.bytesPerFrame) {
-      t.headerFrame = buildSegmentedHeaderFrame(config.bytesPerFrame, t.header);
+    if (!t.headerFrame || t.headerFrame.length !== segmentFrameSize()) {
+      t.headerFrame = buildSegmentedHeaderFrame(segmentFrameSize(), t.header);
       // The standalone v3 header CRC ends after the name. Unused pixels
       // (including the manual resume lead) need not be black.
       fillSegmentPadding(t.headerFrame, SEG_HEADER_FRAME_PRE_CRC + segmentsUtf8.encode(t.header.name).length + 4);
@@ -1421,7 +1464,7 @@
     if (frameWorker?.active) {
       const start = index * transfer.segmentSize;
       const end = Math.min(start + transfer.segmentSize, stream.totalSize);
-      const payloadSize = segPayloadSize(), frameSize = config.bytesPerFrame;
+      const payloadSize = segPayloadSize(), frameSize = segmentFrameSize();
       const K = Math.ceil((end - start + SEG_WRAP_PREFIX_LEN) / payloadSize);
       const { target, seed } = offlinePassPlan(K, segmentTarget(K), pass, true, segmentCodec() !== "fountain");
       const frames = await prepareBatch(frameWorker, stream, transfer.header, index, frameSize, target, seed);
@@ -1596,7 +1639,7 @@
         seg.frames[seg.sent] = null;
       } else {
         const seed = segmentCodec() === "fountain" ? segmentWireSeed(seg.K, seg.seed) : seg.seed;
-        frameBytes = seg.inline ? seg.inline.render(seg.chunks, seed) : buildSegmentedDataFrame(config.bytesPerFrame, {
+        frameBytes = seg.inline ? seg.inline.render(seg.chunks, seed) : buildSegmentedDataFrame(segmentFrameSize(), {
           transferId: t.id, segmentIndex: seg.index, segmentCount: t.segmentCount,
           segmentSize: t.segmentSize, seed, K: seg.K,
         }, buildSegmentedDroplet(seg.chunks, seed, seg.payload), seg.frame);
@@ -2466,6 +2509,7 @@
   codecSelect.addEventListener("change", applyConfig);
   alignSegments.addEventListener("change", applyConfig);
   gpuRender.addEventListener("change", saveSettings);
+  rgb545.addEventListener("change", applyConfig);
   blockSizeSelect.addEventListener("change", () => {
     config.blockSize = Number(blockSizeSelect.value);
     matchGridProfile();
@@ -2542,7 +2586,7 @@
       li.className = r.ok ? (!r.probe && key === bestKey ? "best" : "") : "fail";
       const name = document.createElement("span");
       const extra = Number.isInteger(r.redundancy_pct) ? ` · ${r.redundancy_pct}%` : "";
-      name.textContent = `${r.bpc} bpc · ${r.fps} fps${extra}` + (r.block_size ? ` · ${r.block_size} px` : "");
+      name.textContent = `${r.mixed ? "14-bit RGB" : r.bpc + " bpc"} · ${r.fps} fps${extra}` + (r.block_size ? ` · ${r.block_size} px` : "");
       const value = document.createElement("span");
       value.textContent = r.ok ? (r.probe ? "Probe · " : "") + fmtRate(r.kbps) : (r.skipped ? "skipped" : (r.reason || "failed"));
       li.append(name, value);
@@ -2581,11 +2625,13 @@
 
   function applySenderPcSettings(pc, overrides = {}) {
     const settings = { ...pc, ...overrides };
+    const previous = [codecSelect.value, alignSegments.checked, rgb545.checked];
     applyingSenderPc = true;
     try {
       if (settings.codec) codecSelect.value = settings.codec;
       if (typeof settings.align_segments === "boolean") alignSegments.checked = settings.align_segments;
       if (typeof settings.gpu === "boolean") gpuRender.checked = settings.gpu;
+      if (typeof settings.rgb545 === "boolean") rgb545.checked = settings.rgb545;
       if (PROFILES[settings.profile]) setControl(profileSelect, settings.profile);
       setControl(protocolSelect, settings.mode === "sequential" ? "sequential" : "fountain");
       setControl(bpcSelect, settings.bpc);
@@ -2597,6 +2643,9 @@
         setControl(manualFpsInput, settings.fps);
       } else {
         setControl(fpsModeSelect, "auto");
+      }
+      if (previous[0] !== codecSelect.value || previous[1] !== alignSegments.checked || previous[2] !== rgb545.checked) {
+        applyConfig();
       }
     } finally {
       applyingSenderPc = false;
@@ -2706,7 +2755,7 @@
     if (!pc || applyingSenderPc || state.tuning || state.running) return;
     window.clearTimeout(senderPcSaveTimer);
     const changes = {
-      codec: codecSelect.value, align_segments: alignSegments.checked, gpu: gpuRender.checked,
+      codec: codecSelect.value, align_segments: alignSegments.checked, gpu: gpuRender.checked, rgb545: rgb545.checked,
       mode: config.protocol, bpc: config.bpc, redundancy_pct: redundancyPercent(),
       fps: config.fpsMode === "manual" ? config.manualFps : null,
     };
@@ -2870,7 +2919,7 @@
   }
 
   function tuneKey(r) {
-    return `${r.profile || "balanced"}/${r.bpc}/${r.fps}/${r.redundancy_pct ?? ""}`;
+    return [r.profile || "balanced", r.bpc, r.fps, r.redundancy_pct ?? "", r.mixed ? 14 : ""].join("/");
   }
 
   function cancelTuning() {
@@ -2918,7 +2967,7 @@
     applySenderPcSettings(runtimeOptions.senderPc, { profile: candidate.profile, mode: "fountain", bpc, fps, redundancy_pct: extra });
     const payload = segPayloadSize("tuning.bin");
     const codec = segmentCodec();
-    if (codec !== "fountain") result.codec = codec;
+    if (codec !== "fountain") Object.assign(result, { codec, mixed: use545() });
     const plan = tuningPlan(payload, fps, seconds, extra, probe, inlineEnabled());
     const { stream, transfer, hash, size } = await makeTrialFile(payload, plan);
     const hex = transfer.hex;
@@ -2955,7 +3004,7 @@
 
   async function sendOfflineSweep(deadline) {
     config.detectedHz = await detectRefreshRate(24);
-    const candidates = offlineTrials(tuningCandidates());
+    const candidates = offlineTrials(tuningCandidates(), supports545(5, 1));
     const count = candidates.length;
     const originalBlock = config.blockSize;
     const controlBlock = ["hd1", "hd2", "hd4", "hd6"].includes(config.profileName) ? 8 : originalBlock;
@@ -3003,7 +3052,7 @@
         state.preflightFrames++;
       }
       let header, pace = 1;
-      for (const [index, { bpc, fps, profile, block_size: block, confirm }] of candidates.entries()) {
+      for (const [index, { bpc, fps, profile, block_size: block, confirm, mixed = false }] of candidates.entries()) {
         setSweepGrid(block);
         // Preserve time for every control marker and the final result.
         // On slower displays trim the next synthetic file, never its FPS
@@ -3011,7 +3060,7 @@
         const available = ((deadline - performance.now()) / 1000 - 3) / (count - index) - 1.1;
         if (available < 2.5) throw new Error("Display too slow. Try a lower profile.");
         const seconds = Math.min(19, 38 / count, available) * pace;
-        const frameSize = bytesPerFrameForBpc(bpc);
+        const frameSize = segmentFrameSize(bpc, mixed);
         const inline = inlineEnabled(bpc, block);
         const codec = segmentCodec(bpc, block);
         const payload = frameSize - (inline ? inlinePrefixSize("tuning.bin", codec) : SEG_DATA_HEADER_LEN);
@@ -3032,7 +3081,7 @@
           pending.push(read);
         }
         queuePart(0);
-        await marker(header, index, { bpc, fps, profile, hash, inline, confirm, codec, aligned });
+        await marker(header, index, { bpc, fps, profile, hash, inline, confirm, codec, aligned, mixed });
         setSweepGrid(block);
         const start = performance.now();
         for (let part = 0; part < plan.count; part++) {
@@ -3116,20 +3165,22 @@
   codeForm.addEventListener("submit", (event) => {
     event.preventDefault();
     if (state.tuning || state.running || runtimeOptions.senderPc) return;
-    const match = /^([12345])-(\d{1,3})-(\d{1,2})(?:-([12468])(?:-([rz])(a)?)?)?$/i.exec(codeInput.value.trim());
+    const match = /^([12345])-(\d{1,3})-(\d{1,2})(?:-([12468])(?:-([rz])(a)?(m)?)?)?$/i.exec(codeInput.value.trim());
     const block = Number(match?.[4] || 8);
     const useBalanced = match?.[4] || ["hd1", "hd2", "hd4", "hd6"].includes(config.profileName);
     const profile = block !== 8 ? `hd${block}` : (useBalanced ? "balanced" : config.profileName);
-    if (!match || +match[2] < 1 || +match[2] > topTuningFps(profile) || +match[3] < 15 || +match[3] > 65) {
+    if (!match || (match[7] && (match[1] !== "5" || block !== 1)) || +match[2] < 1 || +match[2] > topTuningFps(profile) || +match[3] < 15 || +match[3] > 65) {
       offlineStatus.textContent = "Check the code and display refresh rate.";
       return;
     }
-    alignSegments.checked = !!match[6];
-    codecSelect.value = ({ r: "rs", z: "zones" })[match[5]?.toLowerCase()] || "fountain";
-    applySenderPcSettings({ profile, mode: "fountain", bpc: +match[1], fps: +match[2], redundancy_pct: +match[3] });
+    applySenderPcSettings({
+      profile, mode: "fountain", bpc: +match[1], fps: +match[2], redundancy_pct: +match[3],
+      codec: ({ r: "rs", z: "zones" })[match[5]?.toLowerCase()] || "fountain",
+      align_segments: !!match[6], rgb545: !!match[7],
+    });
     saveSettings();
     codeDetails.open = false;
-    offlineStatus.textContent = `${+match[1]} bpc · ${+match[2]} fps · ${+match[3]}% · ${config.blockSize} px`;
+    offlineStatus.textContent = `${rgb545.checked ? "14-bit RGB" : +match[1] + " bpc"} · ${+match[2]} fps · ${+match[3]}% · ${config.blockSize} px`;
   });
 
   async function findBestSettings() {
@@ -3302,7 +3353,7 @@
     if (runtimeOptions.senderPc) findBestSettings();
     else findOfflineSettings();
   });
-  [bpcSelect, protocolSelect, profileSelect, resolutionSelect, blockSizeSelect, codecSelect, alignSegments, gpuRender,
+  [bpcSelect, protocolSelect, profileSelect, resolutionSelect, blockSizeSelect, codecSelect, alignSegments, gpuRender, rgb545,
     fpsModeSelect, manualFpsInput, fountainRedundancyInput]
     .forEach((el) => el.addEventListener("change", scheduleSenderPcSave));
 

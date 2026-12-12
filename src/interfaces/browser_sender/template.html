@@ -451,7 +451,7 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
       <details class="tune-details" id="tuningCodeDetails">
         <summary>Receiver code</summary>
         <form id="tuningCodeForm">
-          <input id="tuningCode" class="side-input" aria-label="Receiver code" placeholder="2-30-20" maxlength="13" required/>
+          <input id="tuningCode" class="side-input" aria-label="Receiver code" placeholder="2-30-20" maxlength="14" required/>
           <button type="submit" class="side-btn">Apply</button>
         </form>
       </details>
@@ -541,6 +541,10 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
       <div class="side-row">
         <label class="side-key" for="alignSegments">Align segments <span class="help-tip" tabindex="0">?<span class="help-bubble">Use whole frames per segment. Keep the same grid, encoding and alignment when resuming.</span></span></label>
         <input type="checkbox" id="alignSegments"/>
+      </div>
+      <div class="side-row">
+        <label class="side-key" for="rgb545">14-bit RGB <span class="help-tip" tabindex="0">?<span class="help-bubble">Use 5 red, 4 green and 5 blue bits per pixel. Select 5 bpc on Receive.</span></span></label>
+        <input type="checkbox" id="rgb545"/>
       </div>
       <div class="side-row">
         <label class="side-key" for="gpuRender">GPU rendering</label>
