@@ -140,6 +140,13 @@ settings. A 1920 × 1080 desktop upscaled to 4K and captured at 1080p can
 lose data. On a clean native 1080p60 link, `4-60-40-1` selects 4 bpc,
 60 fps, 40% redundancy and 1 px blocks.
 
+To compare 5 bpc with 4 bpc, select **5 bpc** on the Balanced sender
+before the sweep. The 1 px trials at 5 bpc replace the 3 bpc trials at
+4 px. The 4 bpc and 2 bpc alternatives remain available. On a 60 Hz
+display both 60 and 30 fps are tested. A result such as `5-30-50-1`
+uses 5 bpc at 30 fps, 50% redundancy and 1 px blocks. Check a full file
+on your own HDMI path before relying on a higher colour depth.
+
 Use the same grid on both ends when sending a file. After a manual Enter
 confirmation in native fullscreen, the sender keeps showing the pattern
 for five seconds so the browser notice can clear. A saved confirmation
@@ -154,14 +161,16 @@ uses one byte per chunk for this projection.
 
 The receiver takes the larger requirement from the replay and the measured
 segments, adds ten percentage points, rounds up to a multiple of five and
-sets a minimum of 15%. When a full segment has eleven chunks, the minimum
+sets a minimum of 15%. For nine chunks, 50% schedules nine source
+frames and five parity frames, enough to recover any three losses.
+When a full segment has eleven chunks, the minimum
 is 40%. This schedules eleven source frames and five parity frames,
 enough to recover any three missing frames from that group. For 44 chunks,
 25% schedules 44 source frames and eleven parity frames with the same
 three-frame guarantee. The sender can still use a lower manual value.
 A pass requiring more than 65% is rejected. Ranking uses estimated useful
 speed at the recommended redundancy. The measured speed includes the
-full 65% budget and any separate header frames. At 4 bpc or on the 1 and
+full 65% budget and any separate header frames. At 4 or 5 bpc or on the 1 and
 2 px grids each data frame carries its own transfer header.
 The default manual setting remains 50%. Trial data stays out of the
 output directory and history. On the 1 and 2 px grids the offline sweep

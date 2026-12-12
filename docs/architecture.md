@@ -121,7 +121,7 @@ accepted only when its SHA-256 matches.
   Its prefix takes 47 bytes plus the name. The CRC covers the entire frame
   except the CRC field. Every droplet can start a reception.
 
-At 4 bpc or on the 1 and 2 px grids, matched browser and receiver builds
+At 4 or 5 bpc or on the 1 and 2 px grids, matched browser and receiver builds
 use kind 3. Other grids retain a kind 2 header at each segment boundary
 and every 60 frames. Manual resume keeps its twelve header frames. The
 sender fills unused header space with a reproducible full-range pattern
@@ -134,6 +134,15 @@ frames respectively recover any three erasures. With 11 chunks, the
 first 20 frames recover any four losses and the first 21 recover any
 five. Short repair passes continue at the next position in the same
 permutation. A decoder still needs the actual seed carried by each frame.
+
+At 1080p and 5 bpc, each pixel carries 15 bits. The sender expands
+15 bytes into eight pixels on the 1 px grid. The receiver packs strided
+RGB samples directly, with quantization boundaries two intensity levels
+below the nominal midpoints to compensate for the measured capture bias.
+The frame CRC and segment SHA-256 checks still apply. A full segment
+takes nine chunks on this grid. Shortening the 11-chunk code to nine
+sources gives protection against any three losses in the first 14 frames,
+four in the first 18 and five in the first 19.
 
 For offline transfers of multiple segments on a 1 or 2 px grid, a browser
 worker reads the next segment from a Blob slice, hashes it and builds
@@ -213,9 +222,14 @@ final location: on Windows, deep folders need `LongPathsEnabled`.
   sends `max(4, ceil(K / 10))` fresh droplets per segment, capped at its
   full budget. No receiver feedback is required. The next full pass lets
   late receivers and evicted decoders start again with new equations.
-  The receiver keeps up to 8 unfinished segment decoders, least recently used
-  evicted first, so the passes add up (worst case about 8 x segment size of
-  memory). The user sets **Start at segment** from the receiver's "resume at
+  The receiver keeps up to eight unfinished decoders in memory. It can
+  temporarily store up to 64 more under `.partial` within a 2 GiB budget,
+  reserving the remaining transfer size plus 64 MiB of free space.
+  Solved chunks and residual equations have a CRC. Their indices and seen
+  seeds remain in memory. Incompatible, truncated or corrupt entries are
+  discarded and the next pass supplies fresh equations. Stopping capture
+  closes the temporary files. Only verified segments survive a restart.
+  The user sets **Start at segment** from the receiver's "resume at
   segment N". The receiver ignores segments it already has.
 - A folder chosen with the folder picker and the same folder dropped can give
   different transfer ids (empty folders are only seen on a drop), so a resume

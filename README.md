@@ -27,7 +27,7 @@
 
 **Fastest verified transfer during development on SentitoPC → Elgato 4K X → PCFIXE**
 
-[94.38 MiB/s (98.96 MB/s) for a 1 GiB file](#measured-file-transfers) at native 1080p60. Reception took 10.85 seconds, or 12.80 seconds from Start including calibration. A 10 GiB transfer reached **70.64 MiB/s** with 85% redundancy. At native 1080p30 a 1 GiB transfer reached **53.28 MiB/s**.
+[102.30 MiB/s (107.27 MB/s) for a 1 GiB file](#measured-file-transfers) at native 1080p60. Reception took 10.01 seconds, or 14.03 seconds from Start including calibration. A 10 GiB transfer reached **70.64 MiB/s** at 85% redundancy and a separate recovery test reached **71.58 MiB/s** at 40% with deliberate frame losses. At native 1080p30 a 1 GiB transfer reached **53.28 MiB/s**.
 
 The screenshots follow a 95 MiB example file. The receiver has saved the first of three segments and shows **Resume at segment 2** under **Partial transfers**.
 
@@ -133,8 +133,10 @@ Use **Fountain** for resumable transfers. HDMI carries the signal in one directi
 1. On **Receive**, find your file under **Partial transfers**. Read **Resume at segment N** and keep the partial transfer on disk.
 2. On the sender, select the same unchanged file or folder in the same way as before. If you dragged a folder, drag it again. Keep the same segment size and encoding settings.
 3. Enter **N** in **Start at segment** above the send button. In the example below, enter **2**. The sender's **Last sent** value records transmission only.
-4. Start reception, then click **Resume transmission**. After calibration, 12 extra header frames precede the selected segment. The sender repeats from N through the end until you stop it. At 4 bpc or on the 1 and 2 px grids, it alternates full passes and short bursts of fresh correction frames when several segments remain.
+4. Start reception, then click **Resume transmission**. After calibration, 12 extra header frames precede the selected segment. The sender repeats from N through the end until you stop it. At 4 or 5 bpc or on the 1 and 2 px grids, it alternates full passes and short bursts of fresh correction frames when several segments remain.
 5. Check completion on the receiver, then press **Esc** or **Space** on the sender. If an earlier segment is missing, use its number on the next pass.
+
+During reception the app keeps eight unfinished segments in memory. It can keep up to 64 more in temporary files, subject to a 2 GiB cap and available disk space. Keep the receiver running to combine those partial segments with later repair frames. After a restart, resume from the first missing segment as above.
 
 ![Sender with Start at segment set to 2 of 3 and Resume transmission ready](docs/images/sender.png)
 
@@ -203,7 +205,27 @@ The browser caps sending at the detected display refresh rate. Speed and Balance
 
 **SentitoPC → Elgato 4K X → PCFIXE** used standalone Chrome and segmented Fountain without receiver feedback. The sending PC generated the test files. The receiver reconstructed each file over HDMI and its SHA-256 was independently checked on disk. Useful rate divides the source file size by receiver time, including any repeats. Time from Start also includes preparation and calibration.
 
-#### 4 bpc at native 1920 × 1080
+#### Manual 4 and 5 bpc at native 1920 × 1080
+
+In **Send** or the standalone **sender.html**, set **Encoding**, **Redundancy (%)** and the grid. Under **Advanced**, choose a manual frame rate and block size if needed. Use the same grid and encoding on **Receive**. The frame rate is capped by the display. Manual defaults remain 2 bpc and 50% redundancy.
+
+All rows below use 1 px blocks. The 10 GiB source reads the same random 1 GiB file ten times. The 10 GiB destination is a single file verified on disk.
+
+| File | Encoding | HDMI output | Sender target | Redundancy | First pass | Receiver time | From Start | Useful rate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 GiB | 4 bpc | 60 Hz | 60 fps | 40% | 33/33 | 10.01 s | 14.03 s | **102.30 MiB/s** |
+| 1 GiB | 5 bpc | 60 Hz | 60 fps | 50% | 29/33 | 12.18 s | 16.30 s | 84.07 MiB/s |
+| 1 GiB | 5 bpc | 60 Hz | 30 fps | 50% | 33/33 | 16.41 s | 20.50 s | 62.40 MiB/s |
+| 1 GiB | 5 bpc | 30 Hz | 30 fps | 40% | 25/33 | 21.22 s | 23.20 s | 48.26 MiB/s |
+| 1 GiB | 5 bpc | 30 Hz | 30 fps | 50% | 31/33 | 19.25 s | 23.38 s | 53.19 MiB/s |
+| 1 GiB | 5 bpc | 30 Hz | 30 fps | 60% | 31/33 | 22.53 s | 24.58 s | 45.45 MiB/s |
+| 10 GiB | 5 bpc | 60 Hz | 60 fps | 50% | 267/321 | 219.59 s | 223.88 s | 46.63 MiB/s |
+
+At native 30 Hz, the best 5 bpc result was within 0.1 MiB/s of the previous 4 bpc result. At 60 Hz, **4 bpc** remains the better starting point on this setup. At 5 bpc, the 10 GiB run still needed five segments after the short repair pass. The next full pass recovered them. At 6 bpc, even after per-channel calibration, three 1 px test patterns produced 55,288 incorrect channel values out of 18,662,400. The sender offers up to 5 bpc.
+
+**Recovery test with deliberate losses.** In a separate 10 GiB transfer at 4 bpc, 60 fps and 40% redundancy, the test harness discarded selected frames in 20 segments. The first pass delivered 301 of 321 segments. One short repair pass recovered all 20, including 13 restored from temporary files. The file passed SHA-256 verification in 143.06 seconds of reception (71.58 MiB/s).
+
+#### Earlier 4 bpc runs at native 1920 × 1080
 
 At 4 bpc, each data frame carries transfer metadata. This removes the separate, mostly black header frames during transmission. Use matching sender and receiver builds. The standalone sender and the hosted page can prepare the next frames in background workers while Canvas displays the current segment.
 
@@ -218,7 +240,7 @@ At 4 bpc, each data frame carries transfer metadata. This removes the separate, 
 
 At 40%, the fastest 1 GiB run completed in one pass. The repeat needed a short repair pass. The 10 GiB tests used a virtual file with ten copies of the same random 1 GiB source. All 10 GiB went over HDMI and the receiver wrote a single file to disk. These runs used successive development builds. The 85% run included the extra parity equations for 11-chunk segments.
 
-At 40%, the first pass recovered 301 of 321 segments. The remaining 20 exceeded the eight unfinished segments the receiver keeps in memory, so a second full pass was needed. With **85%** entered manually under **Redundancy (%)**, all 321 segments arrived on the first pass. Try this setting on long transfers if your link regularly drops groups of frames. The offline sweep tests up to 65%. The manual default stays at 50%.
+Before the temporary cache was introduced, the first pass at 40% recovered 301 of 321 segments. The remaining 20 exceeded the eight unfinished segments kept in memory, so a second full pass was needed. With **85%** entered manually under **Redundancy (%)**, all 321 segments arrived on the first pass. Try this setting on long transfers if your link regularly drops groups of frames. The offline sweep tests up to 65%. The manual default stays at 50%.
 
 #### Earlier 4 bpc runs with inline headers
 
@@ -274,6 +296,8 @@ At 1080p and 30 Hz the standard Balanced sweep compares 4, 6 and 8 px blocks at 
 
 For the high-density sweep, choose **4 bpc** on the Balanced sender before starting **Find best settings**. It tests 1, 2 and 4 px at 4 bpc alongside fallbacks. On SentitoPC the offline sweep took 46.2 seconds and selected `4-60-40-1`. Its estimate is separate from the verified file transfers above.
 
+Choose **5 bpc** before starting the sweep to compare 5 and 4 bpc at 1 px. The nine 60 Hz trials on SentitoPC took 40.55 seconds and selected `5-60-50-1`. That short test favoured 5 bpc, while the longer file transfers favoured 4 bpc. Keep your preferred settings by choosing them manually after a sweep.
+
 In **Send** or **sender.html**, select **Fountain** and set **Redundancy (%)** below **Mode**. The default of **50%** schedules about 150 data frames per 100 source chunks in each full offline pass. The sender remembers the setting in that browser. **Estimated rate** accounts for the extra frames and the header format. Only the receiver can confirm successful reconstruction.
 
 At 1080p, 8 px, 30 fps and 2 bpc, full 32 MiB segments take about 70 seconds at 50%, 66 seconds at 40% and 63 seconds at 35%. These are first-pass estimates. Start at 50% and reduce in steps of five percentage points. Check several large transfers with different files for missing segments and verify the output hashes. Leave a margin above the lowest reliable setting. A second pass can cost more time than a lower percentage saves.
@@ -310,7 +334,7 @@ Video encoding and fountain codes are not encryption. Encrypt the file before se
 
 ### What throughput should I expect?
 
-The [measured transfers](#measured-file-transfers) range from 1.77 MiB/s on the 8 px grid at 3 bpc to 94.38 MiB/s on the 1 px grid at 4 bpc for a 1 GiB file. Your capture card, resolution, refresh rate and error rate determine which settings work.
+The [measured transfers](#measured-file-transfers) range from 1.77 MiB/s on the 8 px grid at 3 bpc to 102.30 MiB/s on the 1 px grid at 4 bpc for a 1 GiB file. Your capture card, resolution, refresh rate and error rate determine which settings work.
 
 ### Why is the preview black, or why does decoding fail?
 
