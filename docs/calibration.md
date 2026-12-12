@@ -155,16 +155,24 @@ If a strip has a single flipped bit, the receiver locates it with the CRC
 and checks the corrected strip. It discards strips that still fail.
 Only complete images count towards the confirmation margin.
 The segment and file SHA-256 checks still apply. A short repair
-pass sends one fresh row per segment before the next full pass.
+pass sends one fresh row per segment before the next full pass. With
+interleaving enabled, that short pass sends two fresh rows per segment.
+Select 2, 4 or 8 segments under **Advanced → Interleaving** to stagger
+data and parity. With nine source rows the sender first displays eight
+per segment, then returns to each segment for the last row and parity.
+Small segments and short repair passes alternate frame by frame.
 
 Codes such as `5-30-20-1-z` carry the selected codec over HDMI.
 Use `r` for ordinary Reed-Solomon and `z` for 16 zones. An optional
-`a` aligns full segments to the frame payload. A final `m` selects
+`a` aligns full segments to the frame payload. An optional `m` selects
 **14-bit RGB**. For example, `5-60-25-1-zm` uses 5 red, 4 green and
 5 blue bits, 60 fps, 25% redundancy and 16 zones. This option requires
 5 bpc, 1 px and Reed-Solomon. Keep Receive on 5 bpc. The receiver
 detects the layout from each segmented frame. RGB545 uses the CPU and
-preserves the GPU preference for other modes. A code without a suffix
+preserves the GPU preference for other modes. A final `i2`, `i4` or `i8`
+sets the interleaving depth. For example, `5-60-40-1-zai2` selects
+aligned segments, 16 zones and two-way interleaving. The sender also
+accepts older codes, which turn off interleaving. A code without a suffix
 uses the original Fountain format.
 
 For resume, keep the same grid, bit layout, alignment and codec.
@@ -173,8 +181,12 @@ Changing the frame payload can change segment boundaries.
 The offline sender repeats each full-rate 1 px setting at the end of
 the sweep, in reverse order. At 60 Hz this gives 10 trials with 4 bpc
 or 11 with 5 bpc enabled. Selecting 5 bpc and Reed-Solomon adds two
-14-bit trials at the highest frame rate, for up to 13 trials. Each
-pixel layout must pass its own confirmation. Update both PCs first.
+14-bit trials at the highest frame rate. With alignment off, the sender
+also tries aligned segments in pairs, for up to 15 trials. A paired
+trial interleaves its first two segments and keeps the third separate
+so the receiver sees both parity tails. If the trial budget fits only
+two segments it tests alignment alone. Each combination must pass its
+own confirmation. Update both PCs first.
 Each repeat sends a new file of up to three 32 MiB segments.
 The receiver drops a setting if either pass is missing, fails verification
 or lacks margin. It applies the larger redundancy requirement to both
@@ -210,7 +222,8 @@ The receiver takes the larger requirement from the replay and the measured
 segments, adds ten percentage points, rounds up to a multiple of five and
 sets a minimum based on the code. Reed-Solomon uses 35% for nine chunks,
 35% for ten RGB545 chunks above 30 fps, 30% for eleven chunks and 25%
-otherwise. A confirmed 1 px, 5 bpc sweep at up
+otherwise. Above 30 fps, aligned segments with eight, nine or ten chunks
+keep at least four parity rows. A confirmed 1 px, 5 bpc sweep at up
 to 30 Hz can go down to 20% for unaligned 16-zone segments with nine
 or ten chunks. This includes RGB545. A 30 fps fallback in a 60 Hz
 sweep does not qualify. At 25% redundancy or below, each replayed

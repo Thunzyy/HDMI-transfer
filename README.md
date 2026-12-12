@@ -132,9 +132,11 @@ Use **Fountain** for resumable transfers. HDMI carries the signal in one directi
 
 1. On **Receive**, find your file under **Partial transfers**. Read **Resume at segment N** and keep the partial transfer on disk.
 2. On the sender, select the same unchanged file or folder in the same way as before. If you dragged a folder, drag it again. Keep the same segment size and encoding settings.
-3. Enter **N** in **Start at segment** above the send button. In the example below, enter **2**. The sender's **Last sent** value records transmission only.
+3. Enter **N** in **Start at segment or repair code** above the send button. In the example below, enter **2**. The sender's **Last sent** value records transmission only.
 4. Start reception, then click **Resume transmission**. After calibration, 12 extra header frames precede the selected segment. The sender repeats from N through the end until you stop it. At 4 or 5 bpc or on the 1 and 2 px grids, it alternates full passes and short bursts of fresh correction frames when several segments remain.
 5. Check completion on the receiver, then press **Esc** or **Space** on the sender. If an earlier segment is missing, use its number on the next pass.
+
+If the receiver saved later segments after a gap, it can also show a **Repair code** on Receive and under Partial transfers. For example, `Rabc123:2,5-7` requests only segments 2, 5, 6 and 7. Enter the complete code on the sender and click **Repair transfer**. The first six hexadecimal digits help catch a mismatched selection. Use the same files and settings. If the holes are too numerous for a short code, resume at the first missing segment as usual.
 
 During reception the app keeps eight unfinished segments in memory. It can keep up to 64 more in temporary files, subject to a 2 GiB cap and available disk space. Keep the receiver running to combine those partial segments with later repair frames. After a restart, resume from the first missing segment as above.
 
@@ -144,6 +146,7 @@ During reception the app keeps eight unfinished segments in memory. It can keep 
 | --- | --- |
 | Start from the beginning | Enter **1** and click **Start transmission**. The receiver keeps verified segments. |
 | Resume offline | Enter the first missing segment shown on the receiver. Numbering starts at **1**. |
+| Retry only gaps | Enter the receiver's `R…` code in the same field. The sender repeats only the listed segments. |
 | Reduce the amount to repeat after an interruption | Before the first transfer, open `sender.html?segmentSize=1048576` for 1 MiB segments. Keep that value on resume. |
 | Debug automatic feedback on one machine | Open `/sender?receiverApi=1` on the receiver server. The sender can ask for missing segments over HTTP. |
 
@@ -210,6 +213,16 @@ The browser caps sending at the detected display refresh rate. Speed and Balance
 In **Send** or the standalone **sender.html**, set **Encoding**, **Redundancy (%)** and the grid. Under **Advanced**, choose a manual frame rate and block size if needed. Use the same grid and encoding on **Receive**. The frame rate is capped by the display. Manual defaults remain 2 bpc and 50% redundancy.
 
 All rows below use 1 px blocks. The 10 GiB source reads the same random 1 GiB file ten times. The 10 GiB destination is a single file verified on disk.
+
+#### Recovery and disk performance
+
+**Advanced → Interleaving** lets an offline Reed-Solomon sender alternate between 2, 4 or 8 segments. The default is **Off**. Larger groups need more memory. They can spread short bursts of missing frames, but prolonged or periodic losses can still affect several segments. The sender uses two fresh parity rows per segment on short interleaved repair passes.
+
+For a single file of at least 64 MiB with a one-segment manifest, the receiver reads back the contiguous data already committed to disk and updates SHA-256 during capture. It stops at gaps, discards the in-memory digest on restart and verifies any remaining bytes before publishing the file. Folders retain the final ordered readback.
+
+The receiver sizes its queue of decoded frames from available memory when capture starts. To set the payload budget manually, set `HDMI_TRANSFER_QUEUE_MIB` to a whole number from 32 to 1024 before launching the receiver. This controls the frame queue only.
+
+The hardware measurements below predate interleaving and incremental file verification. A separate local 10 GiB storage test on PCFIXE measured 5.7 ms to finalize after incremental verification and 8.20 s for an independent SHA-256 readback. The incremental reads took place during writes. These timings do not measure end-to-end HDMI throughput.
 
 #### Reed-Solomon over HDMI · 12 December 2026
 
@@ -357,7 +370,7 @@ The 60 fps rows used a saved calibration. The 30 fps rows included manual confir
 
 At 1080p and 30 Hz the standard Balanced sweep compares 4, 6 and 8 px blocks at both 3 and 2 bpc. The receiver verifies consecutive segments and the file SHA-256 before recommending a setting. For example, `3-30-15-4` selects 3 bpc, 30 fps, 15% redundancy and the 4 px grid. Use the same grid on both ends. **Balanced** still uses 8 px blocks. You can select 1 bpc manually.
 
-Choose **4 bpc** on the Balanced sender to test 1, 2 and 4 px alongside fallbacks. Choose **5 bpc** to compare 5 and 4 bpc at 1 px. Update both PCs before running a dense sweep. The sender now repeats the fastest 1 px trials at the end with fresh data, for up to 11 trials at 60 Hz with Fountain or 13 with Reed-Solomon. The extra pair tests 14-bit RGB. Both passes must verify. The receiver [replays one additional lost frame](docs/calibration.md#find-best-settings-tuning) at each observed position and increases redundancy if needed. It ranks the slower estimate of each pair using the fraction of frames received.
+Choose **4 bpc** on the Balanced sender to test 1, 2 and 4 px alongside fallbacks. Choose **5 bpc** to compare 5 and 4 bpc at 1 px. Update both PCs before running a dense sweep. The sender now repeats the fastest 1 px trials at the end with fresh data, for up to 11 trials at 60 Hz with Fountain or 15 with Reed-Solomon. The extra pairs test 14-bit RGB and aligned segments interleaved in groups of two. Both passes must verify. The receiver [replays one additional lost frame](docs/calibration.md#find-best-settings-tuning) at each observed position and increases redundancy if needed. It ranks the slower estimate of each pair using the fraction of frames received.
 
 For a dense Reed-Solomon sweep, select 5 bpc, choose 1 px under **Advanced**, and set **Error correction** before clicking **Find best settings**. The receiver reads the selected code from the HDMI signal. On SentitoPC an initial 41.32-second sweep selected `5-60-25-1-zm`. After two [10 GiB file tests](#measured-file-transfers) needed another full pass, we raised the 60 Hz RGB545 minimum to 35% for ten source frames. A new 41.30-second sweep selected `5-60-35-1-zm`, which delivered 121.44 MiB/s on 10 GiB. At 30 Hz, a confirmed 16-zone setup can use 20% if both passes have two spare intact frames per replayed segment. You can still set colour depth, frame rate, block size, error correction and redundancy manually in the app or **sender.html**.
 
