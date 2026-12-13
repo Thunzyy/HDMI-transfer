@@ -55,9 +55,9 @@ API requests stop the sender with an error, without sending the file.
 
 ## Subsequent transfers
 
-With a sender PC selected and a geometry already saved for it, the receiver
-starts on that geometry at once: no calibration pattern, the sender's first
-frames are data. Each data frame still carries its own CRC and the file its
+With a sender PC selected in Fountain mode and a geometry already saved for it,
+the receiver starts on that geometry at once. A connected sender can send data
+immediately. Each data frame still carries its own CRC and the file its
 SHA-256, so a stale geometry costs time, never a wrong file. If a picture keeps
 arriving but nothing decodes for 20 seconds, the receiver goes back to waiting
 for the calibration pattern, and a connected sender shows it, then resumes.
@@ -73,7 +73,8 @@ geometry search runs only if those parameters fail.
 The offline sender remembers the setup that the user confirmed. With the same
 profile, encoding, monitor position and displayed dimensions, it emits a short
 one-second verification pattern before continuing automatically. The receiver
-still verifies the pattern; the sender cannot observe its result over a
+can skip this pattern when it already has a matching calibration. The sender
+cannot observe the result over a
 one-way HDMI connection. If the receiver remains in calibration, stop sending
 and recalibrate both sides. No offline completion message proves successful
 reception: use the receiver's SHA-256 result.
@@ -166,7 +167,17 @@ reflects the extra parity sent during the sweep. Check the estimate by
 timing the payload of a real transfer with the chosen code.
 
 Choose a code in **Receive** or the connected sender to apply it immediately.
-On the Sender PC page you can edit the selection before clicking **Save**.
+In **Settings → Sender PCs**, open the PC and click **Apply** next to a
+ranked configuration or a successful result in **Best settings**. This saves
+the transfer settings for that PC immediately. **Applied** marks the saved
+configuration. **Best** marks the winner of the last measurement.
+
+To prepare an offline transfer, enter the same code on the sender first.
+Click **Calibrate** in **Best settings**, then **Calibrate** on the sender.
+When the PC page reports **Calibrated**, press Enter on the sender. Select
+that PC in **Receive** for the next transfer. With the same capture card,
+signal, grid and encoding, Fountain reuses the saved geometry.
+
 For a standalone sender, enter each code once under **Receiver code**.
 The sender remembers the five most recently used codes in that browser.
 Select the same code on both PCs before starting a transfer.

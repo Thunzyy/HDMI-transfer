@@ -142,6 +142,61 @@ def test_sender_codes_cover_every_verified_trial_in_measurement_order(browser, s
     assert codes == ["5-60-40-1-zai2", "5-60-40-1-zm", "5-60-40-1-ri4g16",
                      "4-60-40-2-z", "4-60-40-4", "2-30-15", "—", "—", "—", "—"]
     assert js(browser, "document.querySelector('#tuneTable .best .trial-code').textContent") == codes[0]
+    assert len(browser.find_elements(By.CSS_SELECTOR, "#tuneTable button")) == 6
+    path = f"/api/sender-profiles/{pc['id']}"
+    browser.find_element(By.CSS_SELECTOR, "button[aria-label='Apply 2-30-15']").click()
+    wait = WebDriverWait(browser, 8)
+    wait.until(lambda d: "Applied 2-30-15" in d.find_element(By.ID, "calibrationStatus").text)
+    saved = api(server, "GET", path)[1]
+    assert (saved["profile"], saved["bpc"], saved["fps"], saved["redundancy_pct"]) == ("balanced", 2, 30, 15)
+    assert saved["presets"] == pc["presets"] and saved["tuning_json"] == rows
+    assert saved["device_name"] == pc["device_name"]
+    browser.refresh()
+    wait.until(loaded)
+    assert js(browser, "document.querySelector('#tuneTable .current').parentNode.cells[3].textContent") == "2-30-15"
+    from selenium.webdriver.support.ui import Select
+    Select(browser.find_element(By.ID, "pcPreset")).select_by_value("0")
+    browser.find_element(By.ID, "applyPreset").click()
+    wait.until(lambda d: "Applied 5-60-40-1-zai2" in d.find_element(By.ID, "calibrationStatus").text)
+    saved = api(server, "GET", path)[1]
+    assert all(saved[k] == v for k, v in pc["presets"][0]["settings"].items())
+
+
+def test_settings_calibrates_this_profile_and_handles_stop_and_completion(browser, server):
+    pc = new_pc(server)
+    wait = open_page(browser, server, pc["id"])
+    wait.until(loaded)
+    browser.execute_script("""
+        const real = window.fetch;
+        window.calls = [];
+        window.fetch = (url, opts) => {
+          if (!['/api/receive/start', '/api/receive/stop'].includes(url)) return real(url, opts);
+          const body = JSON.parse(opts.body);
+          window.calls.push(body);
+          window.__status = {active:url.endsWith('start'), sender_profile_id:arguments[0],
+                             calibrate_only:true, state:'waiting'};
+          return Promise.resolve(new Response('{}'));
+        };
+    """, pc["id"])
+    button = browser.find_element(By.ID, "pcCalibrate")
+    wait.until(lambda d: button.is_enabled())
+    button.click()
+    wait.until(lambda d: button.text == "Stop calibration")
+    assert js(browser, "calls[0]") == {
+        "profile_id": pc["id"], "only_if_idle": True, "calibrate_only": True,
+        "force_recalibration": True, "preflight": True,
+    }
+    assert not browser.find_element(By.ID, "pcSave").is_enabled()
+    button.click()
+    wait.until(lambda d: button.text == "Calibrate" and button.is_enabled())
+    assert js(browser, "calls[1]") == {"calibration_profile_id": pc["id"]}
+    button.click()
+    wait.until(lambda d: button.text == "Stop calibration")
+    browser.execute_script("""
+        Object.assign(window.__status, {active:false, state:'calibrated', transfer_bpc:2, calibration_state:'saved'});
+    """)
+    wait.until(lambda d: "Calibrated at 2 bpc" in d.find_element(By.ID, "calibrationStatus").text)
+    assert button.is_enabled() and button.text == "Calibrate"
 
 
 def test_untuned_pc_has_no_table(browser, server):

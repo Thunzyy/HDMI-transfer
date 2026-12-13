@@ -9,7 +9,8 @@ def _rate(value):
     return type(value) in (float, int) and 0 < value < 1e12
 
 
-def _preset(row):
+def trial_preset(row):
+    """Return the complete settings of a verified trial, even outside the top five."""
     if (
         not isinstance(row, dict)
         or row.get("ok") is not True
@@ -93,7 +94,7 @@ def top_presets(previous, results):
             results = json.loads(results)
         except ValueError:
             return previous
-    candidates = [_preset(row) for row in results] if isinstance(results, list) else []
+    candidates = [trial_preset(row) for row in results] if isinstance(results, list) else []
     ranked = sorted(
         [p for p in candidates if p] + previous, key=lambda p: p["score"], reverse=True
     )

@@ -110,6 +110,20 @@ class AliveWorker:
         self.paused_when_stopped = self.app._auto_receive.status()["paused"]
 
 
+def test_settings_calibration_cannot_replace_or_stop_unrelated_work(client):
+    app = client.application
+    worker = app._receiver_worker = AliveWorker(app)
+    start = client.post("/api/receive/start", json={"only_if_idle": True, "calibrate_only": True})
+    assert start.status_code == 409
+    worker.get_runtime_state = lambda: {"calibrate_only": False, "sender_profile_id": 1}
+    assert client.post("/api/receive/stop", json={"calibration_profile_id": 1}).status_code == 409
+    worker.get_runtime_state = lambda: {"calibrate_only": True, "sender_profile_id": 2}
+    assert client.post("/api/receive/stop", json={"calibration_profile_id": 1}).status_code == 409
+    assert worker.paused_when_stopped is None
+    assert client.post("/api/receive/stop", json={"calibration_profile_id": 2}).status_code == 200
+    assert worker.paused_when_stopped is False
+
+
 def test_stop_pauses_auto_receive_before_stopping(client):
     app = client.application
     app._profile_store.set_auto_receive(True)

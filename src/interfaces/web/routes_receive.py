@@ -310,6 +310,9 @@ def register_receive_routes(app: Flask) -> None:
             for key in ("profile", "mode", "bpc"):
                 settings.setdefault(key, sender_profile[key])
         with app._receiver_control_lock:
+            worker = app._receiver_worker
+            if data.get("only_if_idle") and worker is not None and worker.is_alive():
+                return jsonify({"error": "Receiver busy. Stop reception before calibrating."}), 409
             try:
                 start_receiver_worker(
                     app, settings,
@@ -338,6 +341,17 @@ def register_receive_routes(app: Flask) -> None:
 
     @app.route("/api/receive/stop", methods=["POST"])
     def api_receive_stop():
+        # A late Stop from Settings must never cancel a transfer or another PC.
+        data = request.get_json(silent=True) or {}
+        if "calibration_profile_id" in data:
+            with app._receiver_control_lock:
+                worker = app._receiver_worker
+                state = worker.get_runtime_state() if worker and worker.is_alive() else {}
+                if (not state.get("calibrate_only")
+                        or state.get("sender_profile_id") != data["calibration_profile_id"]):
+                    return jsonify({"error": "Calibration is no longer running for this PC."}), 409
+                worker.stop(reason="user")
+            return jsonify({"status": "stopped"})
         # Pause first, outside the control lock: auto receive must not re-arm in between.
         worker = app._receiver_worker
         if worker is not None and worker.is_alive() and app._profile_store.get_auto_receive():

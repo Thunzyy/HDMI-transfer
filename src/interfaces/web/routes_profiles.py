@@ -6,6 +6,7 @@ from flask import Flask, jsonify, request
 
 from hdmi_transfer.adapters.calibration_store import CalibrationStore
 from hdmi_transfer.adapters.profile_store import ProfileError
+from hdmi_transfer.adapters.transfer_presets import trial_preset
 
 
 def register_profile_routes(app: Flask) -> None:
@@ -17,6 +18,12 @@ def register_profile_routes(app: Flask) -> None:
     def _body() -> dict:
         data = request.get_json(silent=True)
         return data if isinstance(data, dict) else {}
+
+    def _detail(profile: dict):
+        rows = profile.get("tuning_json")
+        # Preserve row indices, including failures, without changing stored measurements.
+        trials = [trial_preset(row) for row in rows] if isinstance(rows, list) else []
+        return jsonify({**profile, "trial_presets": trials})
 
     def _activate(profile_id: int | None):
         try:
@@ -41,7 +48,7 @@ def register_profile_routes(app: Flask) -> None:
         if profile is None:
             return _error("Unknown sender PC", 404)
         if request.method == "GET":
-            return jsonify(profile)
+            return _detail(profile)
         if request.method == "DELETE":
             store.delete(profile_id)
             CalibrationStore().delete_profile(profile_id)
@@ -53,7 +60,7 @@ def register_profile_routes(app: Flask) -> None:
             return _error(str(exc), 400)
         if store.get_active_id() == profile_id:
             app._auto_receive.on_profile_changed()
-        return jsonify(updated)
+        return _detail(updated)
 
     @app.route("/api/sender-profiles/<int:profile_id>/activate", methods=["POST"])
     def api_sender_profile_activate(profile_id: int):

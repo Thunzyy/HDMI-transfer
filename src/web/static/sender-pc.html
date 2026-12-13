@@ -43,16 +43,22 @@
 .tune-table{width:100%;border-collapse:collapse;margin-top:14px;font-size:13px;font-variant-numeric:tabular-nums}
 .tune-table th{text-align:left;font-size:12px;font-weight:500;color:var(--fg-lighter);padding:0 0 8px}
 .tune-table td{padding:8px 0;border-top:1px solid var(--border-muted);color:var(--fg-light)}
-.tune-table th:last-child,.tune-table td:last-child{text-align:right}
+.tune-table :is(th,td):nth-last-child(-n+2){text-align:right}
+.tune-table .ui-btn{height:26px;padding:0 9px;font-size:12px}
+.tune-table .current{color:var(--green);font-size:12px}
+.preset-actions{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.preset-actions select{flex:1;min-width:0}
+.calibration-actions{display:flex;align-items:center;gap:12px;margin-top:12px}
+#calibrationStatus{overflow-wrap:anywhere}
 .tune-table tr.best td{color:var(--fg);font-weight:600}
 .tune-table tr.best .ui-badge{margin-left:8px;vertical-align:1px}
-.tune-table tr.fail td:last-child{color:var(--fg-lighter)}
+.tune-table tr.fail td:nth-child(5){color:var(--fg-lighter)}
 .tune-table .trial-code{font-family:var(--font-mono);font-size:12px;white-space:nowrap;user-select:all}
 .tune-table :is(th,td):not(:last-child){padding-right:8px}
-@container (max-width:620px) {
-  .tune-table tr{display:grid;grid-template-columns:1.5fr 1fr 1fr;align-items:baseline}
-  .tune-table :is(th,td):nth-child(4){grid-column:1 / 3}
-  .tune-table :is(th,td):last-child{grid-column:3}
+@container (max-width:660px) {
+  .tune-table tr{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) auto;align-items:center}
+  .tune-table :is(th,td):nth-child(3){text-align:right;padding-right:0}
+  .tune-table .trial-code{white-space:normal;overflow-wrap:anywhere}
   .tune-table td:nth-child(n+4){border:none;padding-top:0}
   .tune-table td:nth-child(-n+3){padding-bottom:4px}
 }
@@ -201,14 +207,24 @@
           <section class="setting-group" aria-labelledby="bestTitle">
             <h2 class="setting-group-title" id="bestTitle"><svg class="group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>Best settings</h2>
             <div class="card-body" id="bestBody">
-              <div class="field" id="pcPresets" hidden><label for="pcPreset">Top settings · measured rate</label><select class="ui-field" id="pcPreset"></select></div>
+              <div class="field" id="pcPresets" hidden>
+                <label for="pcPreset">Top settings · measured rate</label>
+                <div class="preset-actions">
+                  <select class="ui-field" id="pcPreset"></select>
+                  <button type="button" class="ui-btn" id="applyPreset" disabled>Apply</button>
+                </div>
+              </div>
               <div class="best-rate" id="bestRate" hidden></div>
               <p class="best-meta" id="bestMeta"></p>
               <table class="tune-table" id="tuneTable" hidden>
                 <caption class="sr-only">Last measurement</caption>
-                <thead><tr><th scope="col">Encoding</th><th scope="col">Frame rate</th><th scope="col">Redundancy</th><th scope="col">Sender code</th><th scope="col">Result</th></tr></thead>
+                <thead><tr><th scope="col">Encoding</th><th scope="col">Frame rate</th><th scope="col">Redundancy</th><th scope="col">Sender code</th><th scope="col">Result</th><th scope="col"><span class="sr-only">Apply to profile</span></th></tr></thead>
                 <tbody></tbody>
               </table>
+              <div class="calibration-actions">
+                <p id="calibrationStatus" class="form-status" role="status" aria-live="polite"></p>
+                <button type="button" class="ui-btn" id="pcCalibrate" disabled>Calibrate</button>
+              </div>
             </div>
           </section>
 
@@ -253,6 +269,11 @@
   const POLL_MS = 1500;
   let pc = null;
   let devices = [];
+  let receiver = null;
+  let pending = false;
+  let calibrationRequested = false;
+  let revision = 0;
+  let savedForm = "";
 
   const fmtRate = (kbps) => !(kbps > 0) ? "--" : kbps >= 1024 ? (kbps / 1024).toFixed(2) + " MB/s" : Math.round(kbps) + " KB/s";
   const fmtDate = (seconds) => new Date(seconds * 1000).toLocaleDateString(undefined, {day: "numeric", month: "short", year: "numeric"});
@@ -272,6 +293,32 @@
   function setStatus(text, tone) {
     status.textContent = text;
     status.className = "form-status" + (tone ? " " + tone : "");
+  }
+
+  function showAction(text, tone = "") {
+    const label = $("calibrationStatus");
+    label.textContent = text;
+    label.className = "form-status " + tone;
+  }
+
+  function isCurrent(preset) {
+    return preset && Object.entries(preset.settings).every(([key, value]) => pc[key] === value);
+  }
+
+  function ownCalibration(rx) {
+    return rx?.active && rx.calibrate_only && Number(rx.sender_profile_id) === id;
+  }
+
+  function updateActions() {
+    const locked = pending || !!receiver?.active || calibrationRequested;
+    const preset = pc.presets?.[$("pcPreset").value];
+    $("applyPreset").disabled = locked || !preset || isCurrent(preset);
+    for (const button of $("tuneTable").querySelectorAll("button")) button.disabled = locked;
+    $("pcCalibrate").textContent = ownCalibration(receiver) ? "Stop calibration" : "Calibrate";
+    $("pcCalibrate").disabled = pending || !receiver || (locked && !ownCalibration(receiver));
+    $("pcSave").disabled = pending || calibrationRequested || ownCalibration(receiver);
+    $("deleteBtn").disabled = $("pcSave").disabled;
+    $("pcPreset").disabled = locked;
   }
 
   function fillDevices() {
@@ -308,6 +355,7 @@
       pcMixed: +!!settings.rgb545, pcGpu: +!!settings.gpu, pcAligned: +!!settings.align_segments
     })) $(id).value = String(value);
     syncControls();
+    if (settings === pc) savedForm = JSON.stringify(formValues());
   }
 
   function syncControls() {
@@ -330,10 +378,35 @@
   form.addEventListener("change", syncControls);
   $("pcPreset").addEventListener("change", () => {
     const preset = pc.presets?.[$("pcPreset").value];
+    updateActions();
     if (!preset) return;
     fillForm(preset.settings);
     setStatus("Save to use " + preset.code);
   });
+
+  async function applySettings(preset) {
+    if (!preset || pending || receiver?.active || calibrationRequested) return;
+    pending = true;
+    revision++;
+    updateActions();
+    try {
+      pc = await request("/api/sender-profiles/" + id, {
+        method: "PUT", body: JSON.stringify(preset.settings),
+      });
+      // Only replace the transport fields. Preserve unsaved PC name, device and preview edits.
+      fillForm(preset.settings);
+      savedForm = JSON.stringify({...JSON.parse(savedForm), ...preset.settings});
+      render();
+      showAction("Applied " + preset.code + " to " + pc.name, "ok");
+      setStatus(JSON.stringify(formValues()) === savedForm ? "Saved" : "Unsaved changes");
+    } catch (error) {
+      showAction(error.message, "error");
+    } finally {
+      pending = false;
+      updateActions();
+    }
+  }
+  $("applyPreset").addEventListener("click", () => applySettings(pc.presets?.[$("pcPreset").value]));
 
   function renderTitle() {
     $("pcTitle").textContent = pc.name;
@@ -346,7 +419,7 @@
     $("pcPresets").hidden = !choices.length;
     $("pcPreset").replaceChildren(new Option("Choose a configuration", ""));
     choices.forEach((p, index) => {
-      const current = Object.entries(p.settings).every(([key, value]) => pc[key] === value);
+      const current = isCurrent(p);
       $("pcPreset").add(new Option(`#${index + 1} · ${p.code} · ${fmtRate(p.kbps)}`, index, false, current));
     });
     const measured = results.filter(r => r.ok && !r.probe);
@@ -370,7 +443,7 @@
       .filter(Boolean).join(" · ");
     const body = table.tBodies[0];
     body.innerHTML = "";
-    results.forEach(r => {
+    results.forEach((r, index) => {
       const row = body.insertRow();
       row.className = r === best ? "best" : (r.ok ? "" : "fail");
       row.insertCell().textContent = (r.mixed ? "RGB 5/4/5" : r.bpc + " bpc")
@@ -390,6 +463,22 @@
         badge.textContent = "Best";
         result.append(badge);
       }
+      const action = row.insertCell();
+      const preset = pc.trial_presets?.[index];
+      if (preset && preset.code === code) {
+        if (isCurrent(preset)) {
+          action.className = "current";
+          action.textContent = "Applied";
+        } else {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "ui-btn ui-btn-outline";
+          button.textContent = "Apply";
+          button.setAttribute("aria-label", "Apply " + code);
+          button.addEventListener("click", () => applySettings(preset));
+          action.append(button);
+        }
+      }
     });
     table.hidden = results.length === 0;
   }
@@ -397,6 +486,7 @@
   function render() {
     renderTitle();
     renderBest();
+    updateActions();
     $("tuneLink").href = `/sender?pc=${pc.id}&tune=1`;
     $("trialLink").href = `/sender?pc=${pc.id}&trial=1`;
   }
@@ -424,6 +514,7 @@
     if (!here) {
       return rx.active ? ["Receiver busy with another sender PC", ""] : ["Receiver idle", ""];
     }
+    if (ownCalibration(rx)) return ["Calibrating " + pc.name, "active"];
     const run = rx.trial ? "Testing" : "Receiving";
     if (rx.state === "complete") {
       const label = rx.trial ? "Last test" : "Last transfer";
@@ -445,23 +536,86 @@
     return [`${run}: waiting for the sender PC`, "active"];
   }
 
+  function followCalibration(rx) {
+    if (ownCalibration(rx)) {
+      calibrationRequested = true;
+      if (rx.calibration_state === "incomplete") {
+        showAction("Keep the full calibration pattern visible on the sender.", "error");
+      } else {
+        showAction("Click Calibrate on the sender. Waiting for the pattern…");
+      }
+    } else if (calibrationRequested) {
+      calibrationRequested = false;
+      if (Number(rx.sender_profile_id) !== id || !rx.calibrate_only) {
+        showAction("Receiver session changed. Check the calibration.", "error");
+      } else if (rx.state === "calibrated") {
+        if (rx.calibration_state === "saved" || rx.calibration_state === "reused") {
+          showAction("Calibrated at " + rx.transfer_bpc + " bpc. Press Enter on the offline sender.", "ok");
+        } else {
+          showAction("Pattern detected, but calibration could not be saved.", "error");
+        }
+      } else {
+        showAction(rx.state === "error" ? rx.message : "Calibration stopped.", "error");
+      }
+    }
+  }
+
+  $("pcCalibrate").addEventListener("click", async () => {
+    if (pending) return;
+    const stop = ownCalibration(receiver);
+    if (!stop && JSON.stringify(formValues()) !== savedForm) {
+      showAction("Apply your selection or save changes before calibrating.", "error");
+      return;
+    }
+    pending = true;
+    revision++;
+    updateActions();
+    showAction(stop ? "Stopping calibration…" : "Opening capture device…");
+    try {
+      const body = stop ? {calibration_profile_id: id} : {
+        profile_id: id, preflight: true, calibrate_only: true, force_recalibration: true, only_if_idle: true,
+      };
+      await request(stop ? "/api/receive/stop" : "/api/receive/start",
+        {method: "POST", body: JSON.stringify(body)});
+      calibrationRequested = !stop;
+      receiver = null;
+      showAction(stop ? "Calibration stopped." : "Click Calibrate on the sender. Waiting for the pattern…");
+    } catch (error) {
+      showAction(error.message, "error");
+    } finally {
+      pending = false;
+      updateActions();
+    }
+  });
+
   async function poll() {
     if (!document.hidden && pc) {
+      const at = revision;
       try {
         const rx = await request("/api/receive/status");
-        const [text, tone] = describe(rx);
-        const live = $("liveStatus");
-        live.textContent = text;
-        live.dataset.tone = tone;
-      } catch {}
+        if (!pending && at === revision) {
+          receiver = rx;
+          followCalibration(rx);
+          const [text, tone] = describe(rx);
+          const live = $("liveStatus");
+          live.textContent = text;
+          live.dataset.tone = tone;
+          updateActions();
+        }
+      } catch {
+        receiver = null;
+        if (calibrationRequested) showAction("Receiver unavailable. Reconnecting…", "error");
+        updateActions();
+      }
       // The sender saves a new measurement after the receiver is done, so
       // follow the PC itself rather than the end of the run.
       try {
         const latest = await request("/api/sender-profiles/" + id);
-        if (latest.tuned_at !== pc.tuned_at || latest.name !== pc.name) {
+        if (!pending && at === revision && latest.updated_at !== pc.updated_at) {
+          const clean = JSON.stringify(formValues()) === savedForm;
           pc = latest;
-          renderTitle();
-          renderBest();
+          render();
+          if (clean) fillForm();
         }
       } catch (error) {
         if (error.status === 404) { showMissing(); return; }
@@ -470,13 +624,10 @@
     setTimeout(poll, POLL_MS);
   }
 
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (!form.reportValidity()) return;
-    syncControls();
+  function formValues() {
     const device = devices.find(d => String(d.index) === fields.device.value);
     const saved = fields.device.value === "saved";
-    const body = {
+    return {
       name: fields.name.value,
       device_name: device ? device.name : (saved ? pc.device_name : null),
       device_index: device ? device.index : (saved ? pc.device_index : null),
@@ -491,21 +642,33 @@
       redundancy_pct: fields.redundancy.valueAsNumber,
       bpc: +fields.bpc.value, fps: fields.fps.value ? +fields.fps.value : null,
     };
-    $("pcSave").disabled = true;
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if ($("pcSave").disabled || !form.reportValidity()) return;
+    syncControls();
+    const body = formValues();
+    pending = true;
+    revision++;
+    updateActions();
     try {
       pc = await request("/api/sender-profiles/" + id, {method: "PUT", body: JSON.stringify(body)});
       render();
       fillForm();
+      showAction("");
       setStatus("Saved", "ok");
     } catch (error) {
       setStatus(error.message, "error");
     } finally {
-      $("pcSave").disabled = false;
+      pending = false;
+      updateActions();
     }
   });
   form.addEventListener("input", (event) => {
     if (!["pcPreset", "pcName", "pcDevice", "pcPreview"].includes(event.target.id)) {
       $("pcPreset").value = "";
+      updateActions();
     }
     setStatus("");
   });

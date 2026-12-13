@@ -403,6 +403,12 @@ def test_calibrate_only_stops_after_validation_and_reports_bpc(tmp_path, monkeyp
     assert "calibrated" in types and types[-1] == "stopped"
     assert receiver.get_runtime_state()["state"] == "calibrated"
     assert receiver._calibration_store.load(profile_key(7)) == (0, 0, 1.0, 1.0)
+    assert receiver.get_runtime_state()["calibrate_only"] is True
+    # A subsequent Fountain session can go straight to data without a pattern.
+    following = worker(tmp_path, sender_profile_id=7, mode="fountain")
+    blank = np.zeros_like(calibration_frames()[0])
+    assert following._start_on_saved_calibration(FiniteCapture(following, [blank]))
+    assert following.get_runtime_state()["direct_ready"] is True
 
 
 def test_calibrate_only_reports_the_encoding_the_sender_really_uses(tmp_path):

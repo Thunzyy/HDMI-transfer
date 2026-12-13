@@ -222,6 +222,7 @@ class ReceiverWorker(threading.Thread):
             "active_device": self._active_device,
             "active_backend": self._active_backend,
             "sender_profile_id": self._sender_profile_id,
+            "calibrate_only": self._calibrate_only,
             "trial": self._trial,
             "offline_tune": self._offline_tune,
             "matched_profile_id": None,
