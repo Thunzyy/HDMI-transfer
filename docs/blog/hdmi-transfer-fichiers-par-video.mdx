@@ -14,48 +14,84 @@
   <a href="https://github.com/Thunzyy/HDMI-transfer/blob/a2487aecf5181a0577eb78383d0b4c84414e0b0d/sender.html">Émetteur HTML</a>
 </p>
 
-> **En bref** — Tu déposes un dossier dans ton navigateur. L’écran se remplit de pixels de couleur. À l’autre bout du câble HDMI, une carte de capture lit ces images et le second PC reconstitue ton dossier, avec ses fichiers et ses sous-dossiers.
-
-Avec [AirQR](https://lucas.pgnrd.fr/fr/blog/airqr), j’utilise l’écran d’un appareil pour afficher des QR codes animés et la caméra d’un autre pour les lire. Pour transférer des vidéos d’un PC à l’autre, je voulais aller plus vite. Combien de données pourrais-je faire passer dans chaque image si je récupérais directement le signal vidéo ?
-
-C’est le principe de **HDMI Transfer**. Le PC qui envoie le fichier voit la carte de capture comme un deuxième écran. Le PC qui reçoit le fichier la voit comme une source vidéo USB.
+> **En bref** — HDMI Transfer encode un fichier ou un dossier en une suite d’images. Un navigateur les affiche en plein écran sur la sortie HDMI du premier PC. Une carte d’acquisition les récupère sur le second, qui reconstitue les fichiers. Côté émetteur, un seul fichier HTML à ouvrir. Les deux PC n’ont même pas besoin d’être sur le même réseau.
 
 ![Le navigateur transforme les données en images qui traversent le câble HDMI, puis la carte de capture les transmet au second PC par USB.](../images/how-it-works.svg)
 
+---
+
 ## Sommaire
 
-- [Comment un fichier devient une vidéo](#octets-et-couleurs)
-- [Les débits mesurés à 30 et 60 Hz](#debits)
-- [Envoyer un premier dossier](#utiliser-application)
-- [Reprendre un transfert interrompu](#reprise)
+- [Comment ça a commencé](#origine)
+- [Combien d’octets dans une image ?](#octets-et-couleurs)
+- [Et si je perds une image ?](#codes-fontaine)
+- [Benchmark et résultats](#debits)
+- [Comparé à AirQR](#airqr)
+- [Comment ça s’utilise](#utiliser-application)
+- [Reprendre un transfert](#reprise)
 
 ---
 
+<a id="origine"></a>
+
+## Comment ça a commencé
+
+Avec [AirQR](https://lucas.pgnrd.fr/fr/blog/airqr), j’avais un écran d’un côté, un téléphone de l’autre. J’affichais une suite de QR codes sur l’écran, je les scannais avec le téléphone et je récupérais mon fichier.
+
+Pour quelques Ko, ça fonctionne très bien. Pour un dossier de plusieurs Go, j’allais devoir tenir mon téléphone un bon moment devant l’écran…
+
+Sauf que là, je voulais transférer des fichiers **d’un PC à un autre**. Et sur mon portable, j’ai une sortie HDMI.
+
+Et si au lieu de filmer l’écran, je récupérais directement ce que le PC envoie à l’écran ?
+
+Premier problème, le port HDMI de mon deuxième PC est lui aussi une sortie. J’ai donc branché une carte d’acquisition HDMI en USB sur celui-ci. Pour le portable, je viens de brancher un deuxième écran. Pour le PC fixe, je viens de brancher une caméra.
+
+À partir de là, pourquoi continuer à générer des QR codes ? Je peux utiliser directement les pixels de l’image.
+
 <a id="octets-et-couleurs"></a>
 
-## Comment un fichier devient une vidéo
+## Combien d’octets dans une image ?
 
-Imaginons que tu déposes un dossier de rushs dans `sender.html`. Le navigateur commence par dresser la liste des fichiers, avec leur chemin et leur taille. Il découpe ensuite les données en segments et affiche leur contenu sous forme de couleurs, image après image.
+Prenons une image Full HD, soit 1 920 × 1 080 pixels.
 
-Pour comprendre ce qu’on peut faire passer dans un pixel, prenons le réglage que j’ai testé sur mon portable. L’émetteur utilise 32 niveaux de rouge, 32 de vert et 32 de bleu. Chaque couleur primaire transporte donc 5 bits, soit **15 bits par pixel**. En Full HD, ça donne 1 920 × 1 080 × 15 ÷ 8, soit **3 888 000 octets par image** avant les en-têtes et la correction d’erreurs.
+Avec la config de départ, j’ai des blocs de 8 × 8 pixels. Un bloc, une couleur. Avec 2 bits par canal, j’ai 4 valeurs possibles pour le rouge, 4 pour le vert et 4 pour le bleu. Soit 6 bits par bloc.
+
+- **8 × 8 pixels, 2 bpc** — 240 × 135 blocs × 6 bits ÷ 8 = **24 300 octets** par image.
+- **1 × 1 pixel, 5 bpc** — 1 920 × 1 080 pixels × 15 bits ÷ 8 = **3 888 000 octets** par image.
+
+Soit **160 fois plus de données par image**, avec exactement la même résolution et le même câble. Encore faut-il être capable de les relire.
+
+À 5 bpc, je dois distinguer 32 niveaux par canal. Si la carte redimensionne l’image ou modifie les couleurs, je peux très bien avoir une vidéo impeccable à l’œil et être incapable de récupérer mon fichier.
 
 <a id="codes-fontaine"></a>
 
-### Que se passe-t-il si une image est abîmée ?
+## Et si je perds une image ?
 
-Pendant un essai, Chrome était en plein écran, mais la barre des tâches recouvrait le bas de l’image. Impossible de valider le calibrage. J’ai éloigné la souris du bord et le récepteur a aussitôt pu lire trois images complètes.
+Pendant un des tests, impossible de passer le calibrage. Chrome était en plein écran, la mire s’affichait correctement… à la barre des tâches Windows près. J’ai déplacé la souris et les trois images de calibrage sont passées.
 
-Une fois le transfert lancé, le récepteur peut sauver une partie d’une image. Avec les réglages de mes essais, il vérifie **16 zones** séparément. Si une zone est illisible, il conserve les quinze autres. L’émetteur ajoute des images de parité qui permettent au récepteur de reconstruire les données manquantes grâce au code Reed-Solomon.
+Perdre les quelques lignes du bas, c’est dommage. Jeter les **3,8 Mo** de données de l’image pour autant, encore plus.
 
-Le point important, c’est que **seul le récepteur sait ce qu’il a reçu**. Il garde les segments validés, reconstitue le dossier et vérifie l’empreinte SHA-256 des fichiers. Les deux PC peuvent rester sur des réseaux distincts pendant toute l’opération.
+J’ai donc découpé chaque image en **16 zones** que je vérifie indépendamment. Si une zone est corrompue, je garde les 15 autres. Et comme pour AirQR, j’envoie un peu plus de données que nécessaire pour pouvoir reconstituer ce qui manque.
+
+Sur le profil utilisé ici, c’est du **Reed-Solomon**. Pour 16 images de données, j’envoie 5 images de parité. Si je perds une zone en haut de la première image et une autre en bas de la deuxième, je peux récupérer chacune séparément.
 
 ---
 
 <a id="debits"></a>
 
-## Les débits mesurés à 30 et 60 Hz
+## Benchmark et résultats
 
-Mon meilleur débit moyen est de **176,70 Mio/s** sur 4 Gio, soit **185,28 Mo/s** en unités décimales. Celui que je retiens pour les gros fichiers, c’est le transfert de **50 Gio en 5 min 02,54 s**. Malgré 68 images partiellement endommagées, le récepteur a reconstitué les 864 segments dès le premier passage.
+<a id="le-montage"></a>
+
+### Le matériel
+
+- **Émission** — Acer Aspire 3 A315-58, Core i7-1165G7, Iris Xe, 16 Go de RAM, SSD NVMe Kingston, Windows 11 Famille et Chrome.
+- **Capture** — Elgato 4K X en USB. La sortie HDMI du portable était réglée en 1920 × 1080 à 60 Hz, puis à 30 Hz pour les essais correspondants.
+- **Réception** — Core i9-13900, 32 Go de RAM, SSD Samsung 990 PRO de 2 To et Windows 11 Pro. DirectShow fournit les images au décodeur, qui exécute la correction Reed-Solomon en Rust sur le processeur.
+
+Le fichier `sender.html` est ouvert en local sur le portable. Je pilote le benchmark à distance, mais les données du fichier passent par le câble HDMI. Aucun retour réseau du récepteur vers l’émetteur pour lui dire ce qu’il a reçu.
+
+### Les meilleurs runs
 
 | Fichier | HDMI | Temps de réception | Débit utile |
 | ---: | :--- | ---: | ---: |
@@ -64,67 +100,86 @@ Mon meilleur débit moyen est de **176,70 Mio/s** sur 4 Gio, soit **185,28 Mo/s*
 | 50 Gio | 1080p60 | 302,54 s | **169,23 Mio/s** |
 | 10 Gio | 1080p30 | 106,55 s | **96,11 Mio/s** |
 
-<a id="le-montage"></a>
+Le plus rapide, c’est celui de 4 Gio à **176,70 Mio/s** (`185 Mo/s). Celui qui m’intéressait le plus, c’était le dernier test sur **50 Gio**.
 
-### Le matériel utilisé
+- 864 segments à récupérer.
+- 68 images partiellement corrompues.
+- **0 segment à renvoyer.**
 
-- **Émission** — Acer Aspire 3 A315-58, Core i7-1165G7, Iris Xe, 16 Go de RAM, SSD NVMe Kingston, Windows 11 Famille et Chrome.
-- **Capture** — Elgato 4K X en USB. La sortie HDMI du portable était réglée en 1920 × 1080 à 60 Hz, puis à 30 Hz pour les essais correspondants.
-- **Réception** — Core i9-13900, 32 Go de RAM, SSD Samsung 990 PRO de 2 To et Windows 11 Pro. DirectShow fournit les images au décodeur, qui exécute la correction Reed-Solomon en Rust sur le processeur.
+Les 50 Gio sont passés en **5 min 02,54 s**. En comptant le démarrage et le calibrage, **304,51 s** au total.
 
-J’ai chronométré la réception jusqu’à la vérification du fichier, retransmissions comprises. Avec le démarrage et le calibrage, les 50 Gio ont pris **304,51 s**. J’ai ensuite relu le fichier sur le SSD pour comparer son SHA-256 à l’empreinte attendue.
+Le chrono du récepteur inclut les éventuelles retransmissions et la vérification du fichier. J’ai ensuite relu le fichier sur le SSD et comparé son SHA-256 à celui attendu.
 
-Pour ces essais pilotés à distance, Chrome relisait des tranches d’un fichier pseudo-aléatoire de 1 Gio. Les 50 Gio sont bien passés par le câble HDMI et ont été écrits sur le SSD. Le cache de lecture peut avantager cette source par rapport à un dossier lu sur un NAS.
+*Pour générer les 50 Gio, Chrome relisait des tranches d’un fichier pseudo-aléatoire de 1 Gio. J’ai bien écrit les 50 Gio sur le PC fixe. La lecture côté portable pouvait, elle, profiter du cache. Si le dossier est sur un NAS, il faudra aussi que celui-ci suive.*
 
 <a id="architecture"></a>
 
-### Pourquoi les réglages changent avec la fréquence
+### Pourquoi 16 images à 60 Hz et 32 à 30 Hz ?
 
-À 60 Hz, j’ai envoyé les 50 Gio avec **16 images de données et 5 de parité** par segment complet. Ce réglage autorise 169,50 Mio/s sur une suite de segments complets. Les 169,23 Mio/s mesurés représentent **99,84 % du plafond de ce réglage**.
+À 60 Hz, avec 16 images de données et 5 de parité, je peux théoriquement transmettre **169,50 Mio/s** sur des segments complets. J’en ai mesuré **169,23**, soit 99,84 % du maximum pour *ce réglage*.
 
-J’ai aussi comparé deux tailles de groupe sur 10 Gio à 25 % de redondance. Les groupes de 16 ont atteint 174,27 Mio/s. Avec des groupes de 32, le récepteur a passé 10,91 s à attendre que les écritures libèrent de la place. Il a perdu 156 images et a dû attendre une nouvelle boucle pour récupérer cinq segments. Le débit est tombé à **95,80 Mio/s**.
+J’ai donc essayé de doubler la taille des groupes.
 
-À 30 Hz, les groupes de 32 ont donné le meilleur résultat. Avec 15 % de redondance, il faut cinq images de parité pour 32 images de données, contre six pour deux groupes de 16. On économise donc une image de parité pour la même quantité de données.
+Sur 10 Gio à 25 % de redondance, je passe de **174,27 à 95,80 Mio/s**. De quoi se demander où sont passés les 78 Mio/s restants…
 
-[Consulter les dix mesures, les réglages et les empreintes SHA-256](https://github.com/Thunzyy/HDMI-transfer/blob/bafc241d3410001d8dac34f5c1e184d92c666e4f/docs/benchmarks.md)
+Sur ce deuxième run, le récepteur a passé 10,91 s à attendre que les écritures sur le disque libèrent de la place. 156 images perdues. Il me manquait 5 segments à la fin du premier passage. J’ai dû attendre que l’émetteur refasse une boucle.
+
+À 30 Hz, c’est l’inverse. À 15 % de redondance, 2 groupes de 16 nécessitent 2 × 3 images de parité, contre 5 pour un seul groupe de 32. Une image d’économisée toutes les 32 images de données. Je passe de **93,53 à 96,11 Mio/s**.
+
+[Les 10 transferts, les réglages et les SHA-256](https://github.com/Thunzyy/HDMI-transfer/blob/bafc241d3410001d8dac34f5c1e184d92c666e4f/docs/benchmarks.md)
+
+<a id="airqr"></a>
+
+### Comparé à AirQR
+
+Sur mon [benchmark AirQR](https://lucas.pgnrd.fr/fr/blog/airqr), l’iPhone 12 scannait les 13 Kio en **1,59 s** sur le meilleur des deux essais à 22 FPS, 2 275 octets par paquet, ECC LOW et 10 % de surplus sans compression. Soit **8,17 Kio/s**.
+
+Sur le [banc expérimental avec le Xiaomi](https://github.com/Thunzyy/AirQR/issues/45#issuecomment-7663343891), j’ai obtenu **21,15 ko/s** (~20,65 Kio/s) en médiane sur 3 fichiers d’environ 256 Kio, du premier paquet lu à la reconstruction.
+
+Et en HDMI ? Sur 50 Gio, **169,23 Mio/s**. Si je compare les deux débits en Kio/s, 169,23 × 1 024 ÷ 8,17 ≈ **21 200 fois le débit du scan sur l’iPhone**.
+
+Est-ce que pour autant je vais brancher ma carte d’acquisition pour transférer 13 Kio ? Le temps de démarrer et de calibrer le transfert HDMI (1,97 s sur ce run), j’aurais déjà fini de scanner le GIF d’AirQR. À condition, bien sûr, de l’avoir déjà généré.
 
 ---
 
 <a id="utiliser-application"></a>
 
-## Envoyer un premier dossier
+## Comment ça s’utilise ?
 
 <a id="demarrage"></a>
 
-### Brancher les deux PC
+### Côté réception
 
-Relie la sortie HDMI du premier PC à l’entrée **HDMI IN** de la carte de capture. Branche la carte en USB sur le second PC. Sur deux portables classiques, les prises HDMI sont toutes les deux des sorties. C’est la carte qui apporte l’entrée vidéo.
+1. Brancher la sortie HDMI du portable sur l’entrée **HDMI IN** de la carte d’acquisition, puis la carte en USB sur le PC fixe.
+2. [Installer le récepteur](https://github.com/Thunzyy/HDMI-transfer/blob/4d3acd3da40cc6045fecbe76422a02022dec3c30/docs/getting-started.md), lancer `start.bat` sous Windows ou `sh start.sh` sous Linux ou macOS et ouvrir l’adresse affichée dans le terminal.
+3. Dans **Receive**, sélectionner la carte d’acquisition. Pour le premier essai, laisser **Fountain**, **Balanced** et **2 bpc**, puis cliquer sur **Start**.
 
-1. **Sur le PC qui reçoit**, suis le [guide d’installation](https://github.com/Thunzyy/HDMI-transfer/blob/4d3acd3da40cc6045fecbe76422a02022dec3c30/docs/getting-started.md). Lance `start.bat` sous Windows ou `sh start.sh` sous Linux ou macOS. Ouvre l’adresse affichée dans le terminal, puis sélectionne ta carte dans **Receive**.
-2. **Sur le PC qui envoie**, ouvre le fichier `sender.html` de la même version dans Chrome. Déplace la fenêtre sur l’écran qui correspond à la carte de capture et dépose un petit dossier dedans.
-3. Choisis **Fountain**, **Balanced** et **2 bpc** des deux côtés. Clique sur **Start** côté réception, puis sur **Start transmission** côté émission.
-4. Quand le récepteur affiche **Calibration saved**, appuie sur **Entrée** côté émission. Attends que le récepteur confirme la fin du transfert avant de quitter le plein écran avec **Échap**.
+### Côté émission
+
+1. Ouvrir `sender.html` de la même version dans Chrome. Glisser la fenêtre sur le deuxième écran, celui de la carte.
+2. Glisser-déposer un fichier ou un dossier, vérifier que les réglages correspondent à ceux du récepteur et cliquer sur **Start transmission**.
+3. Une fois **Calibration saved** affiché sur le PC fixe, appuyer sur **Entrée** sur le portable. Quand le PC fixe a terminé, quitter le plein écran avec **Échap**.
 
 ![L’émetteur affiche le fichier Studio footage.bin découpé en trois segments. Le premier est sélectionné.](../images/offline.png)
 
-### Trouver les bons réglages
+### Trouver les réglages optimaux
 
-Lance **Find best settings** sur le récepteur, puis sur l’émetteur. Après 30 à 60 secondes, recopie le code affiché par le récepteur sur l’émetteur et clique sur **Apply**. Cette étape fonctionne aussi sans réseau commun.
+Comme pour AirQR, j’ai intégré un benchmark directement dans l’app. Lancer **Find best settings** sur le récepteur, puis sur l’émetteur. Après 30 à 60 secondes, recopier le code du récepteur sur l’émetteur et cliquer sur **Apply**.
 
-Sur mon matériel, j’ai utilisé `5-60-30-1-zai2g16` pour les 50 Gio à 60 Hz et `5-30-15-1-zai2g32` pour les 10 Gio à 30 Hz. Tu peux modifier **Redundancy (%)** et **Advanced → Parity group** pour tester ta propre configuration.
+Les deux configs que j’ai utilisées sur cette paire de PC sont `5-60-30-1-zai2g16` pour les 50 Gio à 60 Hz et `5-30-15-1-zai2g32` pour les 10 Gio à 30 Hz. La redondance et la taille des groupes restent modifiables dans **Redundancy (%)** et **Advanced → Parity group**.
 
 <a id="reprise"></a>
 
-## Reprendre un transfert interrompu
+## Reprendre un transfert
 
-Dans l’exemple ci-dessous, le récepteur a déjà enregistré le premier des trois segments de `Studio footage.bin`. Il indique **Resume at segment 2** dans **Receive → Partial transfers**.
+Je coupe l’envoi du fichier ci-dessus après le premier segment. Comment le portable sait-il où reprendre, sachant qu’il n’est pas connecté au PC fixe ?
 
-![Le récepteur a conservé le premier segment et propose de reprendre au deuxième.](../images/receiver.png)
+Il ne le sait pas. C’est le PC fixe qui me l’indique.
 
-Sélectionne le même fichier ou dossier, de la même manière et avec les mêmes réglages. Relance la réception. Dans **Start at segment or repair code**, saisis `2` et clique sur **Resume transmission**. L’émetteur répète l’en-tête pendant 12 images avant de reprendre au deuxième segment.
+![Le récepteur a conservé le premier segment et indique Resume at segment 2 dans Partial transfers.](../images/receiver.png)
 
-Si le récepteur affiche un code de réparation, recopie-le en entier et choisis **Repair transfer**. Avec `Rabc123:2,5-7`, par exemple, l’émetteur renvoie uniquement les segments 2, 5, 6 et 7.
+Dans **Receive → Partial transfers**, je lis **Resume at segment 2**. Je resélectionne le même fichier avec les mêmes réglages, je relance la réception et je saisis `2` dans **Start at segment or repair code**. Un clic sur **Resume transmission** et ça repart. L’émetteur répète d’abord l’en-tête pendant 12 images.
 
 <a id="limites"></a>
 
-Pour savoir quand arrêter l’envoi, fie-toi au récepteur. **Last sent** indique seulement où en est la lecture sur le PC qui envoie.
+Et s’il me manque 4 segments sur 864 ? Je recopie le code de réparation fourni par le récepteur. Par exemple, avec `Rabc123:2,5-7`, un clic sur **Repair transfer** suffit pour renvoyer les segments 2, 5, 6 et 7. Les 860 autres sont déjà sur le disque.

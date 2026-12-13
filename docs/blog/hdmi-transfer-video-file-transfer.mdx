@@ -14,48 +14,84 @@
   <a href="https://github.com/Thunzyy/HDMI-transfer/blob/a2487aecf5181a0577eb78383d0b4c84414e0b0d/sender.html">HTML sender</a>
 </p>
 
-> **In brief** — Drop a folder into your browser and the screen fills with colored pixels. At the other end of the HDMI cable, a capture card reads those frames. The second PC rebuilds your folder, including its files and subfolders.
+> **In short** — HDMI Transfer encodes a file or folder as a sequence of video frames. A browser displays them fullscreen on the first PC’s HDMI output. A capture card feeds them to the second PC, which reconstructs the files. All I need on the sending end is a single HTML file. The two PCs don’t even have to be on the same network.
 
-With [AirQR](https://lucas.pgnrd.fr/en/blog/airqr), I display animated QR codes on one device and read them with another device’s camera. I wanted to move video files between two PCs faster. How much data could I fit in each frame if I captured the video signal directly?
-
-That’s the idea behind **HDMI Transfer**. The sending PC sees the capture card as a second monitor. The receiving PC sees it as a USB video source.
-
-![The browser turns file data into frames. An HDMI cable carries them to a capture card, which sends the video to the second PC over USB.](../images/how-it-works.svg)
-
-## Contents
-
-- [How a file becomes a video](#bytes-to-blocks)
-- [Measured speeds at 30 and 60 Hz](#transfer-speed)
-- [Sending your first folder](#using-the-app)
-- [Resuming an interrupted transfer](#resume)
+![A browser turns file data into video frames. An HDMI cable carries them to a capture card, which sends the video to the second PC over USB.](../images/how-it-works.svg)
 
 ---
 
+## Contents
+
+- [How it started](#origin)
+- [How many bytes fit in a frame?](#bytes-to-blocks)
+- [What if I lose a frame?](#fountain-codes)
+- [Benchmark and results](#transfer-speed)
+- [How does that compare to AirQR?](#airqr)
+- [How to use it](#using-the-app)
+- [Resuming a transfer](#resume)
+
+---
+
+<a id="origin"></a>
+
+## How it started
+
+With [AirQR](https://lucas.pgnrd.fr/en/blog/airqr), I had a screen on one side and a phone on the other. I’d display a sequence of QR codes on the screen, scan them with my phone and get my file back.
+
+Works great for a few KB. For a folder several GB in size, I was going to be holding my phone up to the screen for quite a while…
+
+Except this time I wanted to transfer files **from one PC to another**. And my laptop has an HDMI output.
+
+What if, instead of pointing a camera at the screen, I could read exactly what the PC was sending to it?
+
+First problem. The HDMI port on my second PC is also an output. So I plugged a USB capture card into it. As far as the laptop is concerned, I’ve just plugged in a second monitor. As far as the desktop is concerned, I’ve plugged in a camera.
+
+At that point, why bother generating QR codes? I can use the pixels directly.
+
 <a id="bytes-to-blocks"></a>
 
-## How a file becomes a video
+## How many bytes fit in a frame?
 
-Say you drop a folder of raw footage into `sender.html`. The browser first lists the files, recording the path and size of each one. It then splits the data into segments and displays their contents as colors, one frame at a time.
+Take a Full HD image, 1,920 × 1,080 pixels.
 
-Take the settings I tested on my laptop. The sender uses 32 levels each of red, green and blue. That gives me five bits per channel, or **15 bits per pixel**. At Full HD, that works out to 1,920 × 1,080 × 15 ÷ 8, or **3,888,000 bytes per frame** before headers and error correction.
+The default settings give me 8 × 8 pixel blocks. One block, one color. At 2 bits per channel, I get 4 possible values for red, 4 for green and 4 for blue. That’s 6 bits per block.
+
+- **8 × 8 pixels, 2 bpc** — 240 × 135 blocks × 6 bits ÷ 8 = **24,300 bytes** per frame.
+- **1 × 1 pixel, 5 bpc** — 1,920 × 1,080 pixels × 15 bits ÷ 8 = **3,888,000 bytes** per frame.
+
+That’s **160 times as much data per frame**. Same resolution, same cable. Now I have to read it back.
+
+At 5 bpc, I need to tell 32 levels apart on each channel. If the card scales the image or changes the colors, the video can look perfectly fine to me and I still won’t get my file back.
 
 <a id="fountain-codes"></a>
 
-### What if part of the picture is missing?
+## What if I lose a frame?
 
-During one test, Chrome was in fullscreen, yet the Windows taskbar covered the bottom of the picture. Calibration stalled. As soon as I moved the pointer away from the edge, the receiver read three complete frames.
+During one of the tests, I couldn’t get past calibration. Chrome was in fullscreen, the pattern looked fine… except for the Windows taskbar at the bottom. I moved the mouse and all three calibration frames went through.
 
-Once the transfer starts, the receiver can salvage parts of a damaged frame. With the settings I tested, it checks **16 zones** independently. If one is unreadable, it keeps the other fifteen. The sender adds parity frames so the receiver can use Reed-Solomon error correction to reconstruct the missing data.
+Losing the bottom few rows is annoying. Throwing away **3.8 MB** of data because of it is even more annoying.
 
-The key is that **only the receiver knows what arrived**. It saves verified segments, rebuilds the folder and checks the SHA-256 of each file. The PCs can stay on separate networks throughout the transfer.
+So I split each frame into **16 zones** that I check independently. If one is corrupt, I keep the other 15. And as with AirQR, I send a little more data than strictly necessary so I can recover what’s missing.
+
+The profile I used here runs **Reed-Solomon**. For 16 data frames I send 5 parity frames. If I lose a zone at the top of the first frame and another at the bottom of the second, I can recover each one separately.
 
 ---
 
 <a id="transfer-speed"></a>
 
-## Measured speeds at 30 and 60 Hz
+## Benchmark and results
 
-My fastest transfer averaged **176.70 MiB/s** over 4 GiB, or **185.28 MB/s** in decimal units. For large files, the result that stands out is **50 GiB in 5 minutes and 2.54 seconds**. Even with 68 partially damaged frames, the receiver recovered all 864 segments on the first pass.
+<a id="the-setup"></a>
+
+### Hardware
+
+- **Sender** — Acer Aspire 3 A315-58, Core i7-1165G7, Iris Xe, 16 GB of RAM, Kingston NVMe SSD, Windows 11 Home and Chrome.
+- **Capture** — Elgato 4K X over USB. I set the laptop’s HDMI output to 1920 × 1080 at 60 Hz and switched the output itself to 30 Hz for the slower runs.
+- **Receiver** — Core i9-13900, 32 GB of RAM, Samsung 990 PRO 2 TB SSD and Windows 11 Pro. DirectShow delivered frames to the decoder. The Rust Reed-Solomon implementation ran on the CPU.
+
+I opened `sender.html` locally on the laptop. I controlled the benchmark remotely, but the file traveled over the HDMI cable. The receiver never told the sender over the network which segments it had received.
+
+### Best runs
 
 | File | HDMI | Receiver time | Useful rate |
 | ---: | :--- | ---: | ---: |
@@ -64,67 +100,86 @@ My fastest transfer averaged **176.70 MiB/s** over 4 GiB, or **185.28 MB/s** in 
 | 50 GiB | 1080p60 | 302.54 s | **169.23 MiB/s** |
 | 10 GiB | 1080p30 | 106.55 s | **96.11 MiB/s** |
 
-<a id="the-setup"></a>
+Fastest run? **176.70 MiB/s** (`185 MB/s) over 4 GiB. The one I was really curious about was the **50 GiB** run.
 
-### Test hardware
+- 864 segments to recover.
+- 68 partially corrupted frames.
+- **0 segments to resend.**
 
-- **Sender** — Acer Aspire 3 A315-58, Core i7-1165G7, Iris Xe, 16 GB of RAM, Kingston NVMe SSD, Windows 11 Home and Chrome.
-- **Capture** — Elgato 4K X over USB. I set the laptop’s HDMI output to 1920 × 1080 at 60 Hz and switched the output itself to 30 Hz for the slower runs.
-- **Receiver** — Core i9-13900, 32 GB of RAM, Samsung 990 PRO 2 TB SSD and Windows 11 Pro. DirectShow delivered frames to the decoder. The Rust Reed-Solomon implementation ran on the CPU.
+The whole 50 GiB went through in **5 minutes and 2.54 seconds**. Including startup and calibration, **304.51 seconds** in all.
 
-I timed reception through file verification, including any retransmissions. With startup and calibration included, the 50 GiB run took **304.51 seconds**. I then read the file back from the SSD and compared its SHA-256 with the expected hash.
+The receiver’s timer includes any retransmissions and file verification. I then read the file back from the SSD and compared its SHA-256 with the expected hash.
 
-I controlled the tests remotely. Chrome read repeated slices of a 1 GiB pseudorandom file. The entire 50 GiB traveled over HDMI and the receiver wrote it all to the SSD. Caching that smaller source can make reads faster than pulling a folder from a NAS.
+*To generate 50 GiB, Chrome read repeated slices of a 1 GiB pseudorandom file. The desktop wrote the full 50 GiB to disk. The laptop could cache the source file. If your folder lives on a NAS, the NAS has to keep up too.*
 
 <a id="inside-the-project"></a>
 
-### Why the settings change with the refresh rate
+### Why 16 frames at 60 Hz and 32 at 30 Hz?
 
-At 60 Hz, I sent 50 GiB with **16 data frames and 5 parity frames** per full segment. A stream of full segments at that setting can carry 169.50 MiB/s. The measured 169.23 MiB/s works out to **99.84% of the ceiling for that setting**.
+At 60 Hz, with 16 data frames and 5 parity frames, the theoretical ceiling for a stream of full segments is **169.50 MiB/s**. I measured **169.23**, or 99.84% of the maximum for *that particular setting*.
 
-I also tried two group sizes on 10 GiB transfers with 25% redundancy. Groups of 16 reached 174.27 MiB/s. With groups of 32, the receiver spent a total of 10.91 seconds waiting for writes to free up space. Capture dropped 156 frames, and the receiver had to wait for the sender to loop to recover five missing segments. Throughput fell to **95.80 MiB/s**.
+So I tried doubling the group size.
 
-At 30 Hz, groups of 32 gave the best result. With 15% redundancy, 32 data frames need five parity frames, while two groups of 16 need six. That saves one parity frame for the same amount of data.
+On 10 GiB at 25% redundancy, I went from **174.27 to 95.80 MiB/s**. Where did the other 78 MiB/s go?
 
-[See all ten measurements, settings and SHA-256 hashes](https://github.com/Thunzyy/HDMI-transfer/blob/bafc241d3410001d8dac34f5c1e184d92c666e4f/docs/benchmarks.md)
+On that second run the receiver spent a total of 10.91 seconds waiting for disk writes to free up space. 156 frames dropped. I was five segments short at the end of the first pass, so I had to wait for the sender to loop.
+
+At 30 Hz it was the other way around. With 15% redundancy, two groups of 16 need 2 × 3 parity frames. One group of 32 needs five. That saves one frame for every 32 data frames. Throughput went from **93.53 to 96.11 MiB/s**.
+
+[All 10 transfers, settings and SHA-256 hashes](https://github.com/Thunzyy/HDMI-transfer/blob/bafc241d3410001d8dac34f5c1e184d92c666e4f/docs/benchmarks.md)
+
+<a id="airqr"></a>
+
+### How does that compare to AirQR?
+
+In my [AirQR benchmark](https://lucas.pgnrd.fr/en/blog/airqr), the iPhone 12 scanned 13 KiB in **1.59 seconds** on the faster of two runs at 22 FPS, 2,275 bytes per packet, LOW ECC, 10% overhead and no compression. That’s **8.17 KiB/s**.
+
+On the [experimental Xiaomi setup](https://github.com/Thunzyy/AirQR/issues/45#issuecomment-7663343891), I got a median of **21.15 kB/s** (~20.65 KiB/s) over three files of about 256 KiB each, from the first packet read to reconstruction.
+
+And over HDMI? **169.23 MiB/s** on the 50 GiB file. Convert both rates to KiB/s and you get 169.23 × 1,024 ÷ 8.17 ≈ **21,200 times the throughput of that iPhone scan**.
+
+Would I plug in my capture card to transfer 13 KiB? By the time HDMI Transfer had started up and calibrated (1.97 seconds on that run), I’d have finished scanning the AirQR GIF. Assuming I’d already generated it, of course.
 
 ---
 
 <a id="using-the-app"></a>
 
-## Sending your first folder
+## How to use it
 
 <a id="getting-started"></a>
 
-### Connecting the PCs
+### On the receiving end
 
-Connect the first PC’s HDMI output to **HDMI IN** on the capture card. Plug the card into the second PC over USB. Most laptops have an HDMI output only. The capture card provides the video input.
+1. Connect the laptop’s HDMI output to **HDMI IN** on the capture card. Plug the card into the desktop over USB.
+2. [Install the receiver](https://github.com/Thunzyy/HDMI-transfer/blob/4d3acd3da40cc6045fecbe76422a02022dec3c30/docs/getting-started.md), run `start.bat` on Windows or `sh start.sh` on Linux or macOS and open the address printed in the terminal.
+3. In **Receive**, select the capture card. For a first run, leave **Fountain**, **Balanced** and **2 bpc** selected, then click **Start**.
 
-1. **On the receiving PC**, follow the [installation guide](https://github.com/Thunzyy/HDMI-transfer/blob/4d3acd3da40cc6045fecbe76422a02022dec3c30/docs/getting-started.md). Run `start.bat` on Windows or `sh start.sh` on Linux or macOS. Open the address printed in the terminal and select your card under **Receive**.
-2. **On the sending PC**, open `sender.html` from the same build in Chrome. Move the window to the display connected to the capture card and drop a small folder into it.
-3. Choose **Fountain**, **Balanced** and **2 bpc** on both PCs. Click **Start** on the receiver, then **Start transmission** on the sender.
-4. When the receiver shows **Calibration saved**, press **Enter** on the sender. Wait for the receiver to confirm completion before pressing **Esc** to exit fullscreen.
+### On the sending end
+
+1. Open `sender.html` from the same build in Chrome. Drag the window onto the second display, the one connected to the capture card.
+2. Drop a file or folder into the window, check that the settings match the receiver’s and click **Start transmission**.
+3. Once the desktop shows **Calibration saved**, press **Enter** on the laptop. When the desktop finishes, press **Esc** to exit fullscreen.
 
 ![The sender has split Studio footage.bin into three segments. The first is selected.](../images/offline.png)
 
 ### Finding the best settings
 
-Start **Find best settings** on the receiver, then on the sender. After 30 to 60 seconds, type the receiver’s code into the sender and click **Apply**. This works without a shared network.
+As with AirQR, I built a benchmark right into the app. Start **Find best settings** on the receiver, then on the sender. After 30 to 60 seconds, type the receiver’s code into the sender and click **Apply**.
 
-On my hardware, I used `5-60-30-1-zai2g16` for 50 GiB at 60 Hz and `5-30-15-1-zai2g32` for 10 GiB at 30 Hz. You can adjust **Redundancy (%)** and **Advanced → Parity group** to try different settings on your own setup.
+On this pair of PCs I used `5-60-30-1-zai2g16` for 50 GiB at 60 Hz and `5-30-15-1-zai2g32` for 10 GiB at 30 Hz. You can adjust **Redundancy (%)** and **Advanced → Parity group** yourself.
 
 <a id="resume"></a>
 
-## Resuming an interrupted transfer
+## Resuming a transfer
 
-In the example below, the receiver has already saved the first of three segments of `Studio footage.bin`. Under **Receive → Partial transfers**, it shows **Resume at segment 2**.
+Say I stop sending the file above after the first segment. How does the laptop know where to pick up if it’s never heard back from the desktop?
 
-![The receiver has saved the first segment and offers to resume at the second.](../images/receiver.png)
+It doesn’t. The desktop tells *me*.
 
-Select the same unchanged file or folder in the same way, keeping the original settings. Restart reception. In **Start at segment or repair code**, enter `2` and click **Resume transmission**. The sender repeats the header for 12 frames before resuming at the second segment.
+![The receiver has saved the first segment and shows Resume at segment 2 under Partial transfers.](../images/receiver.png)
 
-If the receiver gives you a repair code, enter the whole code and click **Repair transfer**. For example, `Rabc123:2,5-7` tells the sender to repeat only segments 2, 5, 6 and 7.
+Under **Receive → Partial transfers**, I see **Resume at segment 2**. I select the same unchanged file with the same settings, restart reception and type `2` into **Start at segment or repair code**. One click on **Resume transmission** and off it goes. The sender repeats the header for 12 frames first.
 
 <a id="poc-boundaries"></a>
 
-Use the receiver’s progress to decide when to stop. **Last sent** only tells you what the sender has displayed.
+What if I’m missing four segments out of 864? I copy the repair code from the receiver. With `Rabc123:2,5-7`, for example, clicking **Repair transfer** resends segments 2, 5, 6 and 7. The other 860 are already on disk.
