@@ -49,6 +49,21 @@ def _queue_capacity(frame_bytes: int) -> int:
     return max(1, min(2048, limit * mib // frame_bytes))
 
 
+def segment_write_budget() -> int:
+    """By default allow at most one eighth of available RAM for verified segments."""
+    mib = 1 << 20
+    try:
+        override = int(os.environ.get("HDMI_TRANSFER_WRITE_MIB", "-1"))
+    except ValueError:
+        override = -1
+    if 0 <= override <= 1024:
+        return override * mib
+    available = _free_memory()
+    if not available or available < 1024 * mib:
+        return 0
+    return min(640 * mib, available // 8)
+
+
 class FountainPipeline:
     """Let capture continue through elimination, segment hashing and disk flushes.
 
@@ -56,7 +71,11 @@ class FountainPipeline:
     memory limit and keep FIFO order, including headers and out-of-order resumes.
     """
 
-    def __init__(self, process: Callable[[FrameResult, int], bool], frame_bytes: int):
+    def __init__(
+        self, process: Callable[[FrameResult, int], bool], frame_bytes: int,
+        *, idle: Callable[[], bool] | None = None,
+    ):
+        self._idle = idle
         capacity = _queue_capacity(frame_bytes)
         self._frames: queue.Queue[tuple[FrameResult, int] | None] = queue.Queue(capacity)
         self._process = process
@@ -87,7 +106,13 @@ class FountainPipeline:
     def _consume(self) -> None:
         try:
             while True:
-                item = self._frames.get()
+                try:
+                    item = self._frames.get(timeout=0.05 if self._idle else None)
+                except queue.Empty:
+                    if self._idle and self._idle():
+                        self.completed = True
+                        return
+                    continue
                 if item is None or self._abort.is_set():
                     return
                 if self._process(*item):

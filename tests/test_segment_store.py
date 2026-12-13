@@ -58,6 +58,37 @@ def test_resume_after_reopen(tmp_path):
     assert SegmentStore(tmp_path).find(header.transfer_id).done == {0, 2}
 
 
+def test_pending_flush_does_not_block_or_publish_resume_progress(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    header, _, segs = sample()
+    part = SegmentStore(tmp_path).open(header)
+    part.write_segment(0, segs[0])
+    entered, release = Event(), Event()
+    save = part._save_state
+
+    def stalled(done, tree_ready):
+        entered.set()
+        if not release.wait(5):
+            raise TimeoutError("test flush stalled")
+        save(done, tree_ready)
+
+    monkeypatch.setattr(part, "_save_state", stalled)
+    with ThreadPoolExecutor(2) as pool:
+        write = pool.submit(part.write_segment, 1, segs[1])
+        try:
+            assert entered.wait(2)
+            before = pool.submit(lambda: part.done).result(timeout=1)
+            assert before == {0}
+            assert SegmentStore(tmp_path).find(header.transfer_id).done == before
+        finally:
+            release.set()
+        write.result(timeout=3)
+    assert before == {0} and part.done == {0, 1}
+    assert SegmentStore(tmp_path).find(header.transfer_id).done == part.done
+
+
 def test_crash_between_write_and_state(tmp_path, monkeypatch):
     header, stream, segs = sample()
     p = SegmentStore(tmp_path).open(header)

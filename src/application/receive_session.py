@@ -47,6 +47,7 @@ class ReceiveSession:
         profile_name: str | None = None,
         progress_interval_s: float = 0.0,
         segment_store: SegmentStorePort | None = None,
+        write_budget: int = 0,
         is_transfer_completed: Callable[[int], bool] | None = None,
     ) -> None:
         if not math.isfinite(progress_interval_s) or progress_interval_s < 0:
@@ -66,6 +67,7 @@ class ReceiveSession:
         if segment_store is not None:
             self._segmented = SegmentedReceive(
                 segment_store,
+                write_budget=write_budget,
                 is_completed=is_transfer_completed or (lambda _id: False),
                 progress_due=lambda force: self._progress_due(force=force),
             )
@@ -76,6 +78,14 @@ class ReceiveSession:
         self._completed = False
         self._reset_sequential_state()
         self._reset_fountain_state()
+
+    def write_stats(self) -> dict[str, int | float]:
+        return self._segmented.write_stats() if self._segmented is not None else {}
+
+    def poll_writes(self) -> list[ReceiveEvent]:
+        if self._completed or self._segmented is None:
+            return []
+        return self._segmented.poll_writes()
 
     def close(self) -> None:
         """Release temporary segment decoders when capture stops."""

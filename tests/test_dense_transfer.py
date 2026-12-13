@@ -226,6 +226,32 @@ def test_capture_queue_scales_with_free_memory_and_obeys_explicit_limit(monkeypa
     assert pipeline._queue_capacity(4 * mib) == 96
 
 
+def test_write_budget_is_bounded_and_can_be_disabled(monkeypatch):
+    from hdmi_transfer.adapters import fountain_pipeline as pipeline
+
+    mib = 1 << 20
+    monkeypatch.delenv("HDMI_TRANSFER_WRITE_MIB", raising=False)
+    for free, limit in [(None, 0), (512, 0), (1024, 128), (4096, 512), (8192, 640)]:
+        monkeypatch.setattr(pipeline, "_free_memory", lambda value=free: value and value * mib)
+        assert pipeline.segment_write_budget() == limit * mib
+    for value, limit in [("0", 0), ("96", 96), ("bad", 640), ("2048", 640)]:
+        monkeypatch.setenv("HDMI_TRANSFER_WRITE_MIB", value)
+        assert pipeline.segment_write_budget() == limit * mib
+
+
+def test_pipeline_collects_idle_writes_without_another_frame():
+    idle = threading.Event()
+
+    def poll():
+        idle.set()
+        return True
+
+    with FountainPipeline(lambda *_: False, 64, idle=poll) as pipeline:
+        assert idle.wait(2)
+        assert pipeline.finished.wait(2)
+    assert pipeline.completed
+
+
 def test_pipeline_propagates_decoder_failure_even_with_full_queue():
     def consume(frame, number):
         raise ValueError("Invalid trial")

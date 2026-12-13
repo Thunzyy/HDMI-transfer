@@ -121,6 +121,119 @@ def kinds(events, kind, state=None):
     ]
 
 
+def test_pending_writes_do_not_advance_resume_and_drain_on_stop():
+    from threading import Event
+
+    stream, enc = make_encoder()
+    store = FakeStore()
+    part = store.open(enc.header)
+    started, release = Event(), Event()
+    write = part.write_segment
+
+    def slow_write(index, content):
+        started.set()
+        if not release.wait(3):
+            raise TimeoutError("writer stalled")
+        write(index, content)
+
+    part.write_segment = slow_write
+    rx = SegmentedReceive(store, progress_due=always_due, write_budget=SEG * 4)
+    try:
+        feed_all(rx, frames_for(enc, 0))
+        assert started.wait(1)
+        events = feed_all(rx, frames_for(enc, 1))
+        events += feed_all(rx, frames_for(enc, 1))
+        assert not part.done
+        assert rx.write_stats()["pending_segments"] == 2
+        progress = kinds(events, "progress")
+        assert progress and all(p.data["next_missing_segment"] == 0 for p in progress)
+        assert not kinds(events, "complete")
+    finally:
+        release.set()
+        rx.close()
+    assert list(part.written) == [0, 1]
+    assert b"".join(part.written.values()) == stream[:2 * SEG]
+    assert rx.write_stats()["pending_segments"] == 0
+    assert not part.finalized
+
+
+def test_pending_writes_handle_last_frame_and_out_of_order_resume():
+    stream, enc = make_encoder()
+    store = FakeStore()
+    store.preset(enc.header, [1])
+    rx = SegmentedReceive(store, progress_due=always_due, write_budget=SEG * 2)
+    try:
+        events = []
+        for i in [3, 0, 2]:
+            events.extend(feed_all(rx, frames_for(enc, i)))
+        assert len(kinds(events, "complete")) == 1
+        part = store.partials[enc.header.transfer_id]
+        assert list(part.written) == [3, 0, 2]
+        assert part.written[3] == stream[3 * SEG:]
+        assert part.finalized
+        assert rx.write_stats()["peak_write_bytes"] <= 2 * SEG
+    finally:
+        rx.close()
+
+
+def test_pending_write_error_publishes_no_false_completion_and_retries():
+    stream, enc = make_encoder()
+    store = FakeStore()
+    part = store.open(enc.header)
+    write = part.write_segment
+
+    def fail_once(index, content):
+        part.write_segment = write
+        raise OSError("flush failed")
+
+    part.write_segment = fail_once
+    rx = SegmentedReceive(store, progress_due=always_due, write_budget=4 * SEG)
+    try:
+        # No header after the first failed flush until we explicitly retry.
+        events = feed_all(rx, frames_for(enc, 0, count=30))
+        events += rx.poll_writes(drain=True)
+        errors = kinds(events, "status", "error")
+        assert len(errors) == 1 and errors[0].data["retrying"]
+        assert not kinds(events, "complete")
+        assert not part.done
+        # Late rows without a new header must not stage a duplicate write.
+        skipped = rx.skipped_frames
+        feed_all(rx, frames_for(enc, 0, count=30)[1:])
+        assert rx.skipped_frames - skipped == 29
+        assert not rx.live_segments
+        assert rx.write_stats()["pending_segments"] == 1
+        for index in range(1, enc.segment_count):
+            events += feed_all(rx, frames_for(enc, index, first_seed=121))
+        assert len(kinds(events, "complete")) == 1
+        assert b"".join(part.written[i] for i in range(enc.segment_count)) == stream
+    finally:
+        rx.close()
+
+
+def test_pending_permanent_error_never_publishes_or_restarts():
+    _, enc = make_encoder()
+    store = FakeStore()
+    part = store.open(enc.header)
+
+    def fail(_index, _content):
+        raise segmented_receive.PermanentTransferError("full")
+
+    part.write_segment = fail
+    rx = SegmentedReceive(store, progress_due=always_due, write_budget=4 * SEG)
+    try:
+        events = feed_all(rx, frames_for(enc, 0))
+        events += rx.poll_writes(drain=True)
+        for index in range(enc.segment_count):
+            events += feed_all(rx, frames_for(enc, index))
+        errors = kinds(events, "status", "error")
+        assert len(errors) == 1 and not errors[0].data["retrying"]
+        assert not kinds(events, "complete")
+        assert not part.done and not part.finalized
+        assert rx.write_stats()["pending_segments"] == 0
+    finally:
+        rx.close()
+
+
 def test_full_transfer_emits_complete_with_store_result():
     stream, enc = make_encoder()
     store = FakeStore()

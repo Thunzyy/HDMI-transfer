@@ -28,6 +28,7 @@ import shutil
 import threading
 import time
 from collections.abc import Callable
+from collections.abc import Set as AbstractSet
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -194,7 +195,7 @@ class _FilePrefix:
         self.segment = 0
         self.stamp = None
 
-    def advance(self, path: Path, header: TransferHeader, done: set[int]) -> None:
+    def advance(self, path: Path, header: TransferHeader, done: AbstractSet[int]) -> None:
         # Limit catch-up work after a large hole or resume to two segments.
         end = self.segment
         while end in done and end - self.segment < 2:
@@ -225,7 +226,7 @@ class PartialTransfer:
                  done: set[int], tree_ready: bool) -> None:
         self._dir = directory
         self.header = header
-        self._done = set(done)
+        self._done = frozenset(done)
         self._tree_ready = tree_ready
         self._prefix: _FilePrefix | None = None
         self._entries: list[ManifestEntry] | None = None
@@ -255,8 +256,9 @@ class PartialTransfer:
     # -- public state --------------------------------------------------
     @property
     def done(self) -> frozenset[int]:
-        with self._lock:
-            return frozenset(self._done)
+        # Writers replace this immutable snapshot after committing state.
+        # Reading it must not wait behind file writes, fsync or readback.
+        return self._done
 
     def is_complete(self) -> bool:
         with self._lock:
@@ -291,7 +293,7 @@ class PartialTransfer:
             return 0.0
 
     # -- persistence ---------------------------------------------------
-    def _save_state(self, done: set[int], tree_ready: bool) -> None:
+    def _save_state(self, done: AbstractSet[int], tree_ready: bool) -> None:
         payload = {
             "version": _STATE_VERSION,
             "header": _header_to_json(self.header),

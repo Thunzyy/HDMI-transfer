@@ -26,7 +26,7 @@ from typing import Callable
 
 import cv2
 
-from hdmi_transfer.adapters.fountain_pipeline import FountainPipeline
+from hdmi_transfer.adapters.fountain_pipeline import FountainPipeline, segment_write_budget
 from hdmi_transfer.application.preflight import (
     has_calibration_tag, is_calibration_frame_valid, is_preflight_start_result,
 )
@@ -787,6 +787,9 @@ class ReceiverWorker(threading.Thread):
         return ReceiveSession(
             mode="fountain", profile=self._profile, progress_interval_s=0.2,
             segment_store=self._segment_store,
+            write_budget=segment_write_budget() if (
+                not self._trial and self._profile.block_size == 1 and self._profile.bits_per_channel >= 4
+            ) else 0,
             is_transfer_completed=self._is_transfer_completed,
         )
 
@@ -811,7 +814,11 @@ class ReceiverWorker(threading.Thread):
     def _run_fountain(self, cap: CaptureSource, *, first_frame=None) -> None:
         session = self._new_fountain_session()
 
+        last_frame = 0
+
         def process(result, frames_captured):
+            nonlocal last_frame
+            last_frame = frames_captured
             if self.stop_reason is not None:
                 return False
             if self._trial_segments and (
@@ -819,7 +826,9 @@ class ReceiverWorker(threading.Thread):
             ):
                 return False
             protocol_name = "segmented" if result.segmented is not None else "fountain"
-            events = session.feed_frame_result(protocol_name, result)
+            return publish(session.feed_frame_result(protocol_name, result), frames_captured)
+
+        def publish(events, frames_captured):
             for event in events:
                 data = dict(event.data)
                 data["frames_captured"] = frames_captured
@@ -833,7 +842,10 @@ class ReceiverWorker(threading.Thread):
             return False
 
         try:
-            with FountainPipeline(process, self._profile.bits_per_frame // 8) as pipeline:
+            with FountainPipeline(
+                process, self._profile.bits_per_frame // 8,
+                idle=lambda: publish(session.poll_writes(), last_frame),
+            ) as pipeline:
                 # A 1 px decode can occupy most of the 16.7 ms frame interval.
                 # Read ahead independently, and join before returning the card.
                 dense = self._profile.block_size == 1 and self._profile.bits_per_channel >= 4
@@ -863,6 +875,7 @@ class ReceiverWorker(threading.Thread):
         def report_capture() -> None:
             self._set_runtime_state(capture_stats={
                 **pipeline.stats(),
+                **session.write_stats(),
                 "elapsed_s": round(time.perf_counter() - stats_start, 3),
                 "read": frames_captured,
                 "ring_dropped": getattr(cap, "dropped_frames", 0),

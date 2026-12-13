@@ -15,6 +15,7 @@ from __future__ import annotations
 import time
 from collections import OrderedDict
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -153,6 +154,7 @@ class SegmentedReceive:
         is_completed: Callable[[int], bool] = lambda _id: False,
         progress_due: Callable[[bool], bool],
         clock: Callable[[], float] = time.monotonic,
+        write_budget: int = 0,
     ) -> None:
         self._store = store
         self._is_completed = is_completed
@@ -172,9 +174,34 @@ class SegmentedReceive:
         self._started_at: float | None = None
         self._bytes_written = 0
         self.skipped_frames = 0
+        # The reconstruction thread owns this FIFO. Only the head is ever
+        # submitted to the executor, so a failed write cannot race its retry.
+        if write_budget < 0:
+            raise ValueError("write_budget must be nonnegative")
+        self._write_budget = write_budget
+        self._writer = ThreadPoolExecutor(1, thread_name_prefix="segment-write") if write_budget else None
+        self._owner: PartialTransferPort | None = None
+        self._pending: OrderedDict[int, bytes | memoryview] = OrderedDict()
+        self._job: Future[None] | None = None
+        self._queued_bytes = self._peak_bytes = self._wait_ns = 0
+
+    def write_stats(self) -> dict[str, int | float]:
+        return {
+            "write_budget_bytes": self._write_budget,
+            "pending_segments": len(self._pending),
+            "peak_write_bytes": self._peak_bytes,
+            "write_wait_ms": round(self._wait_ns / 1e6, 2),
+        }
 
     def close(self) -> None:
-        """Release unfinished decoders without touching verified segments."""
+        """Drain verified writes before releasing unfinished decoders."""
+        if self._writer is not None:
+            try:
+                self.poll_writes(drain=True)
+            finally:
+                self._writer.shutdown()
+                self._writer = None
+                self._clear_writes()
         self._decoders.clear()
         self._held.clear()
         if self._cache is not None:
@@ -208,7 +235,11 @@ class SegmentedReceive:
     def feed(self, frame: SegmentedFrame) -> list[ReceiveEvent]:
         if self._started_at is None:
             self._started_at = time.monotonic()
-        events = self._on_header(frame.header) if frame.header is not None else []
+        events = self.poll_writes() if self._job is not None else []
+        if events and (events[-1].kind == "complete" or events[-1].data.get("state") == "error"):
+            return events
+        if frame.header is not None:
+            events.extend(self._on_header(frame.header))
         if frame.kind == "data" and frame.data is not None:
             # Opening the header can finalize a partial. Do not mix inline
             # frames from a conflicting header into a live or parked decoder.
@@ -252,16 +283,26 @@ class SegmentedReceive:
             "state": "receiving",
             **self._summary(partial),
         })]
+        if self._owner is not None and self._owner.header == header and self._job is None:
+            # A transient failure left verified bytes in RAM. Reopen first,
+            # then replay them in order even if the sender has moved on.
+            self._owner = partial
+            self._start_write()
+            events.extend(self.poll_writes(drain=True))
+            if tid not in self._partials:
+                return events
         for key in [k for k in self._held if k[0] == tid]:
             held = self._held.pop(key)
             if (held.segment_count, held.segment_size) != (
                 header.segment_count, header.segment_size,
             ):
                 continue
+            if key[1] in partial.done:
+                continue
             events.extend(self._store_segment(partial, key[1], held.content))
             if tid not in self._partials:  # failed or completed
                 return events
-        if partial.is_complete():
+        if self._owner is not partial and partial.is_complete():
             events.extend(self._complete(partial))
         return events
 
@@ -271,6 +312,11 @@ class SegmentedReceive:
         if tid in self._ignored or tid in self._already:
             return []
         key = (tid, d.segment_index)
+        if self._owner is not None and self._owner.header.transfer_id == tid and d.segment_index in self._pending:
+            # This also covers a retry waiting for a fresh header. Do not
+            # decode a second copy into the pre-header holding area.
+            self.skipped_frames += 1
+            return []
         partial = self._partials.get(tid)
         if partial is not None:
             h = partial.header
@@ -370,7 +416,95 @@ class SegmentedReceive:
         # bytes of the segment, without retaining its padded backing buffer.
         self._held[key] = _HeldSegment(bytes(content), segment_count, segment_size)
 
+    @staticmethod
+    def _retained_size(content: bytes | memoryview) -> int:
+        # Count padding too. A short tail can retain a full decoded row.
+        return len(content.obj) if isinstance(content, memoryview) else len(content)
+
+    def _clear_writes(self) -> None:
+        self._owner = None
+        self._pending.clear()
+        self._queued_bytes = 0
+        self._job = None
+
+    def _start_write(self) -> None:
+        assert self._owner is not None and self._writer is not None
+        index = next(iter(self._pending))
+        self._job = self._writer.submit(self._owner.write_segment, index, self._pending[index])
+
+    def poll_writes(self, *, drain: bool = False, wait: bool = False) -> list[ReceiveEvent]:
+        """Collect disk results on the decoder thread. Only committed rows count."""
+        partial = self._owner
+        if partial is None or self._job is None or (not (drain or wait) and not self._job.done()):
+            return []
+        header = partial.header
+        while self._job is not None:
+            try:
+                self._job.result()
+            except Exception as exc:  # noqa: BLE001 - same store contract as synchronous writes
+                self._job = None
+                if is_permanent(exc):
+                    self._clear_writes()
+                return [self._fail(header.transfer_id, header.name, exc)]
+            _, content = self._pending.popitem(last=False)
+            self._queued_bytes -= self._retained_size(content)
+            self._bytes_written += len(content)
+            del content
+            if not self._pending:
+                self._clear_writes()
+                try:
+                    complete = partial.is_complete()
+                except Exception as exc:  # noqa: BLE001 - handle store errors on this transfer
+                    return [self._fail(header.transfer_id, header.name, exc)]
+                if complete:
+                    return self._complete(partial)
+                break
+            self._start_write()
+            if not drain:
+                break
+        return [self._progress(partial)] if self._progress_due(True) else []
+
     def _store_segment(
+        self, partial: PartialTransferPort, index: int, content: bytes | memoryview,
+    ) -> list[ReceiveEvent]:
+        tid = partial.header.transfer_id
+        if self._writer is None:
+            return self._write_sync(partial, index, content)
+        events = []
+        size = self._retained_size(content)
+        if self._owner is not None and (self._owner is not partial or size > self._write_budget):
+            events = self.poll_writes(drain=True)
+            if tid not in self._partials or any(event.kind == "complete" for event in events):
+                return events
+        # A paused retry owns the budget until its next matching header.
+        if size > self._write_budget or (self._owner is not None and self._owner is not partial):
+            return events + self._write_sync(partial, index, content)
+
+        while self._queued_bytes + size > self._write_budget or len(self._pending) >= 32:
+            start = time.perf_counter_ns()
+            assert self._job is not None
+            # Wait for one slot, not the entire backlog.
+            events.extend(self.poll_writes(wait=True))
+            self._wait_ns += time.perf_counter_ns() - start
+            if tid not in self._partials:
+                if tid not in self._ignored:
+                    h = partial.header
+                    self._hold((tid, index), h.segment_count, h.segment_size, content)
+                return events
+        self._owner = partial
+        self._pending[index] = content
+        self._queued_bytes += size
+        self._peak_bytes = max(self._queued_bytes, self._peak_bytes)
+        if self._job is None:
+            self._start_write()
+        # Drain on the final verified segment, even if capture goes silent.
+        done = partial.done
+        count = partial.header.segment_count
+        if len(done) + len(self._pending) >= count and len(done.union(self._pending)) == count:
+            events.extend(self.poll_writes(drain=True))
+        return events
+
+    def _write_sync(
         self, partial: PartialTransferPort, index: int, content: bytes | memoryview,
     ) -> list[ReceiveEvent]:
         tid = partial.header.transfer_id
@@ -391,9 +525,12 @@ class SegmentedReceive:
         return []
 
     # -- events ---------------------------------------------------------
-    def _summary(self, partial: PartialTransferPort) -> dict[str, object]:
+    def _summary(
+        self, partial: PartialTransferPort, committed: frozenset[int] | None = None,
+    ) -> dict[str, object]:
         h = partial.header
-        done = len(partial.done)
+        indices = partial.done if committed is None else committed
+        done = len(indices)
         return {
             "message": f"Receiving {h.name}: segment {done} / {h.segment_count} done",
             "protocol": "segmented",
@@ -402,7 +539,7 @@ class SegmentedReceive:
             "total_size": h.total_size,
             "segment_count": h.segment_count,
             "segments_done": done,
-            "next_missing_segment": partial.next_missing(),
+            "next_missing_segment": next((i for i in range(h.segment_count) if i not in indices), None),
         }
 
     def _progress(self, partial: PartialTransferPort) -> ReceiveEvent:
@@ -420,7 +557,7 @@ class SegmentedReceive:
                 )
             elif current_segment in done:
                 current_percent = 100.0
-        data = self._summary(partial)
+        data = self._summary(partial, done)
         data.update({
             "repair_code": repair_code(h.transfer_id, h.segment_count, done, data["next_missing_segment"]),
             "decoded_indices": sorted(done),
@@ -499,6 +636,8 @@ class SegmentedReceive:
 
     def _forget(self, tid: int) -> None:
         """Drop everything this session holds for ``tid``."""
+        if self._owner is not None and self._owner.header.transfer_id == tid and self._job is None:
+            self._clear_writes()
         if self._cache is not None:
             self._cache.forget(tid)
         self._partials.pop(tid, None)
