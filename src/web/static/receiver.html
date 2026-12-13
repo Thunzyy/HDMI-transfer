@@ -564,39 +564,55 @@ a.tb-file:hover svg{color:var(--accent)}
   const offlineTuneResult = document.getElementById("offlineTuneResult");
   let previewLastFrameAt = 0;
   let previewLastSeq = 0;
-  let previewWatchdogWarned = false;
   let previewHealthPollInFlight = false;
 
   function markPreviewHeartbeat(seq = null) {
     previewLastFrameAt = Date.now();
-    previewWatchdogWarned = false;
     const n = Number(seq);
     if (Number.isFinite(n) && n > previewLastSeq) {
       previewLastSeq = n;
     }
   }
 
-  async function pollPreviewHealth() {
-    if (previewHealthPollInFlight || stopBtn.disabled) return;
-    previewHealthPollInFlight = true;
-    try {
-      const r = await fetch("/api/receive/status", {cache: "no-store"});
-      if (!r.ok) return;
-      const d = await r.json();
-      if (!d.active) return;
+  let serverId = null;
+  let disconnected = false;
+  let eventsInterrupted = false;
+  let previewFailed = false;
 
-      const seq = Number(d.preview_seq ?? 0);
-      const age = Number(d.preview_age_s);
-      if (Number.isFinite(seq) && seq > previewLastSeq) {
-        markPreviewHeartbeat(seq);
+  function reconcileReceiver(d, instance) {
+    const restarted = serverId && instance && serverId !== instance;
+    serverId = instance || serverId;
+    const recovered = disconnected || restarted;
+    disconnected = false;
+    if (sse && (eventsInterrupted || restarted)) {
+      if (!d.active) {
+        cleanup();
+        setLink("idle");
+        statusMsg.textContent = "Reception interrupted. Press Start to try again.";
         return;
       }
-      if (Number.isFinite(age) && age >= 0 && age <= 1.5) {
-        markPreviewHeartbeat(seq);
+      if (restarted || sse.readyState === 2) {
+        sse.close();
+        connectSSE();
       }
-    } catch {}
-    finally {
-      previewHealthPollInFlight = false;
+      eventsInterrupted = false;
+      statusMsg.textContent = d.message || "";
+    }
+    if (recovered && !d.active && stopBtn.disabled && idlePreviewEnabled) {
+      warmDevice(deviceSelect.value);
+    }
+    if (previewStream.style.display === "none") return;
+    if (recovered || previewFailed) {
+      startPreviewStream(true);
+      return;
+    }
+    if (!d.active || stopBtn.disabled) return;
+    const seq = Number(d.preview_seq ?? 0);
+    if (seq > previewLastSeq || (d.preview_age_s != null && d.preview_age_s <= 1.5)) {
+      markPreviewHeartbeat(seq);
+    } else if (Date.now() - previewLastFrameAt > 6000) {
+      log("warn", "Preview stalled, reconnecting stream...");
+      startPreviewStream(true);
     }
   }
 
@@ -622,6 +638,7 @@ a.tb-file:hover svg{color:var(--accent)}
     const q = Number(previewQualitySelect.value || 75);
     const src = "/api/receive/preview?ts=" + Date.now() + "&quality=" + q;
     if (!force && previewStream.src) return;
+    previewFailed = false;
     previewStream.src = src;
     previewStream.style.display = "block";
     markPreviewHeartbeat();
@@ -631,7 +648,7 @@ a.tb-file:hover svg{color:var(--accent)}
   function stopPreviewStream() {
     clearInterval(previewFrameWatch);
     previewStream.removeAttribute("src");
-    previewStream.src = "";
+    previewFailed = false;
     previewStream.style.display = "none";
   }
 
@@ -1104,12 +1121,12 @@ a.tb-file:hover svg{color:var(--accent)}
   }
   /* ── SSE ────────────────────────────────── */
   function connectSSE() {
+    eventsInterrupted = false;
     sse = new EventSource("/api/receive/events");
 
     sse.addEventListener("status", e => {
       const d = JSON.parse(e.data);
       const protocol = getDisplayProtocol(d);
-      markPreviewHeartbeat();
       if (offlineTuneRun) {
         if (d.state === "tuning") offlineTuneResult.textContent = d.message;
         calibrationStatus.textContent = offlineTuneResult.textContent;
@@ -1186,7 +1203,6 @@ a.tb-file:hover svg{color:var(--accent)}
       const d = JSON.parse(e.data);
       if (d.protocol === "segmented") { renderSegmentedProgress(d); return; }
       const protocol = getDisplayProtocol(d);
-      markPreviewHeartbeat();
       const decoded = Number(d.chunks_decoded || 0);
       const total = Number(d.total_chunks || 0);
       // Progress follows received information (unique droplets for Fountain):
@@ -1222,7 +1238,22 @@ a.tb-file:hover svg{color:var(--accent)}
     });
 
     sse.addEventListener("complete", e => { showComplete(JSON.parse(e.data)); cleanup(); });
-    sse.addEventListener("error", e => { try { const d = JSON.parse(e.data); setLink("error"); statusMsg.textContent = "Error: " + d.message; log("error", d.message); } catch {} cleanup(); });
+    sse.addEventListener("error", e => {
+      // A transport error has no data. EventSource can reconnect on its own.
+      if (e.currentTarget && e.currentTarget !== sse) return;
+      if (!e.data) {
+        eventsInterrupted = true;
+        previewFailed = true;
+        statusMsg.textContent = "Reconnecting to receiver...";
+        return;
+      }
+      const d = JSON.parse(e.data);
+      setLink("error");
+      statusMsg.textContent = d.message === "No active session"
+        ? "Reception interrupted. Press Start to try again." : "Error: " + d.message;
+      log("error", d.message);
+      cleanup();
+    });
     sse.addEventListener("calibrated", e => {
       const d = JSON.parse(e.data);
       const bpc = Number(d.transfer_bpc);
@@ -1276,7 +1307,6 @@ a.tb-file:hover svg{color:var(--accent)}
       }
       cleanup();
     });
-    sse.onerror = () => { if (sse && sse.readyState === EventSource.CLOSED) cleanup(); };
   }
 
   function cleanup() {
@@ -1783,9 +1813,24 @@ a.tb-file:hover svg{color:var(--accent)}
   });
 
   async function pollReceiverState() {
+    if (previewHealthPollInFlight) return;
+    previewHealthPollInFlight = true;
+    const current = sse;
+    let d, instance;
     try {
-      const r = await fetch("/api/receive/status", {cache: "no-store"});
-      const d = await r.json();
+      const r = await fetch("/api/receive/status", {cache: "no-store", signal: AbortSignal.timeout(4000)});
+      if (!r.ok) throw new Error("Status unavailable");
+      instance = r.headers.get("X-Receiver-Instance");
+      d = await r.json();
+    } catch {
+      disconnected = true;
+      return;
+    } finally {
+      previewHealthPollInFlight = false;
+    }
+    if (sse !== current) return;
+    reconcileReceiver(d, instance);
+    try {
       if (d.auto_receive) autoState = d.auto_receive;
       const serverActive = d.active_profile_id ?? null;
       if (serverActive !== activeProfileId) {
@@ -1809,7 +1854,7 @@ a.tb-file:hover svg{color:var(--accent)}
     try {
       const r = await fetch("/api/receive/status");
       const d = await r.json();
-      if (d.active) {
+      if (d.active && !sse && stopBtn.disabled) {
         offlineTuneRun = d.offline_tune === true;
         offlineTuneBtn.disabled = senderProfileSelect.disabled = offlineTuneRun;
         if (message) log("info", message);
@@ -1844,25 +1889,11 @@ a.tb-file:hover svg{color:var(--accent)}
     previewIdle.classList.add("hidden");
   });
   previewStream.addEventListener("error", () => {
-    if (!stopBtn.disabled) return;
+    if (previewStream.style.display === "none") return;
+    previewFailed = true;
     previewIdle.classList.remove("hidden");
-    previewIdle.textContent = "No preview signal";
+    previewIdle.textContent = "Reconnecting preview...";
   });
-  setInterval(async () => {
-    // Watchdog only while actively receiving.
-    if (stopBtn.disabled) return;
-    await pollPreviewHealth();
-    const dt = Date.now() - previewLastFrameAt;
-    if (dt <= 6000) {
-      previewWatchdogWarned = false;
-      return;
-    }
-    if (!previewWatchdogWarned) {
-      log("warn", "Preview stalled, reconnecting stream...");
-      previewWatchdogWarned = true;
-    }
-    startPreviewStream(true);
-  }, 2000);
   startBtn.addEventListener("click", start);
   offlineTuneBtn.addEventListener("click", () => {
     if (!deviceSelect.value) {

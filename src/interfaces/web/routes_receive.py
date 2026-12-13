@@ -6,6 +6,7 @@ import json
 import logging
 import queue
 import time
+import uuid
 from dataclasses import replace
 
 from flask import Flask, Response, jsonify, request
@@ -243,6 +244,8 @@ def start_worker_for_profile(app: Flask, profile: dict):
 
 
 def register_receive_routes(app: Flask) -> None:
+    server_id = uuid.uuid4().hex
+
     def _json_with_sender_cors(payload: dict, status_code: int = 200):
         response = jsonify(payload)
         response.status_code = status_code
@@ -271,7 +274,9 @@ def register_receive_routes(app: Flask) -> None:
             }
         payload["active_profile_id"] = app._profile_store.get_active_id()
         payload["auto_receive"] = app._auto_receive.status()
-        return _json_with_sender_cors(payload)
+        response = _json_with_sender_cors(payload)
+        response.headers["X-Receiver-Instance"] = server_id
+        return response
 
     @app.route("/api/receive/start", methods=["POST"])
     def api_receive_start():

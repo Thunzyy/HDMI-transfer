@@ -289,3 +289,15 @@ def test_api_start_for_a_sender_pc_without_a_device_is_refused(monkeypatch, tmp_
     profile = app._profile_store.create({"name": "No card"})
     response = app.test_client().post("/api/receive/start", json={"profile_id": profile["id"]})
     assert response.status_code == 409
+
+
+def test_receiver_instance_header_changes_only_on_restart(monkeypatch, tmp_path):
+    monkeypatch.setenv("HDMI_TRANSFER_STATE_DIR", str(tmp_path))
+
+    def instance_pair():
+        client = server.create_app(output_dir=str(tmp_path), runtime=False).test_client()
+        return [client.get("/api/receive/status").headers["X-Receiver-Instance"] for _ in range(2)]
+
+    first, same = instance_pair()
+    assert first and first == same
+    assert first != instance_pair()[0]

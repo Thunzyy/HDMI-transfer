@@ -598,3 +598,28 @@ def test_idle_card_keeps_directshow_until_sender_starts(stage, waiting):
             protocol_name="fountain", frames_captured=3600, has_progress=False,
             low_signal_streak=0, no_progress_duration_s=60,
         )
+
+
+def test_failed_ffmpeg_open_retries_original_card_once(monkeypatch):
+    worker = ReceiverWorker(
+        device=0, profile=PROFILES["balanced"], mode="sequential",
+        backend=cv2.CAP_DSHOW, fallback_targets=[("ffmpeg-dshow:Elgato", cv2.CAP_DSHOW)],
+    )
+    attempts = []
+
+    class Capture(_IdleCaptureSource):
+        def __init__(self, source, **kwargs):
+            attempts.append(source)
+            if source == "ffmpeg-dshow:Elgato":
+                raise RuntimeError("Device busy")
+            super().__init__(source, **kwargs)
+
+    def receive(cap):
+        if len(attempts) == 1:
+            worker._request_capture_fallback("black frames")
+        return True
+
+    monkeypatch.setattr("hdmi_transfer.adapters.receive_worker.CaptureSource", Capture)
+    monkeypatch.setattr(worker, "_receive_from", receive)
+    worker.run()
+    assert attempts == [0, "ffmpeg-dshow:Elgato", 0]

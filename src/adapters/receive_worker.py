@@ -416,6 +416,7 @@ class ReceiverWorker(threading.Thread):
         if self._finish_complete_partials():
             return
         pending_targets = list(self._capture_targets)
+        rollback = None
 
         while pending_targets and not self._stop_event.is_set():
             device, backend = pending_targets[0]
@@ -451,6 +452,7 @@ class ReceiverWorker(threading.Thread):
                     _keep_alive=keep_alive,
                 )
                 self._precap = None
+                rollback = None
                 self._publish("status", {
                     "state": "ready",
                     "message": (
@@ -474,11 +476,19 @@ class ReceiverWorker(threading.Thread):
                 return
             except _CaptureFallbackRequested:
                 pending_targets = pending_targets[1:]
+                # The driver may still be releasing the card when FFmpeg
+                # opens it. Keep one way back only until the new open succeeds.
+                if (isinstance(device, int) and backend == cv2.CAP_DSHOW
+                        and str(pending_targets[0][0]).startswith("ffmpeg-dshow:")):
+                    rollback = (device, backend)
                 self._precap = None
                 continue
             except Exception as exc:
                 pending_targets = pending_targets[1:]
                 self._precap = None
+                if rollback is not None:
+                    pending_targets.insert(0, rollback)
+                    rollback = None
                 if pending_targets:
                     self._publish("status", {
                         "state": "fallback",

@@ -161,3 +161,35 @@ def test_later_mode_options_win_so_start_scripts_can_default_to_auto():
     assert parse_args(["--tls", "auto", "--http"]).tls == "http"
     assert parse_args(["--tls", "auto", "--https"]).tls == "https"
     assert parse_args(["--tls", "auto"]).tls == "auto"
+
+
+def test_windows_launcher_retries_native_faults_only(monkeypatch):
+    from hdmi_transfer.web import __main__ as launcher
+
+    waits = []
+    monkeypatch.setattr(launcher.time, "sleep", waits.append)
+    for codes in ([0], [1], [2], [0xC000013A], [0xC0000005, 0], [3, 3, 3]):
+        exits = iter(codes)
+
+        def run(command, *, env, exits=exits):
+            assert env["HDMI_WEB_CHILD"] == "1"
+            assert "hdmi_transfer.web" in command
+            return next(exits)
+
+        monkeypatch.setattr(launcher.subprocess, "call", run)
+        waits.clear()
+        assert launcher._supervise_windows() == codes[-1]
+        assert waits == [1, 2][:len(codes) - 1]
+
+
+def test_windows_receiver_rejects_duplicate_launch_and_releases_lock(monkeypatch, tmp_path):
+    import pytest
+
+    pytest.importorskip("msvcrt")
+    from hdmi_transfer.web.__main__ import _receiver_lock
+
+    monkeypatch.setenv("HDMI_TRANSFER_STATE_DIR", str(tmp_path))
+    with _receiver_lock(5443), pytest.raises(SystemExit, match="already running"), _receiver_lock(5443):
+        pytest.fail("second receiver acquired the same port")
+    with _receiver_lock(5443):
+        pass

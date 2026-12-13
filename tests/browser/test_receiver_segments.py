@@ -60,6 +60,9 @@ STUB = """
 @pytest.fixture(scope="module")
 def server(tmp_path_factory):
     app = create_app(str(tmp_path_factory.mktemp("out")), runtime=False)
+    # No capture manager in this fixture. Serve a decodable image so a
+    # broken preview only occurs when a test explicitly interrupts it.
+    app.view_functions["api_receive_preview"] = app.view_functions["favicon"]
     srv = make_server("127.0.0.1", 0, app, threaded=True)
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
     thread.start()
@@ -296,3 +299,50 @@ def test_receiver_measures_and_shows_offline_sender_code(browser, server):
     assert "2-30-20" in _text(browser, "offlineTuneResult")
     assert browser.find_element(By.ID, "bpcSelect").get_attribute("value") == "2"
     assert browser.find_element(By.ID, "offlineTuneBtn").is_enabled()
+
+
+def test_transport_loss_keeps_session_and_retries_preview(browser, server):
+    _open(browser, server + "/", {})
+    _wait_stream(browser)
+    old = browser.execute_script("""
+        const s = window.__streams.at(-1);
+        s.readyState = 0;
+        for (const fn of s.l.error) fn(new Event('error'));
+        const img = document.getElementById('previewStream');
+        img.dispatchEvent(new Event('error'));
+        return img.src;
+    """)
+    assert browser.execute_script("return window.__streams.at(-1).readyState") == 0
+    WebDriverWait(browser, 6).until(lambda d: d.execute_script(
+        "return document.getElementById('previewStream').src !== arguments[0]", old))
+    assert browser.execute_script("return window.__streams.length") == 1
+    _emit(browser, "error", {"message": "Device unavailable"})
+    assert browser.execute_script("return window.__streams.at(-1).readyState") == 2
+    assert "Device unavailable" in browser.find_element(By.ID, "statusMsg").text
+
+
+def test_restarted_server_recovers_idle_preview_without_replaying_start(browser, server):
+    _open(browser, server + "/", {})
+    _wait_stream(browser)
+    browser.execute_script("""
+        window.__routes["GET /api/receive/status"] = {body:{active:false}};
+        const s = window.__streams.at(-1);
+        s.readyState = 2;
+        for (const fn of s.l.error) fn(new Event('error'));
+    """)
+    WebDriverWait(browser, 7).until(lambda d: "interrupted" in _text(d, "statusMsg"))
+    assert not browser.execute_script("return window.__fetchLog.some(x => x[1] === '/api/receive/start')")
+
+
+def test_idle_preview_reconnects_without_starting_a_worker(browser, server):
+    _open(browser, server + "/", {"GET /api/receive/status": {"body": {"active": False}}})
+    old = browser.execute_script("""
+        const img = document.getElementById('previewStream');
+        img.dispatchEvent(new Event('error'));
+        return img.src;
+    """)
+    WebDriverWait(browser, 6).until(lambda d: d.execute_script("""
+        const img = document.getElementById('previewStream');
+        return img.src !== arguments[0] && img.naturalWidth > 0;
+    """, old))
+    assert browser.execute_script("return window.__streams.length") == 0

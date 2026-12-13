@@ -34,6 +34,10 @@ import ssl
 from dataclasses import dataclass
 import logging
 import os
+import subprocess
+import sys
+import time
+from pathlib import Path
 
 from hdmi_transfer.web import banner, network
 
@@ -166,8 +170,49 @@ def resolve_tls(args: argparse.Namespace, *, ensure=None, port_free=_port_free) 
     return TlsPlan("https", https_port, cert, key)
 
 
+@contextlib.contextmanager
+def _receiver_lock(port: int):
+    """Windows can bind both 0.0.0.0 and 127.0.0.1 on the same port."""
+    import msvcrt
+
+    state = Path(os.environ.get("HDMI_TRANSFER_STATE_DIR", Path.home() / ".hdmi-transfer"))
+    state.mkdir(parents=True, exist_ok=True)
+    with (state / f"receiver-{port}.lock").open("a+b") as lock:
+        lock.seek(0)
+        try:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError as exc:
+            raise SystemExit(f"HDMI Transfer is already running on port {port}.") from exc
+        yield  # Closing the file releases the lock, including on process exit.
+
+
+def _supervise_windows() -> int:
+    """Keep the launcher outside native camera drivers' crash boundary."""
+    command = [sys.executable, "-X", "faulthandler", "-m", "hdmi_transfer.web", *sys.argv[1:]]
+    env = dict(os.environ, HDMI_WEB_CHILD="1")
+    for attempt in range(3):
+        code = subprocess.call(command, env=env)
+        # Windows reports native faults as NTSTATUS, and CRT abort as 3.
+        # Leave Ctrl+C, normal exits and configuration errors alone.
+        status = code & 0xFFFFFFFF
+        if status == 0xC000013A or (status < 0xC0000000 and status != 3):
+            return code
+        if attempt == 2:
+            break
+        print(f"Receiver exited (0x{status:08X}). Restarting ({attempt + 1}/2)...",
+              file=sys.stderr, flush=True)
+        time.sleep(2 ** attempt)
+    return code
+
+
 def main() -> None:
     args = parse_args()
+    if sys.platform == "win32" and not args.debug and not os.environ.get("HDMI_WEB_CHILD"):
+        try:
+            with _receiver_lock(args.port or HTTPS_PORT):
+                raise SystemExit(_supervise_windows())
+        except KeyboardInterrupt:
+            return
 
     _quiet_server(args.debug)
     from hdmi_transfer.interfaces.web import create_app
