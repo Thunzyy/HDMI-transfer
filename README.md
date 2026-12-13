@@ -528,7 +528,7 @@ The 60 fps rows used a saved calibration. The 30 fps rows included manual confir
 
 ### Tuning a 30 Hz display
 
-**Find best settings** works over HDMI alone, including with the standalone **sender.html**. Use the same profile on both PCs and choose the capture card in **Receive**. Click **Find best settings** on the receiver first, then on the sender on the HDMI display. After [30–60 seconds](docs/calibration.md#find-best-settings-tuning), enter the receiver's code on the sender and click **Apply**. For example, `2-30-20` selects 2 bpc, 30 fps and 20% redundancy.
+**Find best settings** works over HDMI alone. Use the same profile on both PCs and choose the capture card in **Receive**. Click **Find best settings** on the receiver first. In the matching **sender.html**, choose [Quick or Full](docs/calibration.md#find-best-settings-tuning) and start the measurement. Quick takes up to a minute. Full compares up to 39 configurations at native 1080p60 in up to four minutes. Enter the receiver's code on the sender and click **Apply**. For example, `2-30-20` selects 2 bpc, 30 fps and 20% redundancy.
 
 At 1080p and 30 Hz the Balanced sweep with 2 bpc selected compares 4, 6 and 8 px blocks at both 3 and 2 bpc. The receiver verifies consecutive segments and the file SHA-256 before recommending a setting. For example, `3-30-15-4` selects 3 bpc, 30 fps, 15% redundancy and the 4 px grid. Use the same grid on both ends. **Balanced** still uses 8 px blocks. You can select 1 bpc manually.
 

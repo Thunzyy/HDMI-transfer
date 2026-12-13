@@ -46,6 +46,7 @@
 .tune-table :is(th,td):nth-last-child(-n+2){text-align:right}
 .tune-table .ui-btn{height:26px;padding:0 9px;font-size:12px}
 .tune-table .current{color:var(--green);font-size:12px}
+.tune-table .estimate{display:block;color:var(--fg-lighter);font-weight:400;font-size:12px}
 .preset-actions{display:flex;align-items:center;gap:8px;margin-bottom:8px}
 .preset-actions select{flex:1;min-width:0}
 .calibration-actions{display:flex;align-items:center;gap:12px;margin-top:12px}
@@ -65,6 +66,7 @@
 #bestBody{container-type:inline-size}
 
 .test-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#tuneMode{width:auto;min-width:0}
 .test-actions a[aria-disabled=true]{opacity:.45;pointer-events:none}
 #trialLink{margin-left:auto}
 .test-hint{font-size:12.5px;color:var(--fg-lighter);margin-top:10px}
@@ -92,6 +94,7 @@
   .page-body{padding:16px}
   .field .ui-field{height:44px}
   .test-actions .ui-btn{flex:1 1 auto}
+  #tuneMode{width:100%;height:44px}
   .danger-row{flex-direction:column;align-items:stretch}
 }
 </style>
@@ -211,7 +214,7 @@
             <h2 class="setting-group-title" id="bestTitle"><svg class="group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>Best settings</h2>
             <div class="card-body" id="bestBody">
               <div class="field" id="pcPresets" hidden>
-                <label for="pcPreset">Top settings · measured rate</label>
+                <label for="pcPreset" id="rankLabel">Top settings · measured rate</label>
                 <div class="preset-actions">
                   <select class="ui-field" id="pcPreset"></select>
                   <button type="button" class="ui-btn" id="applyPreset" disabled>Apply</button>
@@ -235,6 +238,10 @@
             <h2 class="setting-group-title" id="testTitle"><svg class="group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2"/><path d="M6.453 15h11.094"/><path d="M8.5 2h7"/></svg>Find best settings</h2>
             <div class="card-body">
               <div class="test-actions">
+                <select class="ui-field" id="tuneMode" aria-label="Measurement mode">
+                  <option value="quick">Quick · 30–60 s</option>
+                  <option value="full">Full · up to 4 min</option>
+                </select>
                 <button class="ui-btn ui-btn-primary" id="tuneReceiver" type="button" disabled>Start on receiver</button>
                 <a class="ui-btn" id="tuneLink" href="#">Open on sender</a>
                 <a class="ui-btn ui-btn-outline" id="trialLink" href="#">Send a test file</a>
@@ -277,8 +284,12 @@
   let pending = false;
   let calibrationRequested = false;
   let tuningRequested = false;
-  const defaultTuneHint = $("tuneHint").textContent;
-  const tuneInstructions = "On the other PC, open sender.html and click Find best settings.";
+  const quickHint = $("tuneHint").textContent;
+  const defaultTuneHint = () => $("tuneMode").value === "full"
+    ? "For HDMI only, select Full in sender.html too. The receiver follows the mode sent over HDMI."
+    : quickHint;
+  const tuneInstructions = () => "On the other PC, open sender.html, select "
+    + ($("tuneMode").value === "full" ? "Full" : "Quick") + " and click Find best settings.";
   let revision = 0;
   let savedForm = "";
 
@@ -334,6 +345,7 @@
     $("pcCalibrate").disabled = pending || !receiver || (locked && !ownCalibration(receiver));
     $("tuneReceiver").textContent = ownTuning(receiver) ? "Stop measurement" : "Start on receiver";
     $("tuneReceiver").disabled = pending || !receiver || (locked && !ownTuning(receiver));
+    $("tuneMode").disabled = locked;
     const testing = calibrationRequested || tuningRequested || ownCalibration(receiver) || ownTuning(receiver);
     for (const link of [$("tuneLink"), $("trialLink")]) {
       link.setAttribute("aria-disabled", String(testing || pending));
@@ -439,11 +451,15 @@
   function renderBest() {
     const results = Array.isArray(pc.tuning_json) ? pc.tuning_json : [];
     const choices = pc.presets || [];
+    $("rankLabel").textContent = choices.some(p => p.estimated_kbps)
+      ? "Top settings · ranked by estimated rate and frame delivery"
+      : "Top settings · measured rate";
     $("pcPresets").hidden = !choices.length;
     $("pcPreset").replaceChildren(new Option("Choose a configuration", ""));
     choices.forEach((p, index) => {
       const current = isCurrent(p);
-      $("pcPreset").add(new Option(`#${index + 1} · ${p.code} · ${fmtRate(p.kbps)}`, index, false, current));
+      const speed = p.estimated_kbps ? "Est. " + trialRate(p.estimated_kbps) : fmtRate(p.kbps);
+      $("pcPreset").add(new Option(`#${index + 1} · ${p.code} · ${speed}`, index, false, current));
     });
     const measured = results.filter(r => r.ok && !r.probe);
     const best = measured.find(r => r.selected) || measured.reduce((top, r) => (!top || r.kbps > top.kbps ? r : top), null);
@@ -479,12 +495,18 @@
       codeCell.textContent = code || "—";
       if (code) codeCell.className = "trial-code";
       const result = row.insertCell();
-      result.textContent = r.ok ? (r.probe ? "Probe · " : "") + fmtRate(r.kbps) : r.skipped ? "Skipped" : (r.reason ? r.reason[0].toUpperCase() + r.reason.slice(1) : "Failed");
+      result.textContent = r.ok ? (r.probe ? "Probe · " : "") + trialRate(r.kbps) : r.skipped ? "Skipped" : (r.reason ? r.reason[0].toUpperCase() + r.reason.slice(1) : "Failed");
       if (r === best) {
         const badge = document.createElement("span");
         badge.className = "ui-badge ui-badge-accent";
         badge.textContent = "Best";
         result.append(badge);
+      }
+      if (r.ok && r.estimated_kbps) {
+        const estimate = document.createElement("span");
+        estimate.className = "estimate";
+        estimate.textContent = "Est. " + trialRate(r.estimated_kbps);
+        result.append(estimate);
       }
       const action = row.insertCell();
       const preset = pc.trial_presets?.[index];
@@ -506,11 +528,25 @@
     table.hidden = results.length === 0;
   }
 
+  function trialRate(kbps) {
+    return kbps >= 1024 ? (kbps / 1024).toFixed(2) + " MiB/s" : Math.round(kbps) + " KiB/s";
+  }
+
+  function updateTuneLink() {
+    $("tuneLink").href = `/sender?pc=${pc.id}&tune=1` + ($("tuneMode").value === "full" ? "&sweep=full" : "");
+  }
+  $("tuneMode").addEventListener("change", () => {
+    updateTuneLink();
+    showTuneHint(defaultTuneHint());
+  });
+
   function render() {
     renderTitle();
     renderBest();
     updateActions();
-    $("tuneLink").href = `/sender?pc=${pc.id}&tune=1`;
+    $("tuneMode").hidden = !["balanced", "hd1", "hd2", "hd4", "hd6"].includes(pc.profile);
+    if ($("tuneMode").hidden) $("tuneMode").value = "quick";
+    updateTuneLink();
     $("trialLink").href = `/sender?pc=${pc.id}&trial=1`;
   }
 
@@ -626,7 +662,7 @@
       if (tuning) {
         if (!stop && !result.offline_tune) throw new Error("Restart the updated receiver and reload this page.");
         tuningRequested = !stop;
-        showTuneHint(stop ? defaultTuneHint : tuneInstructions);
+        showTuneHint(stop ? defaultTuneHint() : tuneInstructions());
       } else {
         calibrationRequested = !stop;
         showAction(stop ? "Calibration stopped." : "Click Calibrate on the sender. Waiting for the pattern…");
@@ -649,12 +685,12 @@
           followCalibration(rx);
           if (ownTuning(rx)) {
             tuningRequested = true;
-            showTuneHint(rx.state === "tuning" ? "Keep the sender in full screen until the measurement finishes." : tuneInstructions);
+            showTuneHint(rx.state === "tuning" ? "Keep the sender in full screen until the measurement finishes." : tuneInstructions());
           } else if (tuningRequested) {
             tuningRequested = false;
             showTuneHint(rx.offline_tune && Number(rx.sender_profile_id) === id && rx.best
               ? "Enter the sender code under Receiver code in sender.html, then click Apply."
-              : defaultTuneHint);
+              : defaultTuneHint());
           }
           const [text, tone] = describe(rx);
           const live = $("liveStatus");

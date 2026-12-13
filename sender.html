@@ -456,8 +456,9 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
     <div class="side-note" id="displaySummary" role="status" hidden></div>
     <select class="side-select" id="transferPreset" aria-label="Transfer preset" hidden></select>
     <select class="side-select" id="sweepRange" aria-label="Measurement range">
-      <option value="current">Measure current profile</option>
-      <option value="dense">1080p · up to 15 bits/pixel</option>
+      <option value="current">Quick · current profile</option>
+      <option value="dense">Quick · 1080p up to 15 bits/pixel</option>
+      <option value="full">Full · 1080p · up to 4 min</option>
     </select>
     <button class="side-btn" id="tuneBtn" type="button">Find best settings</button>
     <div id="offlineTune" class="side-note">
@@ -1494,8 +1495,42 @@ function fmtDuration(seconds) {
   return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
-// Recheck the highest-rate 1 px modes after the other grids. Each pass
-// has a fresh file and the same memory bound. No return link is needed.
+// Full HD layouts at native and half refresh.
+// Both paths use the same intermediate grids even after a fast trial passes.
+function fullTuningCandidates(top) {
+  const rates = top >= 50 ? [top, Math.floor(top / 2)] : [top];
+  const grids = [[1, [5, 4]], [2, [5, 4, 3, 2]], [4, [4, 3, 2]],
+    [6, [4, 3, 2]], [8, [3, 2, 1]]];
+  const plan = [];
+  for (const [block_size, depths] of grids) {
+    const profile = block_size === 8 ? "balanced" : "hd" + block_size;
+    for (const bpc of depths) {
+      for (const fps of rates) plan.push({profile, block_size, bpc, fps});
+    }
+  }
+  return plan;
+}
+
+function fullOfflineTrials(top) {
+  const first = [];
+  for (const item of fullTuningCandidates(top)) {
+    if (item.block_size !== 1) {
+      first.push(item);
+      continue;
+    }
+    // Confirm both rates, including the 30 fps alternatives on a 60 Hz
+    // display. A layout must survive two independent files to qualify.
+    const base = {...item, confirm: true};
+    first.push(base, {...base, aligned: true});
+    if (item.bpc === 5) {
+      first.push({...base, mixed: true}, {...base, mixed: true, aligned: true});
+      if (item.fps === top) first.push({...base, aligned: true, paired: true});
+    }
+  }
+  return first.concat(first.filter(c => c.confirm).reverse());
+}
+
+// Quick rechecks the highest-rate 1 px modes after the other grids.
 function offlineTrials(candidates, compare545 = false, comparePairs = false) {
   const top = Math.max(...candidates.map(c => c.fps));
   // Each full-rate layout gets its own fresh confirmation file.
@@ -1933,6 +1968,7 @@ function createDenseRenderer(canvas) {
   const displaySetup = document.getElementById("displaySetup");
   const displaySummary = document.getElementById("displaySummary");
   const sweepRange = document.getElementById("sweepRange");
+  if (new URLSearchParams(location.search).get("sweep") === "full") sweepRange.value = "full";
   const transferPreset = document.getElementById("transferPreset");
   const rgb545 = document.getElementById("rgb545");
   const gpuRender = document.getElementById("gpuRender");
@@ -2336,7 +2372,9 @@ function createDenseRenderer(canvas) {
   }
 
   function updateChips() {
-    sweepRange.hidden = !!runtimeOptions.senderPc || !["balanced", "hd1", "hd2", "hd4", "hd6"].includes(config.profileName);
+    sweepRange.hidden = !["balanced", "hd1", "hd2", "hd4", "hd6"].includes(config.profileName);
+    sweepRange.querySelector('[value="dense"]').hidden = !!runtimeOptions.senderPc;
+    if (runtimeOptions.senderPc && sweepRange.value === "dense") sweepRange.value = "current";
     rgb545.parentElement.hidden = !supports545(config.bpc, config.blockSize);
     gpuRender.parentElement.hidden = config.blockSize !== 1 || config.bpc < 4 || use545();
     const rs = config.protocol === "fountain" && segmentCodec() !== "fountain";
@@ -4632,6 +4670,7 @@ function createDenseRenderer(canvas) {
   function refreshTuneButton() {
     if (!tuneBtn) return;
     tuneBtn.textContent = state.tuning ? "Stop tuning" : "Find best settings";
+    sweepRange.disabled = state.tuning || state.running;
     tuneBtn.disabled = !state.tuning && state.running;
     testFileBtn.disabled = state.tuning || !runtimeOptions.senderPc || state.running;
   }
@@ -5043,11 +5082,11 @@ function createDenseRenderer(canvas) {
   const codeForm = document.getElementById("tuningCodeForm");
   const codeInput = document.getElementById("tuningCode");
 
-  async function sendOfflineSweep(deadline) {
+  async function sendOfflineSweep(deadline, full) {
     config.detectedHz = await detectRefreshRate(24);
-    const dense = !sweepRange.hidden && (sweepRange.value === "dense" ||
-      (displaySetup.value === "auto" && config.profileName === "hd1"));
-    const candidates = offlineTrials(tuningCandidates(dense ? 5 : config.bpc),
+    const dense = full || (!sweepRange.hidden && (sweepRange.value === "dense" ||
+      (displaySetup.value === "auto" && config.profileName === "hd1")));
+    const candidates = full ? fullOfflineTrials(topTuningFps()) : offlineTrials(tuningCandidates(dense ? 5 : config.bpc),
       dense || supports545(5, 1), dense || !alignSegments.checked);
     const count = candidates.length;
     const originalBlock = config.blockSize;
@@ -5096,19 +5135,20 @@ function createDenseRenderer(canvas) {
         state.preflightFrames++;
       }
       let header, pace = 1;
-      for (const [index, { bpc, fps, profile, block_size: block, confirm, mixed = false, paired = false }] of candidates.entries()) {
+      for (const [index, candidate] of candidates.entries()) {
+        const { bpc, fps, profile, block_size: block, confirm, mixed = false, paired = false } = candidate;
         setSweepGrid(block);
         // Preserve time for every control marker and the final result.
         // On slower displays trim the next synthetic file, never its FPS
         // or parity budget. The actual elapsed time still determines rank.
         const available = ((deadline - performance.now()) / 1000 - 3) / (count - index) - 1.1;
         if (available < (count > 13 ? 2 : 2.5)) throw new Error("Display too slow. Try a lower profile.");
-        const seconds = Math.min(19, 38 / count, available) * pace;
+        const seconds = Math.min(full ? 2.6 : 38 / count, 19, available) * pace;
         const frameSize = segmentFrameSize(bpc, mixed);
         const inline = inlineEnabled(bpc, block);
         const codec = dense && supportsRS(bpc, block) ? "zones" : segmentCodec(bpc, block);
         const payload = frameSize - (inline ? inlinePrefixSize("tuning.bin", codec) : SEG_DATA_HEADER_LEN);
-        const aligned = codec !== "fountain" && (paired || (!dense && alignSegments.checked));
+        const aligned = codec !== "fountain" && (paired || !!candidate.aligned || (!dense && alignSegments.checked));
         const plan = tuningPlan(payload, fps, seconds, 65, false, inline, aligned);
         const { stream, transfer, hash } = await makeTrialFile(payload, plan);
         header = transfer.header;
@@ -5212,7 +5252,8 @@ function createDenseRenderer(canvas) {
       canvasWrap.classList.add("active");
       try {
         // Exclude the fullscreen notice from the measurement budget.
-        await sendOfflineSweep(performance.now() + 59000);
+        const full = !sweepRange.hidden && sweepRange.value === "full";
+        await sendOfflineSweep(performance.now() + (full ? 210000 : 59000), full);
       } finally {
         canvasWrap.classList.remove("active");
         state.preflightPayload = null;
@@ -5271,7 +5312,8 @@ function createDenseRenderer(canvas) {
     const results = [];
     let best = null;
     const start = performance.now();
-    const deadline = start + 58000;
+    const full = !sweepRange.hidden && sweepRange.value === "full";
+    const deadline = start + (full ? 235000 : 58000);
     const { cancelled, error } = await trialSession(async () => {
       const remaining = () => (deadline - performance.now()) / 1000;
       // Measure on the fullscreen display, which may have changed since load.
@@ -5287,16 +5329,20 @@ function createDenseRenderer(canvas) {
         return result;
       };
 
-      // Short probes measure the cost of losses. Reserve the bulk of the
-      // minute for consecutive segments on the most promising paths.
-      for (const { ceilingKbps, ...candidate } of tuningCandidates()) {
+      // Full probes every grid within budget, even after a fast pass.
+      // Keep time for real validation files. Probes alone can never win.
+      const candidates = full ? fullTuningCandidates(topTuningFps()) : tuningCandidates();
+      const probeDeadline = start + (full ? 165000 : 25500);
+      for (const { ceilingKbps, ...candidate } of candidates) {
         if (!state.tuning) return;
-        if (remaining() < 36 || (shortlist.length && ceilingKbps <= shortlist[0].estimate)) {
+        const skip = full ? performance.now() + 3500 >= probeDeadline
+          : remaining() < 36 || (shortlist.length && ceilingKbps <= shortlist[0].estimate);
+        if (skip) {
           results.push({ ...candidate, ok: false, skipped: true });
           continue;
         }
         const probe = await measure({ ...candidate, redundancy_pct: 75 }, 3, true,
-          Math.min(start + 25500, performance.now() + 10500));
+          Math.min(probeDeadline, performance.now() + 10500));
         if (!probe.ok) continue;
         // One missed image on a short probe can move the estimated loss
         // by several points. Reserve two more frame slots until a longer
@@ -5304,6 +5350,7 @@ function createDenseRenderer(canvas) {
         const uncertainty = 200 / probe.sample_frames;
         const extra = Math.max(probe.recommended,
           5 * Math.ceil((10 + probe.loss_pct + uncertainty) / 5));
+        if (full && extra > 65) continue;
         const estimate = probe.kbps * 175 / (100 + extra);
         // A 3 s probe can take longer when drawing or capture falls behind
         // the display clock. Size the sustained trial at the observed pace.
@@ -5325,6 +5372,17 @@ function createDenseRenderer(canvas) {
         if (sample.ok && (!best || sample.kbps > best.kbps)) best = sample;
         return sample;
       };
+      if (full) {
+        let verified = 0;
+        for (const setup of shortlist) {
+          if (!state.tuning || remaining() < 10 || verified === 5) break;
+          const seconds = Math.min(20, (remaining() - 3) / Math.min(5 - verified, shortlist.length));
+          const result = await validate(setup, Math.max(6, seconds));
+          if (result.ok) verified++;
+        }
+        if (best) best.selected = true;
+        return;
+      }
       const firstSeconds = close ? (remaining() - 7) / 2 : Math.min(32, remaining() - 17);
       const first = await validate(leader, Math.max(10, firstSeconds));
       if (!state.tuning) return;

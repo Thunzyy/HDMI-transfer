@@ -569,6 +569,51 @@ def test_offline_dense_sweep_rechecks_full_rate_after_fallbacks_only():
     """) == [5, 4, 0, 0, 0, 0, 4, 5]
 
 
+def test_full_sweep_grid_coverage_confirmation_and_receiver_limit():
+    from collections import Counter
+
+    from hdmi_transfer.adapters.offline_tuning import FULL_LIMIT, QUICK_LIMIT
+
+    helpers = (SENDER / "segmented_sender.js").read_text(encoding="utf-8")
+    plans = _run_node_snippet(helpers + """
+      console.log(JSON.stringify([60, 30].map(fullOfflineTrials)));
+    """)
+    assert len(plans[0]) == FULL_LIMIT
+    for hz, plan in zip((60, 30), plans, strict=True):
+        assert QUICK_LIMIT < len(plan) <= FULL_LIMIT
+        rates = {60, 30} if hz == 60 else {30}
+        assert {r["fps"] for r in plan} == rates
+        for fps in rates:
+            for block in (2, 4, 6):
+                assert {2, 3, 4} <= {r["bpc"] for r in plan if r["block_size"] == block and r["fps"] == fps}
+        layouts = Counter((r["block_size"], r["bpc"], r["fps"], r.get("mixed"),
+                           r.get("aligned"), r.get("paired")) for r in plan)
+        assert len(layouts) == (39 if hz == 60 else 20)
+        assert all(n == (2 if layout[0] == 1 else 1) for layout, n in layouts.items())
+
+
+def test_full_connected_search_validates_five_after_skipping_failed_probes():
+    src = (SENDER / "app.js").read_text(encoding="utf-8")
+    helpers = (SENDER / "segmented_sender.js").read_text(encoding="utf-8")
+    rows = _run_node_snippet(helpers + _function(src, "findBestSettings") + """
+      const state = {tuning:false}, runtimeOptions = {senderPc:{redundancy_pct:40}};
+      const config = {}, sweepRange = {value:"full"}, senderPcInfo = {}, tuneDetails = {};
+      const detectRefreshRate = async () => 60, topTuningFps = () => 60;
+      const renderTuneResults = () => {}, tuneKey = () => "";
+      const trialSession = async work => {state.tuning=true; await work(); return {}};
+      const measurePass = async (item, seconds, probe) => ({
+        ...item, ok:item.block_size >= 2, sample_frames:30, recommended:25, loss_pct:0,
+        kbps:1000/item.block_size, seconds, probe
+      });
+      const finishTuning = (_, rows) => console.log(JSON.stringify(rows));
+      await findBestSettings();
+    """)
+    assert len([r for r in rows if r["probe"]]) == 30
+    validated = [r for r in rows if not r["probe"] and r["ok"]]
+    assert len(validated) == 5
+    assert [r for r in rows if r.get("selected")] == [validated[0]]
+
+
 def test_pooled_rs_planning_and_tiled_repair_match_scalar_encoding():
     helpers = "\n".join((SENDER / f).read_text(encoding="utf-8") for f in (
         "wasm.generated.js", "rs.js", "segmented_sender.js",

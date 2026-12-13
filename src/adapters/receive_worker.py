@@ -550,10 +550,11 @@ class ReceiverWorker(threading.Thread):
         return True
 
     def _run_offline_tune(self, cap) -> None:
-        from hdmi_transfer.adapters.offline_tuning import OfflineTuning
+        from hdmi_transfer.adapters.offline_tuning import QUICK_LIMIT, OfflineTuning
 
         sweep = OfflineTuning(self._profile)
-        deadline = time.monotonic() + 70
+        started = time.monotonic()
+        deadline = started + 70
         while not self._stop_event.is_set() and time.monotonic() < deadline:
             ret, frame = cap.read()
             if not ret:
@@ -566,6 +567,10 @@ class ReceiverWorker(threading.Thread):
                 lambda profile: self._sample_grid(sized, profile),
             )
             if event:
+                # The sender announces the sweep length over HDMI. Do not
+                # renew the deadline on each marker or require a shared LAN.
+                if sweep.count > QUICK_LIMIT:
+                    deadline = started + 230
                 if event["state"] == "tuned":
                     if event["best"] and self._on_tuned:
                         try:

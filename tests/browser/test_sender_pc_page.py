@@ -254,6 +254,36 @@ def test_settings_distinguishes_offline_receiver_from_network_sender(browser, se
     assert frame.get_attribute("src") == f"{server}/sender/app?pc={pc['id']}&tune=1"
 
 
+def test_full_mode_reports_estimates_and_opens_matching_sender(browser, server):
+    from selenium.webdriver.support.ui import Select
+
+    rows = [
+        {"profile": "hd1", "codec": "zones", "bpc": 5, "fps": 60, "redundancy_pct": 35,
+         "kbps": 77097.4, "estimated_kbps": 88958.5, "mixed": True, "aligned": True, "ok": True},
+        {"profile": "hd1", "codec": "zones", "bpc": 5, "fps": 30, "redundancy_pct": 25,
+         "kbps": 63810.9, "estimated_kbps": 89335.3, "aligned": True, "ok": True, "selected": True},
+    ]
+    pc = new_pc(server, tuned_at=1765000000, tuned_kbps=63810.9, tuning_json=rows)
+    wait = open_page(browser, server, pc["id"])
+    wait.until(loaded)
+    first = browser.find_element(By.ID, "pcPreset").find_elements(By.TAG_NAME, "option")[1]
+    assert "5-30-25-1-za" in first.text and "87.24 MiB/s" in first.text
+    result = browser.find_element(By.CSS_SELECTOR, "#tuneTable .best td:nth-child(5)")
+    assert "62.32 MiB/s" in result.text and "Est. 87.24 MiB/s" in result.text
+    mode = Select(browser.find_element(By.ID, "tuneMode"))
+    assert mode.first_selected_option.get_attribute("value") == "quick"
+    mode.select_by_value("full")
+    assert "Full in sender.html" in browser.find_element(By.ID, "tuneHint").text
+    browser.find_element(By.ID, "tuneLink").click()
+    try:
+        browser.switch_to.frame("sender-frame")
+        wait.until(lambda d: d.find_element(By.ID, "senderPcSelect").get_property("value") == str(pc["id"]))
+        scope = browser.find_element(By.ID, "sweepRange")
+        assert scope.is_displayed() and scope.get_property("value") == "full"
+    finally:
+        browser.switch_to.default_content()
+
+
 def test_untuned_pc_has_no_table(browser, server):
     pc = new_pc(server)
     wait = open_page(browser, server, pc["id"])

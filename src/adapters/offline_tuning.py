@@ -21,6 +21,10 @@ from hdmi_transfer.core.protocols.segmented import (
 CONTROL_MAGIC = 0x4843
 TRIAL_MAGIC = 0x4854
 _TRIAL_NAME = "tuning.bin"
+# Quick has at most 15 passes. Full has 39 layouts and 13 confirmation
+# passes at 60 Hz. Keep the receiver's resource and time limits bounded.
+QUICK_LIMIT = 15
+FULL_LIMIT = 52
 
 
 class OfflineTuning:
@@ -94,7 +98,7 @@ class OfflineTuning:
         run, index, count = (meta.get(k) for k in ("run", "index", "count"))
         if not isinstance(run, str) or not re.fullmatch("[0-9a-f]{16}", run):
             return None
-        if type(count) is not int or type(index) is not int or not 1 <= count <= 15:
+        if type(count) is not int or type(index) is not int or not 1 <= count <= FULL_LIMIT:
             return None
         if self.run is not None and (run != self.run or count != self.count):
             return None
@@ -151,7 +155,7 @@ class OfflineTuning:
         if payload <= 0 or segment_k(h.segment_size, payload) > 4096:
             return None
         if confirm:
-            # Only full-rate dense inline passes use the extra-loss replay.
+            # Only dense inline passes use the extra-loss replay.
             if profile.block_size != 1 or bpc not in (4, 5) or not inline:
                 return None
             self._confirm[index] = set()
@@ -175,7 +179,8 @@ class OfflineTuning:
         if codec != "fountain":
             self.results[-1].update(codec=codec, aligned=aligned, mixed=mixed, interleave=depth)
         label = "14-bit RGB" if mixed else f"{bpc} bpc"
-        return dict(state="tuning", message=f"Measuring {index + 1}/{count} · {profile.block_size} px · {label} · {fps} fps")
+        mode = "Full" if count > QUICK_LIMIT else "Quick"
+        return dict(state="tuning", message=f"{mode} · Measuring {index + 1}/{count} · {profile.block_size} px · {label} · {fps} fps")
 
     @staticmethod
     def _frames(k: int, inline: bool, extra: int) -> int:

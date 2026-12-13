@@ -841,7 +841,7 @@ def test_offline_tune_1080p30_canvas_to_receiver_without_network(browser):
         browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)
 
 
-@pytest.mark.parametrize("range_selector", [False, True])
+@pytest.mark.parametrize("range_selector", [False, True, "full"])
 def test_offline_dense_sweep_repeats_full_rate_grids_with_new_files(browser, range_selector):
     """Read only control markers from a real sweep without stalling the dense sender."""
     import json
@@ -861,10 +861,11 @@ def test_offline_dense_sweep_repeats_full_rate_grids_with_new_files(browser, ran
           document.getElementById("alignSegments").checked = false;
           codec.value = arguments[0] ? "fountain" : "zones";
           codec.dispatchEvent(new Event("change"));
-          if (arguments[0]) document.getElementById("sweepRange").value = "dense";
+          if (arguments[0]) document.getElementById("sweepRange").value = arguments[0] === "full" ? "full" : "dense";
         """, range_selector)
         click_ready(browser, "tuneBtn")
-        WebDriverWait(browser, 65).until(lambda d: d.find_element(By.ID, "tuningCode").is_displayed())
+        full = range_selector == "full"
+        WebDriverWait(browser, 225 if full else 65).until(lambda d: d.find_element(By.ID, "tuningCode").is_displayed())
         assert browser.execute_script("return window.calls") == []
         sweep = OfflineTuning()
         markers = {}
@@ -877,9 +878,16 @@ def test_offline_dense_sweep_repeats_full_rate_grids_with_new_files(browser, ran
             if frame and frame.header and sweep.feed(bgr):
                 marker = json.loads(frame.header.name)
                 markers[marker["index"]] = marker
-        assert list(markers) == list(range(16))
-        assert len(markers[15]["elapsed"]) == 15
+        count = 52 if full else 15
+        assert list(markers) == list(range(count + 1))
+        assert len(markers[count]["elapsed"]) == count
         confirmed = [m for m in markers.values() if m.get("confirm")]
+        if full:
+            assert len(confirmed) == 26 and len({m["hash"] for m in confirmed}) == 26
+            assert {m["fps"] for m in confirmed} == {30, 60}
+            assert len(sweep._confirmed_results()) == 39
+            assert browser.find_element(By.ID, "bpcSelect").get_attribute("value") == "2"
+            return
         assert [(m["bpc"], m["fps"], m["profile"]) for m in confirmed] == [
             (5, 60, "hd1"), (5, 60, "hd1"), (5, 60, "hd1"), (4, 60, "hd1"),
             (4, 60, "hd1"), (5, 60, "hd1"), (5, 60, "hd1"), (5, 60, "hd1"),

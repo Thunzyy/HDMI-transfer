@@ -178,8 +178,42 @@ function fmtDuration(seconds) {
   return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
-// Recheck the highest-rate 1 px modes after the other grids. Each pass
-// has a fresh file and the same memory bound. No return link is needed.
+// Full HD layouts at native and half refresh.
+// Both paths use the same intermediate grids even after a fast trial passes.
+function fullTuningCandidates(top) {
+  const rates = top >= 50 ? [top, Math.floor(top / 2)] : [top];
+  const grids = [[1, [5, 4]], [2, [5, 4, 3, 2]], [4, [4, 3, 2]],
+    [6, [4, 3, 2]], [8, [3, 2, 1]]];
+  const plan = [];
+  for (const [block_size, depths] of grids) {
+    const profile = block_size === 8 ? "balanced" : "hd" + block_size;
+    for (const bpc of depths) {
+      for (const fps of rates) plan.push({profile, block_size, bpc, fps});
+    }
+  }
+  return plan;
+}
+
+function fullOfflineTrials(top) {
+  const first = [];
+  for (const item of fullTuningCandidates(top)) {
+    if (item.block_size !== 1) {
+      first.push(item);
+      continue;
+    }
+    // Confirm both rates, including the 30 fps alternatives on a 60 Hz
+    // display. A layout must survive two independent files to qualify.
+    const base = {...item, confirm: true};
+    first.push(base, {...base, aligned: true});
+    if (item.bpc === 5) {
+      first.push({...base, mixed: true}, {...base, mixed: true, aligned: true});
+      if (item.fps === top) first.push({...base, aligned: true, paired: true});
+    }
+  }
+  return first.concat(first.filter(c => c.confirm).reverse());
+}
+
+// Quick rechecks the highest-rate 1 px modes after the other grids.
 function offlineTrials(candidates, compare545 = false, comparePairs = false) {
   const top = Math.max(...candidates.map(c => c.fps));
   // Each full-rate layout gets its own fresh confirmation file.

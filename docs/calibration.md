@@ -134,6 +134,22 @@ phase explicitly. Video-file reception keeps its existing playback path.
 
 ## Find best settings (tuning)
 
+Choose **Quick** for a first measurement or **Full** to compare more settings.
+Use the updated receiver and sender together. The v0.5.0 receiver accepts up
+to 15 passes and cannot read a Full sweep.
+
+| Mode | Standalone sender at 1080p60 | Time budget |
+| --- | --- | --- |
+| Quick · current profile | Uses the selected profile and its fallbacks | Up to 1 minute |
+| Quick · 1080p up to 15 bits/pixel | Includes dense trials even from a low-bit profile | Up to 1 minute |
+| Full · 1080p | 39 layouts across 52 passes, with a second file for every 1 px layout | Up to 4 minutes |
+
+Full compares 60 and 30 fps on a 60 Hz display. It tries 4 and 5 bpc at
+1 px, 2–5 bpc at 2 px, 2–4 bpc at 4 and 6 px, and 1–3 bpc at 8 px.
+It includes RGB 5/4/5, aligned and unaligned segments, and an interleaved
+pair at the highest rate. At 30 Hz it uses 20 layouts across 27 passes.
+The Full option applies to the 1080p profiles from 1 through 8 px.
+
 ### Two PCs on separate networks
 
 1. On the receiving PC, open **Settings → Sender PCs**, choose the sending
@@ -144,12 +160,10 @@ phase explicitly. Video-file reception keeps its existing playback path.
 2. On the other PC, open the current **sender.html** on the HDMI display.
    Use the same preset. If using the served **Send** page, select **No sender PC**
    for this one-way measurement. No file selection is needed.
-3. For a native 1080p signal, choose **1080p · up to 15 bits/pixel** to
-   include dense grids, RGB 5/4/5 and interleaving even when the current
-   transfer uses fewer bits. **Measure current profile** keeps the sweep
-   tied to the current settings. Click **Find best settings** on the sender.
-   Leave the fullscreen image
-   unobstructed for **30–60 seconds**. To cancel, press Escape on the sender
+3. Choose the measurement mode in **sender.html** and click **Find best settings**.
+   The sender sets the mode over HDMI. The receiver detects it automatically
+   and displays the trial number and total. Leave the fullscreen image
+   unobstructed until the sweep finishes. To cancel, press Escape on the sender
    and click **Stop measurement** in Settings or **Stop** in Receive.
 4. Type the code shown on the receiving PC into **Receiver code** on the
    sender and click **Apply**.
@@ -253,7 +267,7 @@ uses the original Fountain format.
 For resume, keep the same grid, bit layout, alignment and codec.
 Changing the frame payload can change segment boundaries.
 
-The offline sender repeats each full-rate 1 px setting at the end of
+In Quick mode the offline sender repeats each full-rate 1 px setting at the end of
 the sweep, in reverse order. At 60 Hz this gives 10 trials with 4 bpc
 or 11 with 5 bpc enabled. Selecting 5 bpc and Reed-Solomon adds two
 14-bit trials at the highest frame rate. With alignment off, the sender
@@ -365,6 +379,10 @@ On the sending PC, open its profile in the receiver's web interface and click
 **Open on sender**. This opens **Send** with that PC selected. Click
 **Find best settings** there to start both sides over the network. Leave
 **Start on receiver** for the separate-network procedure above.
+
+With HTTP feedback, Full probes up to 30 combinations of grid, color depth
+and frame rate at 1080p60. It reserves time for longer verification files
+and stops after five successful configurations or when the time budget runs out.
 
 When the sender opens **Send** from the receiver and selects a **Sender PC**,
 **Find best settings** can use HTTP feedback. It uses the same display filter,
