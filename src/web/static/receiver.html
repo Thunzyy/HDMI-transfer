@@ -282,6 +282,8 @@ a.tb-file:hover svg{color:var(--accent)}
           <option value="">No sender PC</option>
         </select>
         <div class="config-hint" id="senderProfileTuned" role="status"></div>
+        <select class="ui-field config-select" aria-label="Measured settings" id="presetSelect" hidden></select>
+        <a class="config-link" id="editSenderProfile" hidden>All transfer settings</a>
         <button type="button" class="ui-btn" id="offlineTuneBtn">Find best settings</button>
         <div class="config-hint" id="offlineTuneResult" role="status" aria-live="polite"></div>
         <a class="config-link" href="/settings#senderProfiles">Manage sender PCs</a>
@@ -337,11 +339,11 @@ a.tb-file:hover svg{color:var(--accent)}
           </span>
         </div>
         <select class="ui-field config-select" id="bpcSelect">
-          <option value="1">1 bpc (safest fallback)</option>
-          <option value="2" selected>2 bpc</option>
-          <option value="3">3 bpc (very clean HDMI only)</option>
-          <option value="4">4 bpc</option>
-          <option value="5">5 bpc</option>
+          <option value="1">1 bpc · 3 bits/block</option>
+          <option value="2" selected>2 bpc · 6 bits/block</option>
+          <option value="3">3 bpc · 9 bits/block</option>
+          <option value="4">4 bpc · 12 bits/block</option>
+          <option value="5">5 bpc · 15 bits/block</option>
         </select>
       </div>
       <div class="config-field">
@@ -987,6 +989,7 @@ a.tb-file:hover svg{color:var(--accent)}
     offlineTuneRun = options.offlineTune === true;
     offlineTuneBtn.disabled = senderProfileSelect.disabled = offlineTuneRun;
     if (offlineTuneRun) {
+      statusMsg.textContent = "";
       offlineTuneResult.textContent = "Now click Find best settings on the sender. Use the same profile.";
     }
     calibrateOnlyRun = options.calibrateOnly === true;
@@ -1122,6 +1125,7 @@ a.tb-file:hover svg{color:var(--accent)}
   /* ── SSE ────────────────────────────────── */
   function connectSSE() {
     eventsInterrupted = false;
+    presetSelect.disabled = true;
     sse = new EventSource("/api/receive/events");
 
     sse.addEventListener("status", e => {
@@ -1129,6 +1133,9 @@ a.tb-file:hover svg{color:var(--accent)}
       const protocol = getDisplayProtocol(d);
       if (offlineTuneRun) {
         if (d.state === "tuning") offlineTuneResult.textContent = d.message;
+        else if (d.calibration_state === "incomplete") {
+          offlineTuneResult.textContent = "Move the pointer away from the sender’s screen edge and hide any overlays.";
+        }
         calibrationStatus.textContent = offlineTuneResult.textContent;
         return;
       }
@@ -1288,7 +1295,10 @@ a.tb-file:hover svg{color:var(--accent)}
             + (best.block_size ? " · " + best.block_size + " px" : "");
           modeSelect.value = "fountain";
           bpcSelect.value = String(best.bpc);
-          if (best.estimated_kbps) offlineTuneResult.textContent += " · ~" + Math.round(best.estimated_kbps) + " KB/s";
+          if (best.estimated_kbps) offlineTuneResult.textContent += " · Est. " + (best.estimated_kbps / 1024).toFixed(2) + " MiB/s";
+          if (best.block_size >= 8 && d.tuning_json?.some(row => row.block_size === 1 && !row.ok)) {
+            offlineTuneResult.textContent += " Check that the desktop and active HDMI signal both use 1920 × 1080.";
+          }
           if (d.profile_saved) loadSenderProfiles();
           if (d.profile_saved === false) log("error", "Could not save the measurement to the sender PC.");
           setTransferBar(100, 0, "Enter " + code + " on the sender");
@@ -1311,6 +1321,7 @@ a.tb-file:hover svg{color:var(--accent)}
 
   function cleanup() {
     if (sse) { sse.close(); sse = null; }
+    presetSelect.disabled = false;
     calibrateOnlyRun = false;
     offlineTuneRun = false;
     offlineTuneBtn.disabled = senderProfileSelect.disabled = false;
@@ -1667,6 +1678,8 @@ a.tb-file:hover svg{color:var(--accent)}
   const autoReceiveSwitch = document.getElementById("autoReceiveSwitch");
   const autoReceiveStatus = document.getElementById("autoReceiveStatus");
   const JSON_HEADERS = {"Content-Type": "application/json"};
+  const presetSelect = document.getElementById("presetSelect");
+  const editSenderProfile = document.getElementById("editSenderProfile");
   let senderProfiles = [];
   let activeProfileId = null;
   let applyingProfile = false;
@@ -1689,12 +1702,27 @@ a.tb-file:hover svg{color:var(--accent)}
     const hint = document.getElementById("senderProfileTuned");
     const p = activeProfile();
     if (!hint) return;
-    const kbps = Number(p?.tuned_kbps);
+    editSenderProfile.hidden = !p;
+    if (p) editSenderProfile.href = "/settings/sender-pcs/" + p.id;
+    const presets = p?.presets || [];
+    presetSelect.hidden = !presets.length;
+    presetSelect.replaceChildren(new Option("Top settings", ""));
+    let selected = null;
+    presets.forEach((preset, i) => {
+      const match = Object.entries(preset.settings).every(([key, value]) => p[key] === value);
+      if (match) selected = preset;
+      presetSelect.add(new Option(`#${i + 1} · ${preset.code} · ${(preset.kbps / 1024).toFixed(2)} MiB/s`, i, false, match));
+    });
+    const kbps = Number(selected?.kbps ?? (presets.length ? 0 : p?.tuned_kbps));
     const measured = Boolean(p?.tuned_at && kbps > 0);
     hint.hidden = !measured;
     hint.textContent = measured
       ? (kbps >= 1024 ? (kbps / 1024).toFixed(2) + " MB/s" : Math.round(kbps) + " KB/s")
       : "";
+    if (selected) {
+      hint.textContent = "Measured " + (kbps / 1024).toFixed(2) + " MiB/s";
+      if (selected.estimated_kbps) hint.textContent += " · Est. " + (selected.estimated_kbps / 1024).toFixed(2) + " MiB/s";
+    }
     hint.classList.toggle("ok", measured);
   }
 
@@ -1724,6 +1752,28 @@ a.tb-file:hover svg{color:var(--accent)}
     }
   }
 
+  presetSelect.addEventListener("change", async () => {
+    const pc = activeProfile();
+    const preset = pc?.presets?.[presetSelect.value];
+    if (!preset || !stopBtn.disabled || sse) { renderTunedHint(); return; }
+    presetSelect.disabled = true;
+    try {
+      const r = await fetch("/api/sender-profiles/" + pc.id, {
+        method: "PUT", headers: JSON_HEADERS, body: JSON.stringify(preset.settings)
+      });
+      const saved = await r.json();
+      if (!r.ok) throw new Error(saved.error || "Save failed");
+      Object.assign(pc, saved);
+      if (pc === activeProfile()) {
+        applyActiveProfile();
+        offlineTuneResult.textContent = "Sender code " + preset.code;
+      }
+    } catch (error) {
+      renderTunedHint();
+      log("error", error.message);
+    } finally { presetSelect.disabled = false; }
+  });
+
   async function saveActiveProfile() {
     const p = activeProfile();
     if (!p || applyingProfile) return;
@@ -1739,6 +1789,8 @@ a.tb-file:hover svg{color:var(--accent)}
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || "save failed");
       Object.assign(p, d);
+      renderTunedHint();
+      offlineTuneResult.textContent = "";
       log("info", "Saved to " + p.name + ".");
     } catch (e) {
       log("error", "Could not save to " + p.name + ": " + e.message);
@@ -1783,6 +1835,7 @@ a.tb-file:hover svg{color:var(--accent)}
       const r = await fetch(url, {method: "POST", headers: JSON_HEADERS, body: JSON.stringify({id})});
       if (!r.ok) throw new Error((await r.json()).error || "failed");
       activeProfileId = id;
+      offlineTuneResult.textContent = "";
       applyActiveProfile();
       log("info", id == null ? "No sender PC selected." : "Sender PC: " + activeProfile().name + ".");
     } catch (e) {
@@ -1822,6 +1875,7 @@ a.tb-file:hover svg{color:var(--accent)}
       if (!r.ok) throw new Error("Status unavailable");
       instance = r.headers.get("X-Receiver-Instance");
       d = await r.json();
+      d.active_profile_updated_at = Number(r.headers.get("X-Profile-Updated"));
     } catch {
       disconnected = true;
       return;
@@ -1842,6 +1896,9 @@ a.tb-file:hover svg{color:var(--accent)}
         if (d.matched_profile_id != null && d.matched_profile_id === serverActive && activeProfile()) {
           log("success", "Signal matched " + activeProfile().name + ", switched sender PC.");
         }
+      }
+      if (d.active_profile_updated_at > (activeProfile()?.updated_at || 0) && !d.active && !sse && activeProfile()) {
+        await loadSenderProfiles();
       }
       // An armed worker started by auto receive: attach to its progress without a Start click.
       if (d.active && !sse && stopBtn.disabled) checkActiveWorker("Auto receive armed. Waiting for the sender.");

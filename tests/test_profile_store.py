@@ -1,3 +1,4 @@
+import json
 import time
 
 import pytest
@@ -183,3 +184,22 @@ def test_dense_settings_preserve_manual_choices(store):
     for change in ({"interleave": 3}, {"interleave": True}, {"codec": "other"}, {"gpu": "yes"}, {"align_segments": 1}, {"rgb545": 1}):
         with pytest.raises(ProfileError):
             store.update(left["id"], change)
+
+
+def test_presets_rank_distinct_verified_runs_and_remember_their_settings(store):
+    rows = [{"ok": True, "profile": "hd1", "bpc": 5, "fps": n, "redundancy_pct": 30,
+                 "codec": "zones", "aligned": True, "interleave": 2, "kbps": 1000 * n,
+                 "estimated_kbps": 1200 * n} for n in range(25, 31)]
+    rows += [dict(rows[-1], kbps=1, estimated_kbps=1),
+             dict(rows[-1], fps=60, probe=True, kbps=1e6),
+             dict(rows[-1], fps=50, ok=False)]
+    pc = store.create(profile(tuning_json=rows))
+    assert [r["settings"]["fps"] for r in pc["presets"]] == [30, 29, 28, 27, 26]
+    next_run = [dict(rows[0], fps=60, mixed=True, kbps=40000, estimated_kbps=50000)]
+    saved = store.update(pc["id"], {"tuning_json": json.dumps(next_run)})
+    best = saved["presets"][0]
+    assert best["settings"]["rgb545"] and best["settings"]["align_segments"]
+    assert best["code"] == "5-60-30-1-zami2"
+    assert [r["settings"]["fps"] for r in saved["presets"]] == [60, 30, 29, 28, 27]
+    assert store.update(pc["id"], best["settings"])["presets"] == saved["presets"]
+    assert store.create(profile("Other"))["presets"] == []

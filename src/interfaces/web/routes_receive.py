@@ -276,6 +276,10 @@ def register_receive_routes(app: Flask) -> None:
         payload["auto_receive"] = app._auto_receive.status()
         response = _json_with_sender_cors(payload)
         response.headers["X-Receiver-Instance"] = server_id
+        if not payload["active"] and payload["active_profile_id"] is not None:
+            pc = app._profile_store.get(payload["active_profile_id"])
+            if pc:
+                response.headers["X-Profile-Updated"] = str(pc.get("updated_at", 0))
         return response
 
     @app.route("/api/receive/start", methods=["POST"])

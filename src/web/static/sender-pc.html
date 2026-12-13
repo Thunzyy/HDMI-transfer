@@ -30,6 +30,7 @@
 .form-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .field{display:flex;flex-direction:column;gap:6px;min-width:0}
 .field.wide{grid-column:span 2}
+.field[hidden]{display:none}
 .field label{font-size:12px;font-weight:500;color:var(--fg-light)}
 .field .ui-field{width:100%}
 .form-actions{display:flex;align-items:center;justify-content:flex-end;gap:12px;margin-top:14px}
@@ -141,26 +142,41 @@
                 <div class="field">
                   <label for="pcBpc">Encoding</label>
                   <select class="ui-field" id="pcBpc">
-                    <option value="1">1 bpc</option>
-                    <option value="2">2 bpc</option>
-                    <option value="3">3 bpc</option>
-                    <option value="4">4 bpc</option>
-                    <option value="5">5 bpc</option>
+                    <option value="1">1 bpc · 3 bits/block</option>
+                    <option value="2">2 bpc · 6 bits/block</option>
+                    <option value="3">3 bpc · 9 bits/block</option>
+                    <option value="4">4 bpc · 12 bits/block</option>
+                    <option value="5">5 bpc · 15 bits/block</option>
                   </select>
                 </div>
                 <div class="field">
-                  <label for="pcFps">Frame rate</label>
-                  <select class="ui-field" id="pcFps">
-                    <option value="">Profile rate</option>
-                    <option value="60">60 fps</option>
-                    <option value="50">50 fps</option>
-                    <option value="30">30 fps</option>
-                    <option value="25">25 fps</option>
-                  </select>
+                  <label for="pcFps">Frame rate (fps)</label>
+                  <input class="ui-field" type="number" id="pcFps" min="1" max="360" step="1" placeholder="Automatic"/>
                 </div>
                 <div class="field">
                   <label for="pcRedundancy">Redundancy (%)</label>
                   <input class="ui-field" type="number" id="pcRedundancy" min="0" max="400" step="1" required/>
+                </div>
+                <div class="field"><label for="pcCodec">Error correction</label>
+                  <select class="ui-field" id="pcCodec"><option value="fountain">Fountain</option><option value="rs">Reed-Solomon</option><option value="zones">RS · 16 zones</option></select>
+                </div>
+                <div class="field"><label for="pcMixed">RGB layout</label>
+                  <select class="ui-field" id="pcMixed"><option value="0">5 / 5 / 5 · 15 bits</option><option value="1">5 / 4 / 5 · 14 bits</option></select>
+                </div>
+                <div class="field"><label for="pcGpu">Rendering</label>
+                  <select class="ui-field" id="pcGpu"><option value="0">CPU</option><option value="1">GPU</option></select>
+                </div>
+                <div class="field"><label for="pcRows">Parity group</label>
+                  <select class="ui-field" id="pcRows"><option value="0">Standard</option><option value="16">16 frames</option><option value="32">32 frames</option><option value="64">64 frames</option></select>
+                </div>
+                <div class="field"><label for="pcDepth">Interleaving</label>
+                  <select class="ui-field" id="pcDepth"><option value="1">Off</option><option value="2">2 segments</option><option value="4">4 segments</option><option value="8">8 segments</option></select>
+                </div>
+                <div class="field"><label for="pcAligned">Segment size</label>
+                  <select class="ui-field" id="pcAligned"><option value="0">Standard</option><option value="1">Whole frames</option></select>
+                </div>
+                <div class="field"><label for="pcPreview">Preview quality</label>
+                  <select class="ui-field" id="pcPreview"><option value="45">45%</option><option value="60">60%</option><option value="75">75%</option><option value="90">90%</option></select>
                 </div>
               </div>
               <div class="form-actions">
@@ -173,6 +189,7 @@
           <section class="setting-group" aria-labelledby="bestTitle">
             <h2 class="setting-group-title" id="bestTitle"><svg class="group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>Best settings</h2>
             <div class="card-body">
+              <div class="field" id="pcPresets" hidden><label for="pcPreset">Top settings · measured rate</label><select class="ui-field" id="pcPreset"></select></div>
               <div class="best-rate" id="bestRate" hidden></div>
               <p class="best-meta" id="bestMeta"></p>
               <table class="tune-table" id="tuneTable" hidden>
@@ -260,17 +277,50 @@
     select.value = match ? String(match.index) : "";
   }
 
-  function fillForm() {
-    fields.name.value = pc.name;
-    fields.profile.value = pc.profile;
-    fields.mode.value = pc.mode;
-    fields.bpc.value = String(pc.bpc);
-    const fps = pc.fps ? String(pc.fps) : "";
-    if (fps && ![...fields.fps.options].some(o => o.value === fps)) fields.fps.add(new Option(fps + " fps", fps));
+  function fillForm(settings = pc) {
+    if (settings === pc) {
+      fields.name.value = pc.name;
+      fields.device.value = "";
+      $("pcPreview").value = String(pc.preview_quality || 45);
+      fillDevices();
+    }
+    fields.profile.value = settings.profile;
+    fields.mode.value = settings.mode;
+    fields.bpc.value = String(settings.bpc);
+    const fps = settings.fps ? String(settings.fps) : "";
     fields.fps.value = fps;
-    fields.redundancy.value = String(pc.redundancy_pct ?? 50);
-    fillDevices();
+    fields.redundancy.value = String(settings.redundancy_pct ?? 50);
+    for (const [id, value] of Object.entries({
+      pcCodec: settings.codec || "fountain", pcRows: settings.rs_rows || 0, pcDepth: settings.interleave || 1,
+      pcMixed: +!!settings.rgb545, pcGpu: +!!settings.gpu, pcAligned: +!!settings.align_segments
+    })) $(id).value = String(value);
+    syncControls();
   }
+
+  function syncControls() {
+    const dense = ["hd1", "hd2"].includes(fields.profile.value) && +fields.bpc.value >= 4;
+    const rs = dense && fields.mode.value !== "sequential" && $("pcCodec").value !== "fountain";
+    const mixed = rs && fields.profile.value === "hd1" && fields.bpc.value === "5";
+    const enabled = {pcCodec: dense && fields.mode.value !== "sequential", pcMixed: mixed,
+      pcGpu: dense && fields.profile.value === "hd1" && !(mixed && +$("pcMixed").value),
+      pcRows: rs, pcDepth: rs, pcAligned: rs && !+$("pcRows").value};
+    for (const [id, show] of Object.entries(enabled)) {
+      $(id).parentElement.hidden = !show;
+      $(id).disabled = !show;
+    }
+    const bits = mixed && +$("pcMixed").value ? 14 : +fields.bpc.value * 3;
+    const bytes = 1920 * 1080 * bits / (fields.profile.value === "hd2" ? 32 : 8);
+    const rows = +$("pcRows").value;
+    for (const option of $("pcDepth").options) option.disabled = rows * bytes * +option.value > 512 * 1024 ** 2;
+    if ($("pcDepth").selectedOptions[0]?.disabled) $("pcDepth").value = "1";
+  }
+  form.addEventListener("change", syncControls);
+  $("pcPreset").addEventListener("change", () => {
+    const preset = pc.presets?.[$("pcPreset").value];
+    if (!preset) return;
+    fillForm(preset.settings);
+    setStatus("Save to use " + preset.code);
+  });
 
   function renderTitle() {
     $("pcTitle").textContent = pc.name;
@@ -279,6 +329,13 @@
 
   function renderBest() {
     const results = Array.isArray(pc.tuning_json) ? pc.tuning_json : [];
+    const choices = pc.presets || [];
+    $("pcPresets").hidden = !choices.length;
+    $("pcPreset").replaceChildren(new Option("Choose a configuration", ""));
+    choices.forEach((p, index) => {
+      const current = Object.entries(p.settings).every(([key, value]) => pc[key] === value);
+      $("pcPreset").add(new Option(`#${index + 1} · ${p.code} · ${fmtRate(p.kbps)}`, index, false, current));
+    });
     const measured = results.filter(r => r.ok && !r.probe);
     const best = measured.find(r => r.selected) || measured.reduce((top, r) => (!top || r.kbps > top.kbps ? r : top), null);
     const rate = $("bestRate");
@@ -292,6 +349,8 @@
     rate.hidden = false;
     rate.textContent = fmtRate(pc.tuned_kbps);
     const chosen = best || pc;
+    if (chosen.estimated_kbps) rate.textContent = "Measured " + (chosen.kbps / 1024).toFixed(2)
+      + " MiB/s · Est. " + (chosen.estimated_kbps / 1024).toFixed(2) + " MiB/s";
     const extra = Number.isInteger(chosen.redundancy_pct) ? chosen.redundancy_pct + "% redundancy" : "";
     $("bestMeta").textContent = [chosen.bpc + " bpc", chosen.block_size && chosen.block_size + " px",
       fpsLabel(chosen.fps), extra, fmtDate(pc.tuned_at)]
@@ -301,7 +360,9 @@
     results.forEach(r => {
       const row = body.insertRow();
       row.className = r === best ? "best" : (r.ok ? "" : "fail");
-      row.insertCell().textContent = r.bpc + " bpc" + (r.block_size ? " · " + r.block_size + " px" : "");
+      row.insertCell().textContent = (r.mixed ? "RGB 5/4/5" : r.bpc + " bpc")
+        + (r.block_size ? " · " + r.block_size + " px" : "")
+        + (r.interleave > 1 ? " · ×" + r.interleave : "");
       row.insertCell().textContent = fpsLabel(r.fps);
       row.insertCell().textContent = Number.isInteger(r.redundancy_pct) ? r.redundancy_pct + "%" : "—";
       const result = row.insertCell();
@@ -394,6 +455,8 @@
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (!form.reportValidity()) return;
+    syncControls();
     const device = devices.find(d => String(d.index) === fields.device.value);
     const saved = fields.device.value === "saved";
     const body = {
@@ -401,6 +464,13 @@
       device_name: device ? device.name : (saved ? pc.device_name : null),
       device_index: device ? device.index : (saved ? pc.device_index : null),
       profile: fields.profile.value, mode: fields.mode.value,
+      codec: $("pcCodec").disabled ? "fountain" : $("pcCodec").value,
+      align_segments: !$("pcAligned").disabled && !!+$("pcAligned").value,
+      rgb545: !$("pcMixed").disabled && !!+$("pcMixed").value,
+      gpu: !$("pcGpu").disabled && !!+$("pcGpu").value,
+      rs_rows: $("pcRows").disabled ? 0 : +$("pcRows").value,
+      interleave: $("pcDepth").disabled ? 1 : +$("pcDepth").value,
+      preview_quality: +$("pcPreview").value,
       redundancy_pct: fields.redundancy.valueAsNumber,
       bpc: +fields.bpc.value, fps: fields.fps.value ? +fields.fps.value : null,
     };
@@ -416,7 +486,12 @@
       $("pcSave").disabled = false;
     }
   });
-  form.addEventListener("input", () => setStatus(""));
+  form.addEventListener("input", (event) => {
+    if (!["pcPreset", "pcName", "pcDevice", "pcPreview"].includes(event.target.id)) {
+      $("pcPreset").value = "";
+    }
+    setStatus("");
+  });
 
   $("deleteBtn").addEventListener("click", async () => {
     if (!window.confirm(`Delete "${pc.name}"? Its saved calibration is deleted too.`)) return;

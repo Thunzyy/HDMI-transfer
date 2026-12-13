@@ -795,6 +795,7 @@ def test_offline_tune_1080p30_canvas_to_receiver_without_network(browser):
         assert browser.execute_script("return window.calls") == []
         browser.refresh()
         assert browser.find_element(By.ID, "profileSelect").get_attribute("value") == "hd4"
+        assert browser.find_element(By.ID, "transferPreset").get_attribute("value") == "0"
         assert browser.find_element(By.ID, "blockSizeSelect").get_attribute("value") == "4"
         assert browser.find_element(By.ID, "fountainRedundancyInput").get_attribute("value") == str(winner["redundancy_pct"])
         browser.find_element(By.CSS_SELECTOR, "#tuningCodeDetails summary").click()
@@ -823,7 +824,8 @@ def test_offline_tune_1080p30_canvas_to_receiver_without_network(browser):
         browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)
 
 
-def test_offline_dense_sweep_repeats_full_rate_grids_with_new_files(browser):
+@pytest.mark.parametrize("range_selector", [False, True])
+def test_offline_dense_sweep_repeats_full_rate_grids_with_new_files(browser, range_selector):
     """Read only control markers from a real sweep without stalling the dense sender."""
     import json
 
@@ -836,12 +838,13 @@ def test_offline_dense_sweep_repeats_full_rate_grids_with_new_files(browser):
         browser.refresh()
         browser.execute_script("""
           const bpc = document.getElementById("bpcSelect");
-          bpc.value = "5";
+          bpc.value = arguments[0] ? "2" : "5";
           bpc.dispatchEvent(new Event("change"));
           const codec = document.getElementById("codecSelect");
-          codec.value = "zones";
+          codec.value = arguments[0] ? "fountain" : "zones";
           codec.dispatchEvent(new Event("change"));
-        """)
+          if (arguments[0]) document.getElementById("sweepRange").value = "dense";
+        """, range_selector)
         click_ready(browser, "tuneBtn")
         WebDriverWait(browser, 65).until(lambda d: d.find_element(By.ID, "tuningCode").is_displayed())
         assert browser.execute_script("return window.calls") == []
@@ -868,5 +871,8 @@ def test_offline_dense_sweep_repeats_full_rate_grids_with_new_files(browser):
         assert all(m["aligned"] == (m["interleave"] == 2) for m in confirmed)
         assert len({m["hash"] for m in confirmed}) == 8
         assert all(m["codec"] == "zones" for m in confirmed)
+        if range_selector:
+            assert browser.find_element(By.ID, "bpcSelect").get_attribute("value") == "2"
+            assert browser.find_element(By.ID, "codecSelect").get_attribute("value") == "fountain"
     finally:
         browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)

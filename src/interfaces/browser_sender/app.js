@@ -298,6 +298,9 @@
   const protocolSelect = document.getElementById("protocolSelect");
   const profileSelect = document.getElementById("profileSelect");
   const resolutionSelect = document.getElementById("resolutionSelect");
+  const depthPolicy = document.getElementById("depthPolicy");
+  const sweepRange = document.getElementById("sweepRange");
+  const transferPreset = document.getElementById("transferPreset");
   const rgb545 = document.getElementById("rgb545");
   const gpuRender = document.getElementById("gpuRender");
   const rsRows = document.getElementById("rsRows");
@@ -450,7 +453,7 @@
   function saveSettings() {
     if (state.tuning) return;
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      settingsVersion: 2, rsRows: +rsRows.value, interleave: +interleave.value, codec: codecSelect.value, aligned: alignSegments.checked, gpu: gpuRender.checked, rgb545: rgb545.checked,
+      settingsVersion: 2, depthPolicy: depthPolicy.value, rsRows: +rsRows.value, interleave: +interleave.value, codec: codecSelect.value, aligned: alignSegments.checked, gpu: gpuRender.checked, rgb545: rgb545.checked,
       protocol: config.protocol, bpc: config.bpc,
       profileName: config.profileName, width: config.width, height: config.height,
       blockSize: config.blockSize, fpsMode: config.fpsMode, manualFps: config.manualFps,
@@ -491,6 +494,7 @@
       const isLegacySettings = Number(d.settingsVersion || 0) < 2;
       rsRows.value = String([16, 32, 64].includes(d.rsRows) ? d.rsRows : 0);
       alignSegments.checked = d.aligned === true;
+      depthPolicy.value = d.depthPolicy === "fixed" ? "fixed" : "auto";
       gpuRender.checked = d.gpu === true;
       rgb545.checked = d.rgb545 === true;
       interleave.value = String([2, 4, 8].includes(d.interleave) ? d.interleave : 1);
@@ -699,6 +703,7 @@
   }
 
   function updateChips() {
+    sweepRange.hidden = !!runtimeOptions.senderPc || !["balanced", "hd1", "hd2", "hd4", "hd6"].includes(config.profileName);
     rgb545.parentElement.hidden = !supports545(config.bpc, config.blockSize);
     gpuRender.parentElement.hidden = config.blockSize !== 1 || config.bpc < 4 || use545();
     const rs = config.protocol === "fountain" && segmentCodec() !== "fountain";
@@ -722,7 +727,7 @@
 
   function setSettingsEnabled(enabled) {
     [
-      bpcSelect,
+      bpcSelect, depthPolicy, transferPreset, sweepRange,
       protocolSelect,
       profileSelect,
       resolutionSelect,
@@ -901,7 +906,7 @@
       if (!state.running || state.runId !== runId) return { ok: false, reason: "stopped" };
       if (performance.now() >= deadline) return { ok: false, reason: "path_timeout" };
       // A trial measures one encoding: falling back would measure another one.
-      if (!state.trial && performance.now() >= candidateDeadline && candidateBpc > PREFLIGHT_BITS_PER_CHANNEL) {
+      if (depthPolicy.value !== "fixed" && !state.trial && performance.now() >= candidateDeadline && candidateBpc > PREFLIGHT_BITS_PER_CHANNEL) {
         candidateBpc -= 1;
         state.preflightRenderBpc = candidateBpc;
         candidateDeadline = performance.now() + PREFLIGHT_TRANSFER_CANDIDATE_TIMEOUT_MS;
@@ -1409,6 +1414,7 @@
       ? "Resume transmission" : "Start transmission";
     startAtRow.hidden = !show;
     if (!show) return;
+    startSegmentInput.setAttribute("max", String(state.transfer.segmentCount));
     segmentTotal.textContent = "of " + state.transfer.segmentCount;
     let last = null;
     try { last = localStorage.getItem(LAST_SEGMENT_KEY + state.transfer.hex); } catch {}
@@ -2090,6 +2096,11 @@
         ? await waitForReceiverPreflight(runId)
         : await waitForOfflineCalibration(runId);
       if (!state.running || state.runId !== runId) return;
+      if (preflight.ok && depthPolicy.value === "fixed" && preflight.transferBpc !== config.bpc) {
+        stopSending({ saveHistory: false, statusText: "Calibration failed",
+          warningText: "The receiver could not confirm the selected color depth." });
+        return;
+      }
       if (!preflight.ok) {
         stopSending({ saveHistory: false, statusText: "Calibration failed",
           warningText: "Start the receiver with calibration enabled, check the HDMI display, then retry." });
@@ -2184,6 +2195,11 @@
       statusLabel.style.color = "var(--yellow)";
       const preflight = await waitForReceiverPreflight(runId);
       if (!state.running || state.runId !== runId) return;
+      if (preflight.ok && depthPolicy.value === "fixed" && preflight.transferBpc !== config.bpc) {
+        stopSending({ saveHistory: false, statusText: "Calibration failed",
+          warningText: "The receiver could not confirm the selected color depth." });
+        return;
+      }
       if (!preflight.ok) {
         stopSending({ saveHistory: false, statusText: "Calibration failed",
           warningText: "The receiver asked to calibrate again and did not lock on the pattern." });
@@ -2662,6 +2678,7 @@
   }, 1000);
 
   // ── Settings events ────────────────────
+  depthPolicy.addEventListener("change", saveSettings);
   bpcSelect.addEventListener("change", () => {
     config.bpc = Number(bpcSelect.value);
     applyConfig();
@@ -2767,6 +2784,10 @@
   function describeSenderPc(pc) {
     if (!pc) return "";
     const fps = pc.fps ? `${pc.fps} fps` : "profile rate";
+    if (pc.presets?.length) {
+      const match = pc.presets.find(p => Object.entries(p.settings).every(([k, v]) => pc[k] === v));
+      return match ? match.code + " · " + fmtRate(match.kbps) : `${pc.bpc} bpc · ${fps} · Custom`;
+    }
     if (!pc.tuned_at) return `${pc.bpc} bpc · ${fps} · not measured yet`;
     const extra = Number.isInteger(pc.redundancy_pct) ? ` · ${pc.redundancy_pct}%` : "";
     return `${pc.bpc} bpc · ${fps}${extra} · ${fmtRate(pc.tuned_kbps)}`;
@@ -2788,8 +2809,48 @@
     });
   }
 
+  // Standalone senders have no return channel. Keep the last five distinct
+  // codes entered from Receive, without claiming they were measured here.
+  const codeKey = "hdmi_transfer_receiver_codes";
+  let codes = [];
+  try {
+    const saved = JSON.parse(localStorage.getItem(codeKey));
+    if (Array.isArray(saved)) codes = saved.filter(c => typeof c === "string").slice(0, 5);
+  } catch {}
+  function renderPresets(pc) {
+    const entries = pc ? pc.presets || [] : codes;
+    transferPreset.hidden = !entries.length;
+    transferPreset.replaceChildren(new Option(pc ? "Top settings" : "Recent receiver codes", ""));
+    entries.forEach((entry, i) => {
+      const settings = pc ? entry.settings : parseReceiverCode(entry);
+      const match = pc ? Object.entries(settings).every(([key, value]) => pc[key] === value)
+        : settings && config.protocol === "fountain" && config.fpsMode === "manual" &&
+          tuneKey(settings) === tuneKey({
+            profile: config.profileName, bpc: config.bpc, fps: config.manualFps,
+            redundancy_pct: redundancyPercent(), codec: segmentCodec(), mixed: use545(),
+            aligned: alignSegments.checked, interleave: +interleave.value, rs_rows: +rsRows.value,
+          });
+      const label = pc ? `#${i + 1} · ${entry.code} · ${fmtRate(entry.kbps)}` : entry;
+      transferPreset.add(new Option(label, i, false, !!match));
+    });
+  }
+  transferPreset.addEventListener("change", () => {
+    if (state.running || state.tuning || transferPreset.value === "") return;
+    const pc = runtimeOptions.senderPc;
+    if (!pc) {
+      codeInput.value = codes[transferPreset.value];
+      codeForm.requestSubmit();
+      return;
+    }
+    const preset = pc.presets[transferPreset.value];
+    applySenderPcSettings(preset.settings);
+    scheduleSenderPcSave();
+  });
+
   function refreshSenderPcUi() {
     const pc = runtimeOptions.senderPc;
+    renderPresets(pc);
+    updateChips();
     senderPcInfo.textContent = describeSenderPc(pc);
     if (!state.tuning) {
       const results = pc && Array.isArray(pc.tuning_json) ? pc.tuning_json : [];
@@ -2819,16 +2880,16 @@
 
   function applySenderPcSettings(pc, overrides = {}) {
     const settings = { ...pc, ...overrides };
-    const previous = [codecSelect.value, alignSegments.checked, rgb545.checked, rsRows.value];
+    const previous = [codecSelect.value, alignSegments.checked, rgb545.checked, rsRows.value, interleave.value, gpuRender.checked];
     applyingSenderPc = true;
     try {
+      if (PROFILES[settings.profile]) setControl(profileSelect, settings.profile);
       if (settings.codec) codecSelect.value = settings.codec;
       if ([0, 16, 32, 64].includes(settings.rs_rows)) rsRows.value = String(settings.rs_rows);
       if ([1, 2, 4, 8].includes(settings.interleave)) interleave.value = String(settings.interleave);
       if (typeof settings.align_segments === "boolean") alignSegments.checked = settings.align_segments;
       if (typeof settings.gpu === "boolean") gpuRender.checked = settings.gpu;
       if (typeof settings.rgb545 === "boolean") rgb545.checked = settings.rgb545;
-      if (PROFILES[settings.profile]) setControl(profileSelect, settings.profile);
       setControl(protocolSelect, settings.mode === "sequential" ? "sequential" : "fountain");
       setControl(bpcSelect, settings.bpc);
       if (Number.isInteger(settings.redundancy_pct)) {
@@ -2840,7 +2901,7 @@
       } else {
         setControl(fpsModeSelect, "auto");
       }
-      if (previous[0] !== codecSelect.value || previous[1] !== alignSegments.checked || previous[2] !== rgb545.checked || previous[3] !== rsRows.value) {
+      if (previous[0] !== codecSelect.value || previous[1] !== alignSegments.checked || previous[2] !== rgb545.checked || previous[3] !== rsRows.value || previous[4] !== interleave.value || previous[5] !== gpuRender.checked) {
         applyConfig();
       }
     } finally {
@@ -2950,7 +3011,9 @@
   // Manual changes on this page are this PC's new settings on the receiver.
   function scheduleSenderPcSave() {
     const pc = runtimeOptions.senderPc;
-    if (!pc || applyingSenderPc || state.tuning || state.running) return;
+    if (applyingSenderPc || state.tuning || state.running) return;
+    transferPreset.value = "";
+    if (!pc) return;
     window.clearTimeout(senderPcSaveTimer);
     const changes = {
       codec: codecSelect.value, rs_rows: +rsRows.value, interleave: +interleave.value, align_segments: alignSegments.checked, gpu: gpuRender.checked, rgb545: rgb545.checked,
@@ -2968,7 +3031,9 @@
           runtimeOptions.senderPc = updated;
           refreshSenderPcUi();
         }
-      } catch {}
+      } catch (error) {
+        if (runtimeOptions.senderPc?.id === pc.id) senderPcInfo.textContent = "Could not save settings. " + error.message;
+      }
     }, 400);
   }
 
@@ -2978,7 +3043,7 @@
     return Math.min(config.detectedHz || 60, profile.targetFps);
   }
 
-  function tuningCandidates() {
+  function tuningCandidates(maxBpc = config.bpc) {
     const top = topTuningFps();
     const width = Math.round(window.screen.width * window.devicePixelRatio);
     const height = Math.round(window.screen.height * window.devicePixelRatio);
@@ -2991,12 +3056,12 @@
       candidates.push({ bpc, fps, profile: name, block_size: blockSize, ceilingKbps: bytes * fps / 1024 });
     }
     const density = hd && profile === "balanced";
-    if (density && (config.bpc >= 4 || ["hd1", "hd2"].includes(config.profileName))) {
+    if (density && (maxBpc >= 4 || ["hd1", "hd2"].includes(config.profileName))) {
       // Opt in to pixel-accurate trials while retaining a robust fallback.
       for (const fps of top >= 50 ? [top, Math.floor(top / 2)] : [top]) {
         add(4, fps, "hd1");
         add(4, fps, "hd2");
-        if (config.bpc === 5) add(5, fps, "hd1");
+        if (maxBpc === 5) add(5, fps, "hd1");
         else add(3, fps, "hd4");
         add(2, fps);
       }
@@ -3118,7 +3183,8 @@
   }
 
   function tuneKey(r) {
-    return [r.profile || "balanced", r.bpc, r.fps, r.redundancy_pct ?? "", r.mixed ? 14 : ""].join("/");
+    return [r.profile || "balanced", r.bpc, r.fps, r.redundancy_pct ?? "", r.codec || "fountain",
+      !!(r.mixed || r.rgb545), !!(r.aligned || r.align_segments), r.interleave || 1, r.rs_rows || 0].join("/");
   }
 
   function cancelTuning() {
@@ -3167,6 +3233,7 @@
     const payload = segPayloadSize("tuning.bin");
     const codec = segmentCodec();
     if (codec !== "fountain") Object.assign(result, { codec, mixed: use545() });
+    result.gpu = gpuRender.checked && config.blockSize === 1 && !use545();
     const plan = tuningPlan(payload, fps, seconds, extra, probe, inlineEnabled());
     const { stream, transfer, hash, size } = await makeTrialFile(payload, plan);
     const hex = transfer.hex;
@@ -3203,7 +3270,9 @@
 
   async function sendOfflineSweep(deadline) {
     config.detectedHz = await detectRefreshRate(24);
-    const candidates = offlineTrials(tuningCandidates(), supports545(5, 1), !alignSegments.checked);
+    const dense = !sweepRange.hidden && sweepRange.value === "dense";
+    const candidates = offlineTrials(tuningCandidates(dense ? 5 : config.bpc),
+      dense || supports545(5, 1), dense || !alignSegments.checked);
     const count = candidates.length;
     const originalBlock = config.blockSize;
     const controlBlock = ["hd1", "hd2", "hd4", "hd6"].includes(config.profileName) ? 8 : originalBlock;
@@ -3261,9 +3330,9 @@
         const seconds = Math.min(19, 38 / count, available) * pace;
         const frameSize = segmentFrameSize(bpc, mixed);
         const inline = inlineEnabled(bpc, block);
-        const codec = segmentCodec(bpc, block);
+        const codec = dense && supportsRS(bpc, block) ? "zones" : segmentCodec(bpc, block);
         const payload = frameSize - (inline ? inlinePrefixSize("tuning.bin", codec) : SEG_DATA_HEADER_LEN);
-        const aligned = codec !== "fountain" && (paired || alignSegments.checked);
+        const aligned = codec !== "fountain" && (paired || (!dense && alignSegments.checked));
         const plan = tuningPlan(payload, fps, seconds, 65, false, inline, aligned);
         const { stream, transfer, hash } = await makeTrialFile(payload, plan);
         header = transfer.header;
@@ -3358,7 +3427,6 @@
       offlineStatus.textContent = "Choose the same preset as the receiver.";
       return;
     }
-    const deadline = performance.now() + 59000;
     codeDetails.open = false;
     codeInput.value = "";
     offlineStatus.textContent = "Measuring HDMI signal…";
@@ -3367,7 +3435,8 @@
       startBtn.disabled = recalibrateBtn.disabled = true;
       canvasWrap.classList.add("active");
       try {
-        await sendOfflineSweep(deadline);
+        // Exclude the fullscreen notice from the measurement budget.
+        await sendOfflineSweep(performance.now() + 59000);
       } finally {
         canvasWrap.classList.remove("active");
         state.preflightPayload = null;
@@ -3384,25 +3453,36 @@
     }
   }
 
-  codeForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    if (state.tuning || state.running || runtimeOptions.senderPc) return;
-    const match = /^([12345])-(\d{1,3})-(\d{1,2})(?:-([12468])(?:-([rz])(a)?(m)?(?:i([248]))?(?:g(16|32|64))?)?)?$/i.exec(codeInput.value.trim());
+  function parseReceiverCode(code) {
+    const match = /^([12345])-(\d{1,3})-(\d{1,2})(?:-([12468])(?:-([rz])(a)?(m)?(?:i([248]))?(?:g(16|32|64))?)?)?$/i.exec(code);
     const block = Number(match?.[4] || 8);
     const useBalanced = match?.[4] || ["hd1", "hd2", "hd4", "hd6"].includes(config.profileName);
     const profile = block !== 8 ? `hd${block}` : (useBalanced ? "balanced" : config.profileName);
-    if (!match || (match[7] && (match[1] !== "5" || block !== 1)) || ((match[8] || match[9]) && !supportsRS(+match[1], block)) || +match[2] < 1 || +match[2] > topTuningFps(profile) || +match[3] < 15 || +match[3] > 65) {
-      offlineStatus.textContent = "Check the code and display refresh rate.";
-      return;
-    }
-    applySenderPcSettings({
+    if (!match || (match[7] && (match[1] !== "5" || block !== 1)) || ((match[8] || match[9]) && !supportsRS(+match[1], block)) || +match[2] < 1 || +match[2] > topTuningFps(profile) || +match[3] < 15 || +match[3] > 65) return null;
+    return {
       profile, mode: "fountain", bpc: +match[1], fps: +match[2], redundancy_pct: +match[3],
       codec: ({ r: "rs", z: "zones" })[match[5]?.toLowerCase()] || "fountain",
       align_segments: !!match[6], rgb545: !!match[7], interleave: +(match[8] || 1), rs_rows: +(match[9] || 0),
-    });
+    };
+  }
+
+  codeForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (state.tuning || state.running || runtimeOptions.senderPc) return;
+    const code = codeInput.value.trim().toLowerCase();
+    const settings = parseReceiverCode(code);
+    if (!settings) {
+      offlineStatus.textContent = "Check the code and display refresh rate.";
+      renderPresets(null);
+      return;
+    }
+    applySenderPcSettings(settings);
     saveSettings();
+    codes = [code, ...codes.filter(c => c !== code)].slice(0, 5);
+    try { localStorage.setItem(codeKey, JSON.stringify(codes)); } catch {}
+    renderPresets(null);
     codeDetails.open = false;
-    offlineStatus.textContent = `${rgb545.checked ? "14-bit RGB" : +match[1] + " bpc"} · ${+match[2]} fps · ${+match[3]}% · ${config.blockSize} px`;
+    offlineStatus.textContent = `${rgb545.checked ? "14-bit RGB" : settings.bpc + " bpc"} · ${settings.fps} fps · ${settings.redundancy_pct}% · ${config.blockSize} px`;
   });
 
   async function findBestSettings() {
@@ -3536,6 +3616,8 @@
         method: "PUT",
         body: JSON.stringify({
           profile: best.profile, mode: "fountain", bpc: best.bpc, fps: best.fps, redundancy_pct: best.redundancy_pct,
+          codec: best.codec || "fountain", rgb545: !!best.mixed, gpu: !!best.gpu,
+          interleave: 1, rs_rows: 0, align_segments: false,
           tuned_at: Date.now() / 1000, tuned_kbps: best.kbps, tuning_json: results,
         }),
       });
@@ -3582,6 +3664,7 @@
   // ── Init ───────────────────────────────
   loadSettings();
   const urlOptions = applyUrlParams();
+  renderPresets(null);
   updateModeCallout();
   recalcDerived();
   bpcSelect.value = String(config.bpc);

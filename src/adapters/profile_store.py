@@ -16,6 +16,7 @@ import threading
 import time
 from pathlib import Path
 
+from hdmi_transfer.adapters.transfer_presets import top_presets
 from hdmi_transfer.core.config import PROFILES
 from hdmi_transfer.domain.transfer_defaults import SUPPORTED_BITS_PER_CHANNEL
 
@@ -53,6 +54,7 @@ _ADDED_COLUMNS = (
     ("tuned_at", "REAL"),        # when "Find best settings" last chose this setup
     ("tuned_kbps", "REAL"),      # measured goodput of the chosen setup
     ("tuning_json", "TEXT"),     # every candidate measured during that run
+    ("presets_json", "TEXT"),    # five distinct validated settings across runs
 )
 _COLUMNS = (
     "id", "name", "device_name", "device_index", "profile", "mode", "bpc",
@@ -205,6 +207,11 @@ class ProfileStore:
             profile["tuning_json"] = json.loads(profile["tuning_json"]) if profile["tuning_json"] else None
         except ValueError:
             profile["tuning_json"] = None
+        saved = profile.pop("presets_json")
+        try:
+            profile["presets"] = json.loads(saved) if saved else top_presets([], profile["tuning_json"])
+        except ValueError:
+            profile["presets"] = []
         return profile
 
     @staticmethod
@@ -264,12 +271,15 @@ class ProfileStore:
         merged = {k: current[k] for k in _EDITABLE}
         merged.update({k: v for k, v in data.items() if k in _EDITABLE})
         values = _validated(merged)
+        presets = current["presets"]
+        if "tuning_json" in data:
+            presets = top_presets(presets, data["tuning_json"])
 
         def operation(connection):
             assignments = ", ".join(f"{k} = ?" for k in (*_EDITABLE, "updated_at"))
             connection.execute(
-                f"UPDATE profiles SET {assignments} WHERE id = ?",
-                (*(values[k] for k in _EDITABLE), time.time(), int(profile_id)),
+                f"UPDATE profiles SET {assignments}, presets_json = ? WHERE id = ?",
+                (*(values[k] for k in _EDITABLE), time.time(), json.dumps(presets), int(profile_id)),
             )
             return self._select(connection, int(profile_id))
 

@@ -305,3 +305,33 @@ def test_profile_keeps_manual_hdmi_resume_by_default(browser, server, tmp_path):
     field.clear()
     field.send_keys("2")
     assert browser.find_element(By.ID, "startBtn").text == "Resume transmission"
+
+
+def test_ranked_configs_restore_every_transport_field(browser, server):
+    from selenium.webdriver.support.ui import Select
+
+    rows = [{"ok": True, "profile": "hd1", "bpc": 5, "fps": n, "redundancy_pct": 25,
+                 "codec": "zones", "aligned": True, "mixed": n == 60, "interleave": 2,
+                 "kbps": n * 1000} for n in (30, 60)]
+    pc = new_pc(server, tuned_at=1765000000, tuned_kbps=60000, tuning_json=rows)
+    wait = open_page(browser, server, pc["id"])
+    wait.until(loaded)
+    Select(browser.find_element(By.ID, "pcPreset")).select_by_value("0")
+    assert js(browser, "document.getElementById('pcMixed').value") == "1"
+    assert js(browser, "document.getElementById('pcGpu').disabled")
+    browser.find_element(By.ID, "pcSave").click()
+    path = f"/api/sender-profiles/{pc['id']}"
+    wait.until(lambda _: api(server, "GET", path)[1]["rgb545"])
+    browser.get(f"{server}/sender/app?pc={pc['id']}")
+    wait.until(lambda d: d.find_element(By.ID, "transferPreset").is_displayed())
+    Select(browser.find_element(By.ID, "transferPreset")).select_by_value("1")
+    wait.until(lambda _: api(server, "GET", path)[1]["fps"] == 30)
+    saved = api(server, "GET", path)[1]
+    assert all(saved[k] == v for k, v in pc["presets"][1]["settings"].items())
+    api(server, "POST", path + "/activate", {"id": pc["id"]})
+    browser.get(server + "/")
+    browser.execute_script("window.__status.active_profile_id = arguments[0]", pc["id"])
+    wait.until(lambda d: d.find_element(By.ID, "presetSelect").is_displayed())
+    Select(browser.find_element(By.ID, "presetSelect")).select_by_value("0")
+    wait.until(lambda _: api(server, "GET", path)[1]["fps"] == 60)
+    wait.until(lambda d: "5-60-25-1-zami2" in d.find_element(By.ID, "offlineTuneResult").text)

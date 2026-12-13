@@ -111,7 +111,11 @@ phase explicitly. Video-file reception keeps its existing playback path.
 2. On the other PC, open the current **sender.html** on the HDMI display.
    Use the same preset. If using the served **Send** page, select **No sender PC**
    for this one-way measurement. No file selection is needed.
-3. Click **Find best settings** on the sender. Leave the fullscreen image
+3. For a native 1080p signal, choose **1080p · up to 15 bits/pixel** to
+   include dense grids, RGB 5/4/5 and interleaving even when the current
+   transfer uses fewer bits. **Measure current profile** keeps the sweep
+   tied to the current settings. Click **Find best settings** on the sender.
+   Leave the fullscreen image
    unobstructed for **30–60 seconds**. To cancel, press Escape on the sender
    and click **Stop** on the receiver.
 4. Type the code displayed in **Receive** into the sender and click **Apply**.
@@ -121,6 +125,28 @@ phase explicitly. Video-file reception keeps its existing playback path.
    check the display and preset before retrying. Previous settings are kept.
    After a reload, expand **Receiver code** to enter a result without
    repeating the measurement.
+
+### Switch between measured settings
+
+Each Sender PC keeps its five highest-ranked distinct configurations across
+runs. Only successful file trials qualify. Ranking uses the estimated rate
+at the recommended redundancy when available, otherwise the measured rate,
+weighted by the fraction of expected frames received. The measured rate
+reflects the extra parity sent during the sweep. Check the estimate by
+timing the payload of a real transfer with the chosen code.
+
+Choose a code in **Receive** or the connected sender to apply it immediately.
+On the Sender PC page you can edit the selection before clicking **Save**.
+For a standalone sender, enter each code once under **Receiver code**.
+The sender remembers the five most recently used codes in that browser.
+Select the same code on both PCs before starting a transfer.
+
+Each block carries three times the bits per channel (bpc) in RGB, or 14
+bits in RGB 5/4/5. With 1 px blocks that is also the number of bits per
+pixel. For example, 5 bpc with 2 × 2 blocks carries 15 bits across four
+pixels. Select **Advanced → Color depth → Keep selected** to stop when
+calibration cannot confirm the chosen depth. **Allow fallback** permits
+a lower depth when the sender has receiver feedback.
 
 The sender measures the fullscreen display's refresh rate and caps the
 cadence at the preset limit. On a 1080p30 display, the standard Balanced

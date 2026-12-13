@@ -446,9 +446,14 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
         <ul class="tune-results" id="tuneResults" aria-live="polite"></ul>
       </details>
     </div>
+    <select class="side-select" id="transferPreset" aria-label="Transfer preset" hidden></select>
+    <select class="side-select" id="sweepRange" aria-label="Measurement range">
+      <option value="current">Measure current profile</option>
+      <option value="dense">1080p · up to 15 bits/pixel</option>
+    </select>
     <button class="side-btn" id="tuneBtn" type="button">Find best settings</button>
     <div id="offlineTune" class="side-note">
-      <span id="offlineTuneStatus" role="status">First click Find best settings on the receiver.</span>
+      <span id="offlineTuneStatus" role="status">Start the measurement on Receive first. Move the pointer away from the screen edge.</span>
       <details class="tune-details" id="tuningCodeDetails">
         <summary>Receiver code</summary>
         <form id="tuningCodeForm">
@@ -488,15 +493,15 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
     <div class="side-head">
       <div class="side-label">Encoding</div>
       <span class="help-tip" tabindex="0">?
-        <span class="help-bubble">Bits per color channel used for payload data. 2 bpc is the best default. Preflight can step down automatically if the receiver does not confirm a clean path.</span>
+        <span class="help-bubble">Each block carries three color channels. At 1 px, 5 bpc carries 15 bits per pixel. Choose Keep selected in Advanced to prevent a lower depth during calibration.</span>
       </span>
     </div>
     <select class="side-select" id="bpcSelect" style="width:100%">
-      <option value="1">1 bpc</option>
-      <option value="2">2 bpc</option>
-      <option value="3">3 bpc</option>
-      <option value="4">4 bpc</option>
-      <option value="5">5 bpc</option>
+      <option value="1">1 bpc · 3 bits/block</option>
+      <option value="2">2 bpc · 6 bits/block</option>
+      <option value="3">3 bpc · 9 bits/block</option>
+      <option value="4">4 bpc · 12 bits/block</option>
+      <option value="5">5 bpc · 15 bits/block</option>
     </select>
   </div>
 
@@ -524,6 +529,13 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
       <span class="arr" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></span> Advanced
     </button>
     <div class="adv-body" id="advBody">
+      <div class="side-row">
+        <label class="side-key" for="depthPolicy">Color depth</label>
+        <select class="side-select" id="depthPolicy">
+          <option value="auto">Allow fallback</option>
+          <option value="fixed">Keep selected</option>
+        </select>
+      </div>
       <div class="side-row">
         <span class="side-key">Resolution <span class="help-tip" tabindex="0">?<span class="help-bubble">Output raster used by the sender canvas. Leave this aligned with the selected profile unless you are debugging a very specific HDMI scaling issue.</span></span></span>
         <select class="side-select" id="resolutionSelect">
