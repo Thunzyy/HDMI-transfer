@@ -173,6 +173,14 @@ never share this memory. Unsupported sizes, unavailable WebAssembly or
 a failed canvas view fall back to the JavaScript converter. RGB545 and
 the optional GPU renderer keep their existing paths.
 
+For Reed-Solomon segments with eight source rows, the SIMD WebAssembly
+encoder combines 16 bytes from each row in a register before storing
+the parity bytes. For a row length that is not divisible by 16, the last
+vector overlaps the previous one and ends at the row boundary. The
+calculation reads only the immutable source rows, so the repeated bytes
+are identical. Other row counts and rows shorter than 16 bytes use the
+general encoder. Both paths use the same coefficients and wire format.
+
 For multi-segment offline Reed-Solomon transfers, the sender keeps up
 to 16,384 SHA-256 digests (32 bytes each) from the current full pass.
 A short repair rereads the same immutable file slices, consumes the

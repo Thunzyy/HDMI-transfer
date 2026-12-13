@@ -160,6 +160,37 @@ pub extern "C" fn parity(k: usize, n: usize, row: usize) -> usize {
     let offset = k * n;
     let (data, out) =
         unsafe { core::slice::from_raw_parts_mut(arena(), offset + n) }.split_at_mut(offset);
+    #[cfg(target_feature = "simd128")]
+    if k == 8 && n >= 16 {
+        // Aligned 1080p RGB555 segments have eight source rows. Combine
+        // them in one register instead of updating the output eight times.
+        // Each read stays within its n-byte row and out is disjoint.
+        unsafe {
+            use core::arch::wasm32::*;
+            let lut = core::array::from_fn::<_, 8, _>(|i| {
+                let (lo, hi) = tables(inverse((row ^ i) as u8));
+                (v128_load(lo.as_ptr().cast()), v128_load(hi.as_ptr().cast()))
+            });
+            let mut j = 0;
+            loop {
+                let mut sum = u8x16_splat(0);
+                for (i, &(a, b)) in lut.iter().enumerate() {
+                    let v = v128_load(data.as_ptr().add(i * n + j).cast());
+                    let x = i8x16_swizzle(a, v128_and(v, u8x16_splat(15)));
+                    let y = i8x16_swizzle(b, u8x16_shr(v, 4));
+                    sum = v128_xor(sum, v128_xor(x, y));
+                }
+                v128_store(out.as_mut_ptr().add(j).cast(), sum);
+                if j == n - 16 {
+                    break;
+                }
+                // Recompute overlapping bytes in the last vector for an
+                // unaligned tail. The input rows are immutable.
+                j = (j + 16).min(n - 16);
+            }
+        }
+        return offset;
+    }
     out.fill(0);
     for (i, chunk) in data.chunks_exact(n).enumerate() {
         accumulate(out, chunk, inverse((row ^ i) as u8), true);

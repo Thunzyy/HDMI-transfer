@@ -569,6 +569,35 @@ def test_offline_dense_sweep_rechecks_full_rate_after_fallbacks_only():
     """) == [5, 4, 0, 0, 0, 0, 4, 5]
 
 
+def test_wasm_eight_row_parity_matches_javascript_across_vector_boundaries():
+    helpers = "\n".join((SENDER / f).read_text(encoding="utf-8") for f in (
+        "wasm.generated.js", "rs.js",
+    ))
+    assert _run_node_snippet("""
+      const wasm = loadCodec();
+      if (!wasm) throw Error("Wasm module did not load");
+      for (const n of [1, 15, 16, 17, 30, 31, 32, 33, 519, 4097]) {
+        const chunks = Array.from({length: 8}, (_, i) =>
+          Uint8Array.from({length: n}, (_, j) => (j * 37 + i * 19) ^ (j >> (i % 5))));
+        const arena = new Uint8Array(wasm.memory.buffer, wasm.arena(), 9 * n + 1);
+        for (const [i, chunk] of chunks.entries()) arena.set(chunk, i * n);
+        const input = arena.slice(0, 8 * n);
+        rsModule = null; // Independent scalar reference, including repair coefficients.
+        for (let row = 8; row < 255; row++) {
+          const expected = new Uint8Array(n);
+          rsEncode(chunks, row, expected);
+          arena.fill(0xa5, 8 * n);
+          const offset = wasm.parity(8, n, row);
+          if (offset !== 8 * n || !expected.every((v, j) => arena[offset + j] === v))
+            throw Error("parity mismatch " + n + "/" + row);
+          if (arena[9 * n] !== 0xa5 || !input.every((v, j) => arena[j] === v))
+            throw Error("overwrote input or guard byte");
+        }
+      }
+      console.log(true);
+    """, extra=helpers)
+
+
 def test_rgb555_wasm_surface_and_fallback():
     js = (SENDER / "app.js").read_text(encoding="utf-8")
     source = "\n".join((SENDER / f).read_text(encoding="utf-8") for f in (
