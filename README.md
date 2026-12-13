@@ -29,7 +29,7 @@
 
 [176.70 MiB/s (185.28 MB/s) for a 4 GiB file](#measured-file-transfers) at native 1080p60. The fastest 10 GiB runs reached **161.59 MiB/s at 60 Hz** and **89.00 MiB/s at 30 Hz** on the same link. All used 5 bpc, 1 px blocks and 16-zone Reed-Solomon with aligned segments interleaved in pairs.
 
-For large files at 60 Hz, start with `5-60-30-1-zai2`. Three consecutive 10 GiB runs with the same eleven-row budget delivered **160.00, 161.59 and 161.18 MiB/s**. Try `5-60-20-1-zai2` for a faster first pass if your link can deliver ten rows per segment without frequent repairs. All reported files passed independent SHA-256 checks.
+For large files at 60 Hz, start with `5-60-30-1-zai2`. Three consecutive 10 GiB runs with the same eleven-row budget delivered **160.00, 161.59 and 161.18 MiB/s**. Try `5-60-20-1-zai2` for a faster first pass if your link can deliver ten rows per segment without frequent repairs. The updated receiver completed a [50 GiB endurance test](#sender-timing-and-endurance-13-december-2026) at **91.32 MiB/s** including repairs. All reported files passed independent SHA-256 checks.
 
 The screenshots follow a 95 MiB example file. The receiver has saved the first of three segments and shows **Resume at segment 2** under **Partial transfers**.
 
@@ -229,6 +229,31 @@ The receiver sizes its queue of decoded frames from available memory when captur
 For 1 px transfers at 4 or 5 bpc, the web receiver can keep decoding during a slow disk write. It buffers up to 32 verified segments, using at most one eighth of available memory or 640 MiB by default, whichever is smaller. It writes synchronously if available memory is unknown or below 1 GiB. Set `HDMI_TRANSFER_WRITE_MIB` from 0 to 1024 to override the write buffer in MiB. Zero disables it. The receiver finishes pending writes on a normal stop. After a power loss, resume at the first missing segment shown by the receiver. Only segments committed to disk count towards progress.
 
 A separate local 10 GiB storage test on PCFIXE measured 5.7 ms to finalize after incremental verification and 8.20 s for an independent SHA-256 readback. The incremental reads took place during writes. These timings do not measure end-to-end HDMI throughput.
+
+#### Sender timing and endurance (13 December 2026)
+
+These tests used 1080p60, CPU rendering, the 1 px RGB555 grid and automatic receiver buffers. Each run read a 1 GiB pseudorandom file repeatedly and produced one independently verified output file. Draws/s covers seconds 2–54 in Chrome. It counts calls to draw the image, so it can exceed the number of distinct rows received.
+
+| File | Sender / receiver | Sender code | Draws/s | Initial gaps | Receiver time | From Start | Useful rate |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 10 GiB | Previous / previous | `5-60-20-1-zai2` | 54.12 | 25 of 346 | 88.88 s | 90.82 s | 115.21 MiB/s |
+| 10 GiB | Updated / previous | `5-60-20-1-zai2` | 54.60 | 29 of 346 | 93.33 s | 95.14 s | 109.72 MiB/s |
+| 10 GiB | Updated / previous | `5-60-30-1-zai2` | 54.10 | 8 of 346 | 91.19 s | 93.11 s | 112.29 MiB/s |
+| 50 GiB | Updated / previous | `5-60-30-1-zai2` | 54.63 | 75 of 1,727 | 806.66 s | 808.57 s | 63.47 MiB/s |
+| 50 GiB | Updated / updated | `5-60-30-1-zai2` | 54.15 | 73 of 1,727 | 560.66 s | 562.61 s | **91.32 MiB/s** |
+
+At eight source rows per segment, the WebAssembly encoder now combines the rows in registers. On PCFIXE, computing one 3,887,875-byte parity row took a median **2.13 ms**, down from **3.49 ms** in 120 alternating comparisons in Node.js. The inputs were already in WebAssembly memory. All outputs matched. The HDMI runs did not establish a speed gain for a complete file. All three 10 GiB runs above needed a short repair pass.
+
+The first 50 GiB run left 75 segments incomplete. The old receiver could retain at most 72. Its sequential repair sweep displaced partial rows before it could use them, leaving all 75 segments incomplete. The next full pass finished the file. The updated receiver keeps more Reed-Solomon entries within the same 2 GiB limit and favors the most complete segments.
+
+On the second 50 GiB run, the updated receiver recovered 72 of 73 missing segments during the short sweep. It completed segment 306 on the next full pass. This run finished **246 seconds earlier**. Both files passed independent SHA-256 checks. The capture ring dropped 119 frames on the first run and 152 on the second, so the two live runs experienced different losses.
+
+Two checks isolated recovery behavior.
+
+* We replayed the first 50 GiB run with the recorded row order, seeds and zone masks, 128-byte payloads and a proportionally scaled disk budget. When duplicate copies were ambiguous, the damaged copy came first. The original receiver still needed 75 segments after the short sweep. The updated receiver completed all of them during that sweep. Both reconstructed the same small test file. Replaying the second recording left 73 segments missing after the short sweep with the original receiver and one with the updated receiver.
+* On a separate 4 GiB HDMI run, the test harness admitted at most seven distinct rows for segments 2 through 76 during the initial pass. All 78 incomplete segments recovered on the short sweep. The updated receiver verified the file in 38.21 s at 107.20 MiB/s.
+
+The sender keeps its standard drawing path. Preparing pixels between refreshes yielded 107.78–113.40 MiB/s in three 10 GiB trials. WebGL2 reached 54.93 MiB/s on Intel Iris Xe. A separate worker-rendering trial reached 52.57 MiB/s while the receiver lost 521 frames during storage stalls. Two interrupted trials completed after switching back to standard rendering. Their timings are excluded from this comparison.
 
 #### Storage and sustained throughput · 13 December 2026
 
