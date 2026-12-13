@@ -344,8 +344,10 @@ final location: on Windows, deep folders need `LongPathsEnabled`.
   seeds remain in memory. Incompatible, truncated or corrupt entries are
   discarded and the next pass supplies fresh equations. Stopping capture
   closes the temporary files. Only verified segments survive a restart.
-  The user sets **Start at segment** from the receiver's "resume at
-  segment N". The receiver ignores segments it already has.
+  The sender's **Start at segment or repair code** accepts the receiver's
+  first missing segment or a transfer-specific list of gaps. See the
+  [offline resume guide](getting-started.md#resume-an-interrupted-transfer).
+  The receiver ignores segments it already has.
 - A folder chosen with the folder picker and the same folder dropped can give
   different transfer ids (empty folders are only seen on a drop), so a resume
   must use the same method.
@@ -552,8 +554,8 @@ erDiagram
 
 - The HTTP API has no authentication. With the default `0.0.0.0` bind, anyone
   on the LAN can read or delete the history, edit sender PCs, toggle auto
-  receive and download received files. Fine on a trusted network; worth a
-  sentence in the README or a token if the receiver runs elsewhere.
+  receive and download received files. The [quick start](../README.md#quick-start)
+  binds the receiver to loopback for HDMI-only transfers.
 - With auto receive on, the web server keeps the capture card open; the CLI
   `hdmi-recv` cannot use it at the same time.
 - The spec named the routes `/api/profiles`; the code uses

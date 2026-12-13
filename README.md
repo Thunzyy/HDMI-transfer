@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Thunzyy/HDMI-transfer/raw/a2487aecf5181a0577eb78383d0b4c84414e0b0d/sender.html"><strong>Download the tested sender</strong></a> ·
+  <a href="https://github.com/Thunzyy/HDMI-transfer/blob/a2487aecf5181a0577eb78383d0b4c84414e0b0d/sender.html"><strong>Sender HTML</strong></a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#resume-an-interrupted-transfer">Resume</a> ·
   <a href="docs/benchmarks.md">Benchmarks</a> ·
@@ -38,7 +38,7 @@ Receiver time includes any repairs and file verification. We also read every out
 
 | Role | Hardware and software |
 | --- | --- |
-| Sender | Acer Aspire 3 A315-58 · Intel Core i7-1165G7 · Iris Xe · 16 GB RAM · Windows 11 Home · Chrome |
+| Sender | Acer Aspire 3 A315-58 · Intel Core i7-1165G7 · Iris Xe · 16 GB RAM · Kingston NVMe SSD · Windows 11 Home · Chrome |
 | Video path | HDMI at 1920 × 1080, 60 or 30 Hz → Elgato 4K X → USB |
 | Receiver | Intel Core i9-13900 · 32 GB RAM · Samsung 990 PRO 2 TB NVMe · Windows 11 Pro · DirectShow with native Reed-Solomon acceleration |
 
@@ -58,11 +58,13 @@ cd HDMI-transfer
 git checkout a2487ae
 ```
 
-Run `.\start.bat` on Windows or `sh start.sh` on Linux and macOS. The first launch installs dependencies. Open the address printed in the terminal, usually [https://localhost:5443](https://localhost:5443). See the [installation guide](docs/getting-started.md) for Docker, HTTP and CLI options.
+For HDMI-only use, run `.\start.bat --host 127.0.0.1` on Windows or `sh start.sh --host 127.0.0.1` on Linux and macOS. This keeps the receiver interface on the receiving PC. By default, the launchers also make it available on the LAN without a sign-in.
+
+The first launch installs dependencies. Open the address printed in the terminal, usually [https://localhost:5443](https://localhost:5443). See the [installation guide](docs/getting-started.md) for Docker, HTTP and CLI options.
 
 ### 2. Send a small file
 
-1. Copy `sender.html` from the same build to the sending PC. Open it locally and move the window to the HDMI display.
+1. Copy `sender.html` from the project folder to the sending PC or use **Download raw file** on the **Sender HTML** link above. Open the saved file in Chrome and move the window to the HDMI display.
 2. On **Receive**, select the capture card. Start with **Fountain**, **Balanced** and **2 bpc** on both PCs.
 3. Drop a file or folder on the sender. Click **Start** on the receiver, then **Start transmission** on the sender.
 4. Keep the pattern fully visible. When the receiver confirms calibration, press **Enter** on the sender. Once the receiver reports completion, press **Esc** on the sender.
