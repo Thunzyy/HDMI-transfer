@@ -44,11 +44,43 @@ function rsField() {
     Uint8Array.from(log, (v, x) => x && c ? exp[255 - log[c] + v] : 0));
 }
 
+const RS_ARENA_BYTES = 48 * 1024 * 1024;
+
+// Tile across bytes, keeping all K inputs for one stripe in the Wasm
+// arena. Copy each input once for the entire batch of parity equations.
+function rsEncodeTiles(chunks, frames, seed, tile = 128 * 1024) {
+  if (rsModule === undefined) rsModule = loadCodec();
+  if (!rsModule) return false;
+  const k = chunks.length, width = chunks[0].length;
+  const parity = [];
+  for (const [i, { payload }] of frames.entries()) {
+    const row = (seed - 1 + i) % 255;
+    if (row < k) payload.set(chunks[row]);
+    else parity.push({ row, payload });
+  }
+  if (!parity.length) return true;
+  tile = Math.min(tile, width, Math.floor(RS_ARENA_BYTES / (k + 1)));
+  const arena = new Uint8Array(rsModule.memory.buffer, rsModule.arena(), (k + 1) * tile);
+  rsLast = null;
+  for (let start = 0; start < width; start += tile) {
+    const n = Math.min(tile, width - start);
+    for (let i = 0; i < k; i++) arena.set(chunks[i].subarray(start, start + n), i * n);
+    for (const { row, payload } of parity) {
+      const offset = rsModule.parity(k, n, row);
+      if (!offset) return false;
+      payload.set(arena.subarray(offset, offset + n), start);
+    }
+  }
+  return true;
+}
+
 function rsEncode(chunks, row, dst) {
   const k = chunks.length, n = dst.length;
   if (row < k) { dst.set(chunks[row]); return; }
   if (rsModule === undefined) rsModule = loadCodec();
-  if (rsModule && (k + 1) * n <= 48 * 1024 * 1024) {
+  if (rsModule && (k + 1) * n > RS_ARENA_BYTES) {
+    if (rsEncodeTiles(chunks, [{ payload: dst }], row + 1)) return;
+  } else if (rsModule) {
     const arena = new Uint8Array(rsModule.memory.buffer, rsModule.arena(), (k + 1) * n);
     if (rsLast?.deref() !== chunks) {
       for (let i = 0; i < k; i++) arena.set(chunks[i], i * n);

@@ -95,8 +95,14 @@ function buildStreamManifest(items) {
 }
 
 // `limit` lowers the default 32 MiB, e.g. for tests over slow capture links.
-function planSegmentSize(payloadSize, limit = SEG_DEFAULT_SEGMENT_SIZE) {
-  return Math.min(limit, SEG_DEFAULT_SEGMENT_SIZE, SEG_MAX_CHUNKS * payloadSize - SEG_WRAP_PREFIX_LEN);
+function planSegmentSize(payloadSize, limit = SEG_DEFAULT_SEGMENT_SIZE, rows = 0, total = Infinity) {
+  const standard = Math.min(limit, SEG_DEFAULT_SEGMENT_SIZE, SEG_MAX_CHUNKS * payloadSize - SEG_WRAP_PREFIX_LEN);
+  // An explicit offline RS group replaces the default byte limit. Keep a
+  // single small segment unchanged and never exceed 256 MiB per group.
+  if (![16, 32, 64].includes(rows) || rows * payloadSize > 256 * 1024 * 1024) return standard;
+  const grouped = rows * payloadSize - SEG_WRAP_PREFIX_LEN;
+  if (total <= Math.min(standard, grouped)) return standard;
+  return Math.min(grouped, total);
 }
 
 function segmentCount(totalSize, segmentSize) {
@@ -129,11 +135,15 @@ async function readStreamRange(stream, start, end) {
   return new Uint8Array(await streamRangeBlob(stream, start, end).arrayBuffer());
 }
 
+function writeSegmentPrefix(wrapped, length, sha256) {
+  new DataView(wrapped.buffer, wrapped.byteOffset).setUint32(0, length, false);
+  wrapped.set(sha256, 4);
+}
+
 function wrapSegment(content, sha256, align = 1) {
   const length = SEG_WRAP_PREFIX_LEN + content.length;
   const wrapped = new Uint8Array(Math.ceil(length / align) * align);
-  new DataView(wrapped.buffer).setUint32(0, content.length, false);
-  wrapped.set(sha256, 4);
+  writeSegmentPrefix(wrapped, content.length, sha256);
   wrapped.set(content, SEG_WRAP_PREFIX_LEN);
   return wrapped;
 }
@@ -270,11 +280,9 @@ function inlineSegmentFrame(frameSize, h, index, K, magic = SEGMENTED_MAGIC, cod
   frame.set(name, SEG_INLINE_FIXED - 4);
   const table = frame.subarray(end, end + (zones ? 4 * SEG_ZONE_COUNT : 0));
   const pre = frame.subarray(0, end - 4), payload = frame.subarray(end + table.length);
-  return { frame, payload, render(chunks, seed) {
+  function finish(seed) {
     if (rs) seed = (seed - 1) % 255 + 1;
     view.setUint32(37, seed, false);
-    if (rs) rsEncode(chunks, seed - 1, payload);
-    else buildSegmentedDroplet(chunks, seed, payload);
     if (zones) {
       for (let z = 0; z < SEG_ZONE_COUNT; z++) {
         const part = payload.subarray(payload.length * z / SEG_ZONE_COUNT, payload.length * (z + 1) / SEG_ZONE_COUNT);
@@ -283,6 +291,11 @@ function inlineSegmentFrame(frameSize, h, index, K, magic = SEGMENTED_MAGIC, cod
     }
     view.setUint32(end - 4, segmentsFrameCrc(pre, zones ? table : payload), false);
     return frame;
+  }
+  return { frame, payload, finish, render(chunks, seed) {
+    if (rs) rsEncode(chunks, (seed - 1) % 255, payload);
+    else buildSegmentedDroplet(chunks, seed, payload);
+    return finish(seed);
   } };
 }
 

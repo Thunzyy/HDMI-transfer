@@ -300,6 +300,7 @@
   const resolutionSelect = document.getElementById("resolutionSelect");
   const rgb545 = document.getElementById("rgb545");
   const gpuRender = document.getElementById("gpuRender");
+  const rsRows = document.getElementById("rsRows");
   const interleave = document.getElementById("interleave");
   const alignSegments = document.getElementById("alignSegments");
   const codecSelect = document.getElementById("codecSelect");
@@ -436,9 +437,8 @@
       startBtn.disabled = !valid || state.K === 0;
     } else if (isSegmentedLoaded()) {
       startBtn.disabled = !valid;
-      // The segment size (hence the transfer id) only depends on the frame size
-      // for tiny frames; plan again in that case.
-      if (planSegmentSize(segPayloadSize(), segmentLimit(segPayloadSize())) !== state.transfer.segmentSize && state.selection) {
+      // Recompute the transfer id when the frame layout moves a boundary.
+      if (state.selection && plannedSize(state.stream) !== state.transfer.segmentSize) {
         loadSelection(state.selection);
       }
     } else { startBtn.disabled = true; }
@@ -450,7 +450,7 @@
   function saveSettings() {
     if (state.tuning) return;
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      settingsVersion: 2, interleave: +interleave.value, codec: codecSelect.value, aligned: alignSegments.checked, gpu: gpuRender.checked, rgb545: rgb545.checked,
+      settingsVersion: 2, rsRows: +rsRows.value, interleave: +interleave.value, codec: codecSelect.value, aligned: alignSegments.checked, gpu: gpuRender.checked, rgb545: rgb545.checked,
       protocol: config.protocol, bpc: config.bpc,
       profileName: config.profileName, width: config.width, height: config.height,
       blockSize: config.blockSize, fpsMode: config.fpsMode, manualFps: config.manualFps,
@@ -489,6 +489,7 @@
       const raw = localStorage.getItem(STORAGE_KEY); if (!raw) return;
       const d = JSON.parse(raw);
       const isLegacySettings = Number(d.settingsVersion || 0) < 2;
+      rsRows.value = String([16, 32, 64].includes(d.rsRows) ? d.rsRows : 0);
       alignSegments.checked = d.aligned === true;
       gpuRender.checked = d.gpu === true;
       rgb545.checked = d.rgb545 === true;
@@ -700,8 +701,14 @@
   function updateChips() {
     rgb545.parentElement.hidden = !supports545(config.bpc, config.blockSize);
     gpuRender.parentElement.hidden = config.blockSize !== 1 || config.bpc < 4 || use545();
-    alignSegments.parentElement.hidden = config.protocol !== "fountain" || segmentCodec() === "fountain";
-    interleave.parentElement.hidden = alignSegments.parentElement.hidden || runtimeOptions.receiverApi;
+    const rs = config.protocol === "fountain" && segmentCodec() !== "fountain";
+    rsRows.parentElement.hidden = !canGroupRows();
+    alignSegments.parentElement.hidden = !rs || sharedRows() > 0;
+    interleave.parentElement.hidden = !rs || runtimeOptions.receiverApi;
+    // At most 512 MiB of source rows in one interleaved group.
+    const maxDepth = sharedRows() ? Math.floor(512 * 1024 * 1024 / (sharedRows() * segmentFrameSize())) : 8;
+    for (const option of interleave.options) option.disabled = +option.value > maxDepth;
+    if (+interleave.value > maxDepth) interleave.value = String([8, 4, 2, 1].find(n => n <= maxDepth));
     codecSelect.parentElement.hidden = config.protocol !== "fountain" || !supportsRS(config.bpc, config.blockSize);
     const fps = getEffectiveFps();
     const kbps = getDisplayedThroughputKbps().toFixed(1);
@@ -722,6 +729,7 @@
       blockSizeSelect,
       codecSelect,
       alignSegments,
+      rsRows,
       interleave,
       gpuRender,
       rgb545,
@@ -1348,6 +1356,21 @@
     return mixed ? config.rows * config.cols * 7 / 4 : bytesPerFrameForBpc(bpc);
   }
 
+  function canGroupRows() {
+    return config.protocol === "fountain" && segmentCodec() !== "fountain"
+      && !runtimeOptions.receiverApi && runtimeOptions.segmentSizeLimit === SEG_DEFAULT_SEGMENT_SIZE
+      && config.width * config.height <= 1920 * 1080;
+  }
+
+  function sharedRows() {
+    return canGroupRows() ? +rsRows.value : 0;
+  }
+
+  function plannedSize(stream) {
+    const payload = segPayloadSize(stream.rootName);
+    return planSegmentSize(payload, segmentLimit(payload), sharedRows(), stream.totalSize);
+  }
+
   function segmentLimit(payload) {
     const limit = runtimeOptions.segmentSizeLimit;
     if (!alignSegments.checked || segmentCodec() === "fountain") return limit;
@@ -1481,7 +1504,8 @@
   }
 
   function prepareBatch(worker, stream, header, index, frameSize, target, seed, { magic, codec, digest }) {
-    if (!worker?.active || target * frameSize > 64 * 1024 * 1024) return null;
+    const maxMiB = magic === undefined && sharedRows() ? 448 : 64;
+    if (!worker?.active || target * frameSize > maxMiB * 1024 * 1024) return null;
     const start = index * header.segmentSize;
     const end = Math.min(start + header.segmentSize, stream.totalSize);
     const blob = streamRangeBlob(stream, start, end);
@@ -1560,7 +1584,7 @@
       // Two lightweight pairs can wait in FIFO order on larger machines.
       // Chain reads so a worker never has two jobs and a short tail wraps once.
       const count = state.segQueue.length;
-      const pairs = state.depth === 2 && state.frameWorkers.length === 2
+      const pairs = !sharedRows() && state.depth === 2 && state.frameWorkers.length === 2
         && navigator.deviceMemory >= 8 && navigator.hardwareConcurrency >= 6;
       const limit = Math.min(pairs ? 2 : 1, Math.ceil(count / state.depth) - 1);
       while (state.pendingGroups.length < limit) {
@@ -1591,7 +1615,7 @@
       state.seg = seg;
       updateSegmentHud();
       const count = state.segQueue.length;
-      const limit = Math.min(count - 1, state.frameWorkers.length || 1);
+      const limit = Math.min(count - 1, sharedRows() ? 1 : state.frameWorkers.length || 1);
       while (state.ahead.length < limit) {
         const pos = state.segPos + state.ahead.length + 1;
         if (state.segLinked && pos >= count) break;
@@ -2424,8 +2448,10 @@
       const stream = buildStreamManifest(items);
       setFileStatus(`Preparing ${stream.rootName}...`);
       const width = segPayloadSize(stream.rootName);
-      const transfer = await planSegmentedTransfer(stream, width, segmentLimit(width));
+      const transfer = await planSegmentedTransfer(stream, width, segmentLimit(width), sharedRows());
       if (token !== state.loadToken) return;
+      // A settings change can race the first large segment read.
+      if (plannedSize(stream) !== transfer.segmentSize) return loadSelection(selection);
       clearFileError();
       applySegmentedStream(stream, transfer, !selection.single);
     } catch (err) {
@@ -2673,6 +2699,7 @@
     matchGridProfile();
   });
   codecSelect.addEventListener("change", applyConfig);
+  rsRows.addEventListener("change", applyConfig);
   interleave.addEventListener("change", saveSettings);
   alignSegments.addEventListener("change", applyConfig);
   gpuRender.addEventListener("change", saveSettings);
@@ -2792,10 +2819,11 @@
 
   function applySenderPcSettings(pc, overrides = {}) {
     const settings = { ...pc, ...overrides };
-    const previous = [codecSelect.value, alignSegments.checked, rgb545.checked];
+    const previous = [codecSelect.value, alignSegments.checked, rgb545.checked, rsRows.value];
     applyingSenderPc = true;
     try {
       if (settings.codec) codecSelect.value = settings.codec;
+      if ([0, 16, 32, 64].includes(settings.rs_rows)) rsRows.value = String(settings.rs_rows);
       if ([1, 2, 4, 8].includes(settings.interleave)) interleave.value = String(settings.interleave);
       if (typeof settings.align_segments === "boolean") alignSegments.checked = settings.align_segments;
       if (typeof settings.gpu === "boolean") gpuRender.checked = settings.gpu;
@@ -2812,7 +2840,7 @@
       } else {
         setControl(fpsModeSelect, "auto");
       }
-      if (previous[0] !== codecSelect.value || previous[1] !== alignSegments.checked || previous[2] !== rgb545.checked) {
+      if (previous[0] !== codecSelect.value || previous[1] !== alignSegments.checked || previous[2] !== rgb545.checked || previous[3] !== rsRows.value) {
         applyConfig();
       }
     } finally {
@@ -2901,6 +2929,8 @@
       const created = await senderPcRequest("/api/sender-profiles", {
         method: "POST",
         body: JSON.stringify({
+          codec: codecSelect.value, rs_rows: +rsRows.value, interleave: +interleave.value,
+          align_segments: alignSegments.checked, gpu: gpuRender.checked, rgb545: rgb545.checked,
           name, device_name: card ? card.name : null, device_index: card ? card.index : null,
           profile: PROFILES[config.profileName] ? config.profileName : "balanced",
           fps: config.fpsMode === "manual" ? config.manualFps : null,
@@ -2923,7 +2953,7 @@
     if (!pc || applyingSenderPc || state.tuning || state.running) return;
     window.clearTimeout(senderPcSaveTimer);
     const changes = {
-      codec: codecSelect.value, interleave: +interleave.value, align_segments: alignSegments.checked, gpu: gpuRender.checked, rgb545: rgb545.checked,
+      codec: codecSelect.value, rs_rows: +rsRows.value, interleave: +interleave.value, align_segments: alignSegments.checked, gpu: gpuRender.checked, rgb545: rgb545.checked,
       mode: config.protocol, bpc: config.bpc, redundancy_pct: redundancyPercent(),
       fps: config.fpsMode === "manual" ? config.manualFps : null,
     };
@@ -3071,7 +3101,8 @@
     resetPayloadState();
     if (runtimeOptions.senderPc) applySenderPcSettings(runtimeOptions.senderPc);
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-    if (loaded && previousSelection) {
+    if (loaded && previousSelection && config.protocol === "fountain"
+        && plannedSize(loaded.stream) === loaded.transfer.segmentSize) {
       state.selection = previousSelection;
       applySegmentedStream(loaded.stream, loaded.transfer, !previousSelection.single);
       startSegmentInput.value = previousSegment;
@@ -3356,18 +3387,18 @@
   codeForm.addEventListener("submit", (event) => {
     event.preventDefault();
     if (state.tuning || state.running || runtimeOptions.senderPc) return;
-    const match = /^([12345])-(\d{1,3})-(\d{1,2})(?:-([12468])(?:-([rz])(a)?(m)?(?:i([248]))?)?)?$/i.exec(codeInput.value.trim());
+    const match = /^([12345])-(\d{1,3})-(\d{1,2})(?:-([12468])(?:-([rz])(a)?(m)?(?:i([248]))?(?:g(16|32|64))?)?)?$/i.exec(codeInput.value.trim());
     const block = Number(match?.[4] || 8);
     const useBalanced = match?.[4] || ["hd1", "hd2", "hd4", "hd6"].includes(config.profileName);
     const profile = block !== 8 ? `hd${block}` : (useBalanced ? "balanced" : config.profileName);
-    if (!match || (match[7] && (match[1] !== "5" || block !== 1)) || (match[8] && !supportsRS(+match[1], block)) || +match[2] < 1 || +match[2] > topTuningFps(profile) || +match[3] < 15 || +match[3] > 65) {
+    if (!match || (match[7] && (match[1] !== "5" || block !== 1)) || ((match[8] || match[9]) && !supportsRS(+match[1], block)) || +match[2] < 1 || +match[2] > topTuningFps(profile) || +match[3] < 15 || +match[3] > 65) {
       offlineStatus.textContent = "Check the code and display refresh rate.";
       return;
     }
     applySenderPcSettings({
       profile, mode: "fountain", bpc: +match[1], fps: +match[2], redundancy_pct: +match[3],
       codec: ({ r: "rs", z: "zones" })[match[5]?.toLowerCase()] || "fountain",
-      align_segments: !!match[6], rgb545: !!match[7], interleave: +(match[8] || 1),
+      align_segments: !!match[6], rgb545: !!match[7], interleave: +(match[8] || 1), rs_rows: +(match[9] || 0),
     });
     saveSettings();
     codeDetails.open = false;
@@ -3544,7 +3575,7 @@
     if (runtimeOptions.senderPc) findBestSettings();
     else findOfflineSettings();
   });
-  [bpcSelect, protocolSelect, profileSelect, resolutionSelect, blockSizeSelect, codecSelect, alignSegments, interleave, gpuRender, rgb545,
+  [bpcSelect, protocolSelect, profileSelect, resolutionSelect, blockSizeSelect, codecSelect, alignSegments, rsRows, interleave, gpuRender, rgb545,
     fpsModeSelect, manualFpsInput, fountainRedundancyInput]
     .forEach((el) => el.addEventListener("change", scheduleSenderPcSave));
 

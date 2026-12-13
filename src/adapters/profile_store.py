@@ -46,6 +46,7 @@ _ADDED_COLUMNS = (
     ("align_segments", "INTEGER NOT NULL DEFAULT 0"),
     ("gpu", "INTEGER NOT NULL DEFAULT 0"),
     ("interleave", "INTEGER NOT NULL DEFAULT 1"),
+    ("rs_rows", "INTEGER NOT NULL DEFAULT 0"),
     ("rgb545", "INTEGER NOT NULL DEFAULT 0"),
     ("redundancy_pct", "INTEGER NOT NULL DEFAULT 50"),
     ("fps", "INTEGER"),          # sender frame rate; NULL = the profile's rate
@@ -59,9 +60,9 @@ _COLUMNS = (
 )
 _EDITABLE = (
     "name", "device_name", "device_index", "profile", "mode", "bpc", "preview_quality",
-    "codec", "align_segments", "gpu", "rgb545", "interleave", "redundancy_pct", "fps", "tuned_at", "tuned_kbps", "tuning_json",
+    "codec", "align_segments", "gpu", "rgb545", "interleave", "rs_rows", "redundancy_pct", "fps", "tuned_at", "tuned_kbps", "tuning_json",
 )
-_DEFAULTS = {"interleave": 1, "codec": "fountain", "align_segments": False, "gpu": False, "rgb545": False,
+_DEFAULTS = {"interleave": 1, "rs_rows": 0, "codec": "fountain", "align_segments": False, "gpu": False, "rgb545": False,
              "device_name": None, "device_index": None, "profile": "balanced",
              "mode": "fountain", "bpc": 2, "preview_quality": 45,
              "redundancy_pct": 50, "fps": None, "tuned_at": None, "tuned_kbps": None, "tuning_json": None}
@@ -115,6 +116,8 @@ def _validated(data: dict) -> dict:
             raise ProfileError("Frame rate must be between 1 and 360")
     if type(data["interleave"]) is not int or data["interleave"] not in (1, 2, 4, 8):
         raise ProfileError("Interleaving must be 1, 2, 4 or 8")
+    if type(data["rs_rows"]) is not int or data["rs_rows"] not in (0, 16, 32, 64):
+        raise ProfileError("Parity group must be standard, 16, 32 or 64")
     if data["codec"] not in ("fountain", "rs", "zones"):
         raise ProfileError("Unknown error correction")
     if not all(isinstance(data[k], bool) for k in ("align_segments", "gpu", "rgb545")):
@@ -134,7 +137,7 @@ def _validated(data: dict) -> dict:
         "device_name": str(device_name).strip() or None if device_name is not None else None,
         "device_index": None if device_index is None else _int(device_index, "device"),
         "profile": data["profile"], "mode": data["mode"], "bpc": bpc, "preview_quality": preview,
-        "interleave": data["interleave"],
+        "interleave": data["interleave"], "rs_rows": data["rs_rows"],
         "codec": data["codec"], "align_segments": data["align_segments"], "gpu": data["gpu"], "rgb545": data["rgb545"],
         "redundancy_pct": redundancy, "fps": fps, "tuned_at": tuned_at, "tuned_kbps": tuned_kbps, "tuning_json": tuning_json,
     }

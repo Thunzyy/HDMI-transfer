@@ -452,7 +452,7 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
       <details class="tune-details" id="tuningCodeDetails">
         <summary>Receiver code</summary>
         <form id="tuningCodeForm">
-          <input id="tuningCode" class="side-input" aria-label="Receiver code" placeholder="2-30-20" maxlength="16" required/>
+          <input id="tuningCode" class="side-input" aria-label="Receiver code" placeholder="2-30-20" maxlength="24" required/>
           <button type="submit" class="side-btn">Apply</button>
         </form>
       </details>
@@ -537,6 +537,15 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
           <option value="fountain">Fountain</option>
           <option value="rs">Reed-Solomon</option>
           <option value="zones">Reed-Solomon · 16 zones</option>
+        </select>
+      </div>
+      <div class="side-row">
+        <label class="side-key" for="rsRows">Parity group <span class="help-tip" tabindex="0">?<span class="help-bubble">Recovery frames protect one group of data frames. Larger groups tolerate longer bursts of loss and use more memory. Keep the same group size when resuming.</span></span></label>
+        <select id="rsRows" class="side-select">
+          <option value="0">Standard</option>
+          <option value="16">16 data frames</option>
+          <option value="32">32 data frames</option>
+          <option value="64">64 data frames</option>
         </select>
       </div>
       <div class="side-row">

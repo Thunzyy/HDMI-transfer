@@ -144,13 +144,16 @@ def test_dense_error_correction_persists_per_sender(browser, server, hosted):
     control(browser, "gpuRender").click()
     control(browser, "rgb545").click()
     assert not control(browser, "gpuRender").is_displayed()
+    Select(control(browser, "rsRows")).select_by_value("16")
+    assert not control(browser, "alignSegments").is_displayed()
     if hosted:
         def saved(_):
             pc = pc_page.api(server, "GET", f"/api/sender-profiles/{pc_id}")[1]
-            return pc["codec"] == "rs" and pc["align_segments"] and pc["gpu"] and pc["rgb545"] and pc["interleave"] == 4
+            return pc["codec"] == "rs" and pc["align_segments"] and pc["gpu"] and pc["rgb545"] and pc["interleave"] == 4 and pc["rs_rows"] == 16
         wait.until(saved)
         browser.execute_script("localStorage.clear()")
     open_sender(browser, url, pc_id)
+    assert control(browser, "rsRows").get_property("value") == "16"
     assert control(browser, "interleave").get_property("value") == "4"
     assert control(browser, "codecSelect").get_property("value") == "rs"
     assert control(browser, "alignSegments").is_selected()
@@ -158,5 +161,5 @@ def test_dense_error_correction_persists_per_sender(browser, server, hosted):
     assert control(browser, "rgb545").is_selected()
     control(browser, "advToggle").click()
     Select(control(browser, "blockSizeSelect")).select_by_value("4")
-    for field in ("codecSelect", "alignSegments", "gpuRender", "rgb545", "interleave"):
+    for field in ("codecSelect", "alignSegments", "gpuRender", "rgb545", "rsRows", "interleave"):
         assert not control(browser, field).is_displayed()

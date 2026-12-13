@@ -212,6 +212,69 @@ def test_offline_targeted_interleaved_repair(browser, depth):
         stop(browser)
 
 
+def test_offline_group_code_replans_and_resumes_with_worker(browser):
+    wait = open_sender(browser)
+    browser.execute_script("""
+        document.getElementById("tuningCode").value = "5-30-35-1-zai2g16";
+        document.getElementById("tuningCodeForm").requestSubmit();
+    """)
+    assert browser.find_element(By.ID, "rsRows").get_property("value") == "16"
+    info = drop_fake_file(browser, wait, 180 << 20)
+    segment = info["transfer"]["segmentSize"]
+    assert 59 << 20 < segment < 60 << 20
+    assert info["transfer"]["segmentCount"] == 4
+    prefix = info["transfer"]["hex"][:6]
+    field = browser.find_element(By.ID, "startSegment")
+    field.clear()
+    field.send_keys(f"R{prefix}:2,4")
+    assert text(browser, "startBtn") == "Repair transfer"
+    # The entire short sweep can finish between two WebDriver polls.
+    browser.execute_script("""
+        window.batches = [];
+        const send = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function(job, ...args) {
+          window.batches.push([job.index, job.seed, job.target]);
+          return send.call(this, job, ...args);
+        };
+    """)
+    _start_offline(browser, wait)
+    try:
+        _wait_for_pass(browser, wait, 1)
+        actual = debug(browser)
+        assert actual["segQueue"] == [1, 3] and actual["interleave"] == 2
+        jobs = browser.execute_script("return window.batches")
+        assert [j for j in jobs if j[0] == 1][:2] == [[1, 1, 22], [1, 23, 3]]
+    finally:
+        stop(browser)
+    browser.execute_script("""
+        const el = document.getElementById("rsRows");
+        el.value = "32";
+        el.dispatchEvent(new Event("change"));
+    """)
+    wait.until(lambda d: d.find_element(By.ID, "startBtn").is_enabled())
+    changed = debug(browser)["transfer"]
+    assert changed["hex"] != info["transfer"]["hex"] and changed["segmentCount"] == 2
+    assert field.get_property("value") == "1"
+    browser.refresh()
+    assert browser.find_element(By.ID, "rsRows").get_property("value") == "32"
+    assert drop_fake_file(browser, wait, 180 << 20)["transfer"] == changed
+
+
+@pytest.mark.parametrize("query", [LINKED, "&segmentSize=1048576"])
+def test_group_size_respects_linked_and_limited_transfers(browser, query):
+    wait = open_sender(browser, "&profile=hd1&bpc=5" + query)
+    browser.execute_script("""
+        for (const [id, value] of [["codecSelect", "zones"], ["rsRows", "64"]]) {
+          const el = document.getElementById(id);
+          el.value = value;
+          el.dispatchEvent(new Event("change"));
+        }
+    """)
+    assert browser.execute_script("return document.getElementById('rsRows').parentElement.hidden")
+    info = drop_fake_file(browser, wait, 9 * GIB)
+    assert info["transfer"]["segmentSize"] == (SEGMENT_SIZE if query == LINKED else 1048576)
+
+
 def test_rs_manifest_rows_are_staggered_and_recycled_on_odd_queue(browser):
     wait = open_sender(browser, "&profile=hd1&bpc=5&segmentSize=2097152")
     browser.execute_script("""

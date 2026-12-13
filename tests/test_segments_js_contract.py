@@ -569,6 +569,43 @@ def test_offline_dense_sweep_rechecks_full_rate_after_fallbacks_only():
     """) == [5, 4, 0, 0, 0, 0, 4, 5]
 
 
+def test_pooled_rs_planning_and_tiled_repair_match_scalar_encoding():
+    helpers = "\n".join((SENDER / f).read_text(encoding="utf-8") for f in (
+        "wasm.generated.js", "rs.js", "segmented_sender.js",
+    ))
+    assert _run_node_snippet("""
+      const width = 3887875;
+      for (const k of [16, 32, 64]) {
+        const size = planSegmentSize(width, SEG_DEFAULT_SEGMENT_SIZE, k);
+        if (size !== width * k - SEG_WRAP_PREFIX_LEN) throw Error("wrong group size");
+      }
+      if (planSegmentSize(width) !== SEG_DEFAULT_SEGMENT_SIZE) throw Error("changed default");
+      for (const k of [16, 32, 64]) {
+        const n = 129, name = "test", codec = "zones";
+        const length = k * n - SEG_WRAP_PREFIX_LEN;
+        const raw = Uint8Array.from({ length }, (_, i) => (i * 197 + (i >> 7)) & 255);
+        const header = { name, transferId: 7n, totalSize: length, segmentSize: length,
+                         manifestSize: 41, segmentCount: 1 };
+        const frameSize = n + inlinePrefixSize(name, codec);
+        const { chunks } = segmentChunks(wrapSegment(raw, await computeSHA256(raw)), n);
+        for (const seed of [1, k + 1, 252]) {
+          const frames = Array.from({length: k + 4}, () =>
+            inlineSegmentFrame(frameSize, header, 0, k, undefined, codec));
+          rsModule = loadCodec();
+          if (!rsEncodeTiles(chunks, frames, seed, 47)) throw Error("tiles not encoded");
+          rsModule = null;
+          for (const [j, frame] of frames.entries()) {
+            const expected = inlineSegmentFrame(frameSize, header, 0, k, undefined, codec);
+            const ref = expected.render(chunks, seed + j);
+            if (!Buffer.from(ref).equals(Buffer.from(frame.finish(seed + j))))
+              throw Error("wrong payload, seed, zone mask or CRC");
+          }
+        }
+      }
+      console.log(true);
+    """, extra=helpers)
+
+
 def test_wasm_eight_row_parity_matches_javascript_across_vector_boundaries():
     helpers = "\n".join((SENDER / f).read_text(encoding="utf-8") for f in (
         "wasm.generated.js", "rs.js",
@@ -695,8 +732,10 @@ def test_rs_browser_wasm_and_js_recover_missing_rows(codec):
     assert verified_segment_view(decoder.get_file_data()) == bytes(i * 19 % 256 for i in range(11 * 519 - 63))
 
 
-@pytest.mark.parametrize("depth", [1, 2, 4, 8])
-def test_offline_rs_repair_roundtrip_to_disk(tmp_path, depth):
+@pytest.mark.parametrize(("depth", "rows"), [
+    (1, 9), (2, 9), (4, 9), (8, 9), (2, 16), (2, 32), (2, 64),
+])
+def test_offline_rs_repair_roundtrip_to_disk(tmp_path, depth, rows):
     from hdmi_transfer.adapters.segment_store import SegmentStore
     from hdmi_transfer.application.segmented_receive import SegmentedReceive
     from hdmi_transfer.core.protocols.segmented import (
@@ -705,13 +744,16 @@ def test_offline_rs_repair_roundtrip_to_disk(tmp_path, depth):
     )
 
     width = 512
-    segment_size = 9 * width - 36
+    segment_size = rows * width - 36
     payload = bytes((n * 17 + 3) % 256 for n in range(segment_size * max(2, depth) - 100))
     manifest = encode_manifest([ManifestEntry("dense.bin", "file", len(payload), 1700000000000)])
     stream = manifest + payload
     source = "\n".join((SENDER / f).read_text(encoding="utf-8") for f in (
         "wasm.generated.js", "rs.js", "segmented_sender.js",
     ))
+    if rows >= 16:
+        # Force the batched tiled path with a scaled arena and short final stripe.
+        source = source.replace("const RS_ARENA_BYTES = 48 * 1024 * 1024", "const RS_ARENA_BYTES = 4096")
     setup = json.dumps([stream.hex(), len(manifest), segment_size, depth, width])
     frames = _run_node_snippet("const [hex,manifestSize,segmentSize,depth,width]=" + setup + ";\n" + """
       const name = "dense.bin", codec = "zones", blob = new Blob([Buffer.from(hex,"hex")]);
@@ -719,10 +761,11 @@ def test_offline_rs_repair_roundtrip_to_disk(tmp_path, depth):
       const header = { name, transferId: 0xabcdef0000000031n, segmentSize, totalSize: blob.size,
                        manifestSize, segmentCount: Math.max(2, depth) };
       const result = [];
+      const K = (segmentSize + SEG_WRAP_PREFIX_LEN) / width;
       for (const pass of [0,1]) {
-        // At K=9, receiving only six rows reproduces the deficit on segment 72.
-        const {target, seed} = offlinePassPlan(9, 13, pass, true, true);
-        const group = Array.from({length:header.segmentCount}, (_, index) => ({index, sent:0, K:9, pass, target}));
+        // Drop seven rows from the first segment. All three fresh repair rows are needed.
+        const {target, seed} = offlinePassPlan(K, K + 4, pass, true, true);
+        const group = Array.from({length:header.segmentCount}, (_, index) => ({index, sent:0, K, pass, target}));
         for (const lane of group) {
           const index = lane.index;
           const { frames } = await prepareInlineFrames({

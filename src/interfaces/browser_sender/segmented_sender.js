@@ -2,8 +2,8 @@
 // Builds on segments.js; the render loop and UI that use it live in app.js. No DOM access.
 
 // Reads segment 0 only: the transfer id needs its SHA-256, never the whole stream.
-async function planSegmentedTransfer(stream, payloadSize, segmentSizeLimit = SEG_DEFAULT_SEGMENT_SIZE) {
-  const segmentSize = planSegmentSize(payloadSize, segmentSizeLimit);
+async function planSegmentedTransfer(stream, payloadSize, segmentSizeLimit = SEG_DEFAULT_SEGMENT_SIZE, rows = 0) {
+  const segmentSize = planSegmentSize(payloadSize, segmentSizeLimit, rows, stream.totalSize);
   const count = segmentCount(stream.totalSize, segmentSize);
   const segment0 = await readStreamRange(stream, 0, Math.min(segmentSize, stream.totalSize));
   const { id, hex } = await computeTransferId(stream.bytes, await computeSHA256(segment0));
@@ -110,11 +110,23 @@ async function readWrappedSegment(stream, transfer, index, digest) {
 // back needs no copies. Align the wrap to avoid copying a full segment.
 async function prepareInlineFrames({ blob, header, index, frameSize, target, seed, magic, codec = "fountain", digest, buffers = [] }) {
   const payload = frameSize - inlinePrefixSize(header.name, codec);
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  digest ??= await computeSHA256(bytes);
-  const wrapped = wrapSegment(bytes, digest, payload);
+  // Reserve the prefix and padding in the same Blob read. In particular a
+  // 64-row group needs only one source buffer while computing parity.
+  const length = SEG_WRAP_PREFIX_LEN + blob.size;
+  const tail = Math.ceil(length / payload) * payload - length;
+  const padded = new Blob([new Uint8Array(SEG_WRAP_PREFIX_LEN), blob, new Uint8Array(tail)]);
+  const wrapped = new Uint8Array(await padded.arrayBuffer());
+  digest ??= await computeSHA256(wrapped.subarray(SEG_WRAP_PREFIX_LEN, length));
+  writeSegmentPrefix(wrapped, blob.size, digest);
   const { K, chunks } = segmentChunks(wrapped, payload);
-  fillSegmentPadding(wrapped, SEG_WRAP_PREFIX_LEN + bytes.length);
+  fillSegmentPadding(wrapped, length);
+  if (codec !== "fountain" && (K + 1) * payload > RS_ARENA_BYTES) {
+    const batch = Array.from({ length: target }, () =>
+      inlineSegmentFrame(frameSize, header, index, K, magic, codec, buffers.pop()));
+    const tiled = rsEncodeTiles(chunks, batch, seed);
+    const frames = batch.map((entry, i) => tiled ? entry.finish(seed + i) : entry.render(chunks, seed + i));
+    return { frames, digest };
+  }
   const frames = [];
   for (let i = 0; i < target; i++) {
     const inline = inlineSegmentFrame(frameSize, header, index, K, magic, codec, buffers.pop());
