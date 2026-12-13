@@ -207,6 +207,23 @@ reading all the data. The receiver compares total size, manifest size, segment
 size and segment count to its saved state; any difference is a different
 transfer.
 
+**Disk writes during capture.** The web receiver uses a separate writer for
+1 px, 4 and 5 bpc segmented transfers outside trial mode. The decoder owns
+a FIFO of at most 32 verified segments and submits only the head. It charges
+the entire backing buffer, including padding. A full FIFO makes the decoder
+wait for one write while the capture thread can still queue frames.
+Repeated rows for pending segments are skipped. The receiver checks for
+finished writes on incoming frames and when the frame queue goes idle.
+It waits for the remaining writes on stop and before final verification.
+
+Readers can inspect an immutable snapshot of committed indices while a
+write is in flight. A transient failure pauses the FIFO until a matching
+header reopens the partial. Permanent errors discard the pending bytes.
+The worker reports `write_budget_bytes`, `peak_write_bytes`,
+`pending_segments` and `write_wait_ms` in `capture_stats`. The last
+counter measures time waiting for FIFO capacity, excluding the final drain.
+The separate frame queue may also fill while the last disk hash runs.
+
 **Segment store.** `adapters.segment_store.SegmentStore` keeps partial transfers
 under the output folder:
 
@@ -223,8 +240,9 @@ receiver validates the manifest and writes directly into `tree/`.
 Out-of-order segments and larger manifests still use `spool/`.
 
 A decoded segment is verified, written at its offsets in `tree/`, fsynced, then
-recorded in `state.json` (temp file and atomic rename). A crash only costs the
-segment in progress. Manifest paths are validated before anything is created
+recorded in `state.json` (temp file and atomic rename). Resume reads this
+committed set. After a crash the sender must replay anything still in memory.
+Manifest paths are validated before anything is created
 (relative, no `..`, no drive letter, no reserved Windows names), and the free
 disk space is checked when a transfer is first seen. When every segment is done,
 the receiver moves `tree/` to the output folder with the usual duplicate naming,

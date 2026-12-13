@@ -27,7 +27,9 @@
 
 **Fastest verified transfer during development on SentitoPC → Elgato 4K X → PCFIXE**
 
-[161.59 MiB/s (169.44 MB/s) for a 10 GiB file](#measured-file-transfers) at native 1080p60, with **89.00 MiB/s at 30 Hz** on the same link. Both used 5 bpc, 1 px blocks and 16-zone Reed-Solomon with aligned segments interleaved in pairs. With the Rust/WebAssembly pixel converter, three consecutive 10 GiB runs at 60 Hz with the same 11-row budget delivered **160.00, 161.59 and 161.18 MiB/s**. All three passed independent SHA-256 checks.
+[176.70 MiB/s (185.28 MB/s) for a 4 GiB file](#measured-file-transfers) at native 1080p60. The fastest 10 GiB runs reached **161.59 MiB/s at 60 Hz** and **89.00 MiB/s at 30 Hz** on the same link. All used 5 bpc, 1 px blocks and 16-zone Reed-Solomon with aligned segments interleaved in pairs.
+
+For large files at 60 Hz, start with `5-60-30-1-zai2`. Three consecutive 10 GiB runs with the same eleven-row budget delivered **160.00, 161.59 and 161.18 MiB/s**. Try `5-60-20-1-zai2` for a faster first pass if your link can deliver ten rows per segment without frequent repairs. All reported files passed independent SHA-256 checks.
 
 The screenshots follow a 95 MiB example file. The receiver has saved the first of three segments and shows **Resume at segment 2** under **Partial transfers**.
 
@@ -224,7 +226,35 @@ For a single file of at least 64 MiB with a one-segment manifest, the receiver r
 
 The receiver sizes its queue of decoded frames from available memory when capture starts. To set the payload budget manually, set `HDMI_TRANSFER_QUEUE_MIB` to a whole number from 32 to 1024 before launching the receiver. This controls the frame queue only.
 
+For 1 px transfers at 4 or 5 bpc, the web receiver can keep decoding during a slow disk write. It buffers up to 32 verified segments, using at most one eighth of available memory or 640 MiB by default, whichever is smaller. It writes synchronously if available memory is unknown or below 1 GiB. Set `HDMI_TRANSFER_WRITE_MIB` from 0 to 1024 to override the write buffer in MiB. Zero disables it. The receiver finishes pending writes on a normal stop. After a power loss, resume at the first missing segment shown by the receiver. Only segments committed to disk count towards progress.
+
 A separate local 10 GiB storage test on PCFIXE measured 5.7 ms to finalize after incremental verification and 8.20 s for an independent SHA-256 readback. The incremental reads took place during writes. These timings do not measure end-to-end HDMI throughput.
+
+#### Storage and sustained throughput · 13 December 2026
+
+The 1080p60 tests below used 5 bpc, 1 px, 16 zones, aligned segments, two-way interleaving and Rust/WebAssembly rendering. The source repeated a generated 1 GiB file four or ten times. All ten output files passed independent SHA-256 checks. The simulated stall lasted 4.25 seconds just before saving the 80th segment to the resume record. The receiver still flushed the data and committed the state for each segment.
+
+| File | Write buffer | Capture queue | Capture drops around the stall | Useful rate |
+| --- | ---: | ---: | ---: | ---: |
+| 4 GiB | Off | 69 frames | 220 | 66.78 MiB/s |
+| 4 GiB | 576 MiB | 69 frames | 0 | 158.64 MiB/s |
+| 10 GiB | Off | 64 frames | 167 | 66.88 MiB/s |
+| 10 GiB | 616 MiB | 82 frames | 0 | 133.59 MiB/s |
+
+All four runs used `5-60-30-1-zai2`. The 4 GiB pair kept the capture queue at 256 MiB. The 10 GiB runs used automatic capture queue sizing. Drops count frames overwritten in the software capture ring from the last sample before the stall through the first sample at least five seconds after it began. Display cadence and losses elsewhere varied, so the end-to-end rate includes more than the disk delay.
+
+**Separate tests without a simulated delay**
+
+| File | Buffer sizing | Redundancy | Rows per full segment | Initial gaps | Useful rate |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 4 GiB | Fixed | 10% | 9 | 1 of 139 | 153.06 MiB/s |
+| 4 GiB | Fixed | 20% | 10 | 0 of 139 | 176.70 MiB/s |
+| 4 GiB | Fixed | 30% | 11 | 0 of 139 | 143.92 MiB/s |
+| 10 GiB | Automatic | 20% | 10 | 24 of 346 | 118.03 MiB/s |
+| 10 GiB | Automatic | 25% | 10 | 44 of 346 | 109.93 MiB/s |
+| 10 GiB | Fixed | 20% | 10 | 80 of 346 | 85.00 MiB/s |
+
+Fixed sizing used 256 MiB for frames and 576 MiB for writes. At a steady 60 fps, ten rows per full segment would carry 177.78 MiB/s for this 10 GiB source. The sender drew 53.54 and 52.94 frames/s between seconds 2 and 54 on the 20% and 25% runs. Both needed repairs. On the final 10 GiB run, successive slow writes filled both buffers. The capture ring dropped 201 frames and the short repair pass reduced 80 missing segments to 19. The next full pass completed the file. For this setup, start with 30% or 35%, which give the same eleven rows. Set 10% manually in **Redundancy (%)** for the nine-row experiment.
 
 #### Reed-Solomon over HDMI · 13 December 2026
 
@@ -491,7 +521,7 @@ Video encoding and fountain codes are not encryption. Encrypt the file before se
 
 ### What throughput should I expect?
 
-The [measured transfers](#measured-file-transfers) range from 1.77 MiB/s on the 8 px grid at 3 bpc to 161.59 MiB/s on the 1 px grid at 5 bpc for a 10 GiB file. Your capture card, resolution, refresh rate and error rate determine which settings work.
+The [measured transfers](#measured-file-transfers) range from 1.77 MiB/s on the 8 px grid at 3 bpc to 176.70 MiB/s on the 1 px grid at 5 bpc for a 4 GiB file. Your capture card, resolution, refresh rate and error rate determine which settings work.
 
 ### Why is the preview black, or why does decoding fail?
 
