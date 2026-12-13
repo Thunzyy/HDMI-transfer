@@ -47,6 +47,16 @@
 .tune-table tr.best td{color:var(--fg);font-weight:600}
 .tune-table tr.best .ui-badge{margin-left:8px;vertical-align:1px}
 .tune-table tr.fail td:last-child{color:var(--fg-lighter)}
+.tune-table .trial-code{font-family:var(--font-mono);font-size:12px;white-space:nowrap;user-select:all}
+.tune-table :is(th,td):not(:last-child){padding-right:8px}
+@container (max-width:620px) {
+  .tune-table tr{display:grid;grid-template-columns:1.5fr 1fr 1fr;align-items:baseline}
+  .tune-table :is(th,td):nth-child(4){grid-column:1 / 3}
+  .tune-table :is(th,td):last-child{grid-column:3}
+  .tune-table td:nth-child(n+4){border:none;padding-top:0}
+  .tune-table td:nth-child(-n+3){padding-bottom:4px}
+}
+#bestBody{container-type:inline-size}
 
 .test-actions{display:flex;flex-wrap:wrap;gap:8px}
 .test-hint{font-size:12.5px;color:var(--fg-lighter);margin-top:10px}
@@ -190,13 +200,13 @@
 
           <section class="setting-group" aria-labelledby="bestTitle">
             <h2 class="setting-group-title" id="bestTitle"><svg class="group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>Best settings</h2>
-            <div class="card-body">
+            <div class="card-body" id="bestBody">
               <div class="field" id="pcPresets" hidden><label for="pcPreset">Top settings · measured rate</label><select class="ui-field" id="pcPreset"></select></div>
               <div class="best-rate" id="bestRate" hidden></div>
               <p class="best-meta" id="bestMeta"></p>
               <table class="tune-table" id="tuneTable" hidden>
                 <caption class="sr-only">Last measurement</caption>
-                <thead><tr><th scope="col">Encoding</th><th scope="col">Frame rate</th><th scope="col">Redundancy</th><th scope="col">Result</th></tr></thead>
+                <thead><tr><th scope="col">Encoding</th><th scope="col">Frame rate</th><th scope="col">Redundancy</th><th scope="col">Sender code</th><th scope="col">Result</th></tr></thead>
                 <tbody></tbody>
               </table>
             </div>
@@ -229,6 +239,7 @@
   </main>
 </div>
 
+<script src="/static/receiver-code.js"></script>
 <script>
 (() => {
   const id = Number(location.pathname.split("/").pop());
@@ -367,6 +378,10 @@
         + (r.interleave > 1 ? " · ×" + r.interleave : "");
       row.insertCell().textContent = fpsLabel(r.fps);
       row.insertCell().textContent = Number.isInteger(r.redundancy_pct) ? r.redundancy_pct + "%" : "—";
+      const code = r.ok && !r.probe && !r.skipped && receiverCode(r);
+      const codeCell = row.insertCell();
+      codeCell.textContent = code || "—";
+      if (code) codeCell.className = "trial-code";
       const result = row.insertCell();
       result.textContent = r.ok ? (r.probe ? "Probe · " : "") + fmtRate(r.kbps) : r.skipped ? "Skipped" : (r.reason ? r.reason[0].toUpperCase() + r.reason.slice(1) : "Failed");
       if (r === best) {

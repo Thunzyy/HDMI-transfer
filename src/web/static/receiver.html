@@ -491,6 +491,7 @@ a.tb-file:hover svg{color:var(--accent)}
 
 </div>
 
+<script src="/static/receiver-code.js"></script>
 <script>
 (() => {
   const deviceSelect  = document.getElementById("deviceSelect");
@@ -1296,10 +1297,7 @@ a.tb-file:hover svg{color:var(--accent)}
       if (offlineTuneRun || d.state === "tuned") {
         const best = d.best;
         if (best) {
-          const fields = [best.bpc, best.fps, best.redundancy_pct];
-          if (["hd1", "hd2", "hd4", "hd6"].includes(best.profile)) fields.push(best.block_size);
-          if (best.codec === "rs" || best.codec === "zones") fields.push((best.codec === "rs" ? "r" : "z") + (best.aligned ? "a" : "") + (best.mixed ? "m" : "") + (best.interleave === 2 ? "i2" : ""));
-          const code = fields.join("-");
+          const code = receiverCode(best);
           if (best.profile) {
             profileSelect.value = best.profile;
             updateBadge();

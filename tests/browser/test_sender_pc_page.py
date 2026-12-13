@@ -123,6 +123,27 @@ def test_shows_settings_and_best_settings(browser, server):
     assert js(browser, "document.querySelector('#sidebar a.active').getAttribute('href')") == "/settings"
 
 
+def test_sender_codes_cover_every_verified_trial_in_measurement_order(browser, server):
+    base = dict(ok=True, profile="hd1", bpc=5, fps=60, redundancy_pct=40, codec="zones", kbps=1024)
+    rows = [
+        dict(base, selected=True, aligned=True, interleave=2),
+        dict(base, mixed=True),
+        dict(base, codec="rs", interleave=4, rs_rows=16),
+        dict(base, profile="hd2", bpc=4),
+        dict(base, profile="hd4", bpc=4, codec="fountain"),
+        dict(base, profile="balanced", bpc=2, codec="fountain", fps=30, redundancy_pct=15),
+        dict(base, ok=False), dict(base, skipped=True), dict(base, probe=True),
+        dict(base, redundancy_pct=None),
+    ]
+    pc = new_pc(server, tuned_at=1765000000, tuned_kbps=1024, tuning_json=rows)
+    open_page(browser, server, pc["id"]).until(loaded)
+    codes = js(browser, "Array.from(document.querySelectorAll('#tuneTable tbody tr'), r => r.cells[3].textContent)")
+    assert codes[:5] == [preset["code"] for preset in pc["presets"]]
+    assert codes == ["5-60-40-1-zai2", "5-60-40-1-zm", "5-60-40-1-ri4g16",
+                     "4-60-40-2-z", "4-60-40-4", "2-30-15", "—", "—", "—", "—"]
+    assert js(browser, "document.querySelector('#tuneTable .best .trial-code').textContent") == codes[0]
+
+
 def test_untuned_pc_has_no_table(browser, server):
     pc = new_pc(server)
     wait = open_page(browser, server, pc["id"])
