@@ -438,6 +438,30 @@ def test_waiting_with_a_saved_calibration_says_no_recalibration_is_needed(tmp_pa
     assert "Checking" not in waiting[-1]["message"]
 
 
+def test_partial_calibration_warns_then_requires_three_intact_frames(tmp_path, monkeypatch):
+    # The START header is valid. An overlay covers the tail beyond its CRC.
+    profile = ResolutionProfile("dense", 512, 288, 1, 60, bits_per_channel=4)
+    receiver = ReceiverWorker(device=0, profile=profile, require_preflight=True,
+                              calibration_store=CalibrationStore(tmp_path / "calibration.json"))
+    frames = calibration_frames(profile)
+    damaged = frames[0].copy()
+    damaged[-16:] = 0
+    events = receiver.subscribe()
+    clock = iter(1000.0 + 1.1 * i for i in range(1000))
+    monkeypatch.setattr("hdmi_transfer.adapters.receive_worker.time.time", lambda: next(clock))
+    assert receiver._wait_for_preflight(FiniteCapture(receiver, [damaged] * 4 + frames))
+    waiting = []
+    while not events.empty():
+        data = events.get_nowait()["data"]
+        if data.get("state") == "preflight_wait" and "frames_captured" in data:
+            waiting.append(data)
+    assert waiting[0]["calibration_state"] != "incomplete"
+    assert any(d["calibration_state"] == "incomplete" for d in waiting)
+    assert waiting[-1]["calibration_state"] != "incomplete"
+    final = receiver.get_runtime_state()
+    assert final["calibration_samples"] == 3 and final["frames_captured"] == 7
+
+
 def test_waiting_without_a_saved_calibration_asks_for_the_pattern(tmp_path):
     receiver = worker(tmp_path)
     events = receiver.subscribe()

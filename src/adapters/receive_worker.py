@@ -647,6 +647,7 @@ class ReceiverWorker(threading.Thread):
         current: dict[str, tuple[int, int, float, float]] = {}
         stable_match = None
         unique_frames: set[int] = set()
+        incomplete_frames = 0
         frames_captured = 0
         low_signal_streak = 0
         low_signal_since = None
@@ -683,6 +684,7 @@ class ReceiverWorker(threading.Thread):
                         if calibration_saved else "Waiting for the sender's calibration pattern..."
                     ),
                     "calibration_saved": calibration_saved,
+                    "calibration_state": "incomplete" if incomplete_frames >= 3 else "checking",
                     "frames_captured": frames_captured,
                     "preflight_state": "waiting", "preflight_stage": "transfer",
                     "low_signal_streak": low_signal_streak,
@@ -691,6 +693,7 @@ class ReceiverWorker(threading.Thread):
                 })
             frame = self._ensure_size(raw_frame)
             matched = False
+            incomplete = False
             for bpc, profile, protocol in probe_candidates:
                 key = self._profile_calibration_key(profile, raw_frame.shape, self._sender_profile_id)
                 if key not in hints:
@@ -706,10 +709,17 @@ class ReceiverWorker(threading.Thread):
                 self._sampling = current[key]
 
                 def decode_calibration(sampled):
+                    nonlocal incomplete
                     if not has_calibration_tag(sampled, profile):
                         return None
                     decoded = protocol.decode_frame(sampled)
-                    return decoded if is_calibration_frame_valid(sampled, profile, decoded) else None
+                    if is_calibration_frame_valid(sampled, profile, decoded):
+                        return decoded
+                    # A taskbar can cover the bottom while the START header
+                    # and its CRC are intact. Count captures, not sample tries.
+                    if is_preflight_start_result(decoded):
+                        incomplete = True
+                    return None
 
                 # Another sender PC's saved geometry is tried before any image search.
                 result, sampling, match_pid, match_key = None, None, self._sender_profile_id, key
@@ -769,10 +779,14 @@ class ReceiverWorker(threading.Thread):
                     "low_signal_detected": False, "matched_profile_id": matched_profile_id,
                 })
                 return True
+            incomplete_frames = incomplete_frames + 1 if incomplete and not matched else 0
             if not matched:
                 stable_match = None
                 unique_frames.clear()
-                self._set_runtime_state(calibration_state="calibrating", calibration_samples=0)
+                self._set_runtime_state(
+                    calibration_state="incomplete" if incomplete_frames >= 3 else "calibrating",
+                    calibration_samples=0,
+                )
             self._maybe_request_runtime_fallback(
                 protocol_name="preflight", frames_captured=frames_captured,
                 has_progress=False, low_signal_streak=low_signal_streak,
