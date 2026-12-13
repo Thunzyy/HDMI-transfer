@@ -1,28 +1,26 @@
 # HDMI Transfer
 
-> Experimental proof of concept (POC) for file transfer over HDMI video, with a standalone browser sender and a local Python/Flask receiver connected to a USB HDMI capture card.
+> Transfer files and folders over HDMI between two PCs without a shared network. The sender displays encoded video in a browser. The receiver uses a USB capture card to reconstruct files and verify their SHA-256.
 
-The sender turns a file into video frames. The capture-card receiver decodes those frames and reconstructs the file. The payload travels over HDMI, not over a network file-sharing protocol. Fountain (segmented, resumable, any size, folders) and sequential protocols are available. Start with Fountain, Balanced (1080p / 60 target FPS), and 2 bits per channel on both sides.
-
-This is not a production-ready transfer solution. Theoretical Fountain payload ceilings at 2 bits/channel and 8x8 blocks: Balanced 1080p60 = 1.46 MB/s (11.66 Mbps), Speed 1080p240 = 5.83 MB/s (46.63 Mbps), Quality 4K30 = 2.92 MB/s (23.32 Mbps). These are encoding-capacity estimates, not measured hardware goodput; see the README for assumptions.
+Use Fountain for folders, offline resume and targeted repairs. Start with Balanced and 2 bits per channel. The fastest measured transfer averaged 176.70 MiB/s over 4 GiB at 1080p60. A 50 GiB transfer averaged 169.23 MiB/s. At 1080p30 the fastest 10 GiB transfer averaged 96.11 MiB/s. All three used an Elgato 4K X, 5 bits per channel and one pixel per block.
 
 ## Documentation
 
 - [Overview and screenshots](README.md)
-- [Comparison with Bluetooth, Wi-Fi, Ethernet and USB](README.md#compared-with-wi-fi-bluetooth-ethernet-and-usb) — sourced example link rates, not measured file-copy speeds.
+- [Measured transfers, hardware and settings](docs/benchmarks.md)
+- [Offline resume and repair](README.md#resume-an-interrupted-transfer)
 - [Installation, offline setup, LAN setup and CLI](docs/getting-started.md)
 - [Hardware and calibration](docs/hardware-setup.md)
 - [Saved calibration, offline confirmation and CLI options](docs/calibration.md)
 - [Architecture](docs/architecture.md)
 - [Testing](docs/testing.md)
-- [Screenshot provenance](docs/images/README.md)
 
 ## Entry points
 
 - Docker: `docker compose up --build -d --wait`; receiver on localhost:5000, received files in a named volume. Physical capture requires explicit Linux video-device mapping; Docker Desktop does not automatically expose host USB capture devices.
 - Windows: `start.bat`; POSIX: `sh start.sh` (requires uv).
 - Manual: `uv sync --locked --extra web`, then `uv run --no-sync hdmi-web`.
-- Receiver UI: `http://localhost:5000/`.
+- Receiver UI defaults to `https://localhost:5443/` with the launchers. Check the console for the active address and HTTP fallback.
 - Offline sender: open the generated `sender.html` locally in a browser.
 - Hosted sender: `/sender`; explicit one-PC test mode: `/sender/test`.
 - Install the `all` extra for CLI tools; the `dev` extra for testing.
@@ -30,4 +28,4 @@ This is not a production-ready transfer solution. Theoretical Fountain payload c
 
 ## Boundaries
 
-Python 3.11+ is required; the repository pins its development version in `.python-version`. The Python quality gate runs on Windows; the Docker smoke test runs on Linux. Native hardware compatibility on Linux/macOS requires separate validation. Profile frame rates are targets, not measured throughput guarantees. Screenshots show an idle receiver and a prepared sample file, not a completed hardware transfer. Video encoding is not encryption. The local web server defaults to loopback; LAN hosting exposes receiver and file-management endpoints and is intended for trusted networks. The project is licensed under the MIT License (see LICENSE). A license does not imply that repository access is public.
+Python 3.11+ is required. The documented physical tests used Windows on both PCs. Throughput depends on the display mode, capture card, decoder and storage. The signal is unencrypted. The server listens on all interfaces by default. Use `--host 127.0.0.1` for local access only. See [MIT license](LICENSE).
