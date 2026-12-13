@@ -208,6 +208,65 @@ def test_limits_evict_oldest_and_stop_preserves_verified_data(tmp_path, monkeypa
     assert not list((tmp_path / ".partial").glob("decoder-*"))
 
 
+def test_rs_byte_budget_preserves_the_most_complete_zones(tmp_path, monkeypatch):
+    from hdmi_transfer.application.segmented_receive import LiveDecoder
+    from hdmi_transfer.core.protocols.reed_solomon import ReedSolomonDecoder
+
+    enc, _ = _transfer(12)
+    store = SegmentStore(tmp_path)
+    partial = store.open(enc.header)
+    cache = store.new_decoder_cache()
+    monkeypatch.setattr(decoder_cache, "MAX_BYTES", 6 * PAYLOAD)
+
+    def put(index, masks):
+        decoder = ReedSolomonDecoder(11, PAYLOAD, True)
+        for seed, mask in enumerate(masks, 1):
+            decoder.add_droplet(seed, bytes(PAYLOAD), mask)
+        cache.put(partial, index, LiveDecoder(decoder))
+
+    try:
+        # Same row count, but only one complete row in the second segment.
+        put(0, [65535] * 3)
+        put(1, [65535, 1, 1])
+        put(2, [65535] * 2)
+        assert cache.take(enc.header, 1, 11, PAYLOAD) is None
+        # Fitting four new rows would also sacrifice a stronger segment.
+        # Reject the entire insertion without losing either existing entry.
+        put(3, [65535, 65535, 65535, 1])
+        assert cache.take(enc.header, 3, 11, PAYLOAD) is None
+        for index in (0, 2):
+            assert cache.take(enc.header, index, 11, PAYLOAD) is not None
+    finally:
+        cache.close()
+
+
+@pytest.mark.parametrize("count", [75, 140])
+def test_rs_repair_keeps_useful_rows_past_the_old_cache_limit(tmp_path, count):
+    enc, data = _transfer(count)
+    rx = SegmentedReceive(SegmentStore(tmp_path), progress_due=lambda _: False)
+    _start(rx, enc)
+
+    def send(index, pos):
+        frame = _frame(enc, index, pos)
+        return rx.feed(replace(frame, data=replace(frame.data, seed=pos + 1, rs=True, zones=65535)))
+
+    # A full pass leaves one missing row per segment. The old 8 + 64
+    # FIFO evicted each next repair target on a sequential sweep.
+    for index in range(count):
+        for pos in range(1, 11):
+            send(index, pos)
+    assert len(rx._cache._entries) <= 128
+    for index in range(count):
+        events = send(index, 0)
+    if count == 75:
+        assert events and events[-1].kind == "complete"
+        assert events[-1].data["sha256"] == hashlib.sha256(data).hexdigest()
+    else:
+        partial = rx._partials[enc.header.transfer_id]
+        assert len(partial.done) == 128 + MAX_LIVE_DECODERS
+        rx.close()
+
+
 @pytest.mark.parametrize("zoned", [True, False])
 def test_rs_repair_restores_distinct_rows_from_cache(tmp_path, zoned):
     enc, data = _transfer(24)

@@ -140,7 +140,7 @@ Use **Fountain** for resumable transfers. HDMI carries the signal in one directi
 
 If the receiver saved later segments after a gap, it can also show a **Repair code** on Receive and under Partial transfers. For example, `Rabc123:2,5-7` requests only segments 2, 5, 6 and 7. Enter the complete code on the sender and click **Repair transfer**. The first six hexadecimal digits help catch a mismatched selection. Use the same files and settings. If the holes are too numerous for a short code, resume at the first missing segment as usual.
 
-During reception the app keeps eight unfinished segments in memory. It can keep up to 64 more in temporary files, subject to a 2 GiB cap and available disk space. Keep the receiver running to combine those partial segments with later repair frames. After a restart, resume from the first missing segment as above.
+During reception the app keeps eight unfinished segments in memory. Temporary files can hold up to 128 more with Reed-Solomon or 64 with Fountain, subject to a shared 2 GiB cap and available disk space. When the cache fills, the receiver favors the Reed-Solomon segments closest to completion. Keep the receiver running to combine those partial segments with later repair frames. After a restart, resume from the first missing segment as above.
 
 ![Sender with Start at segment set to 2 of 3 and Resume transmission ready](docs/images/sender.png)
 

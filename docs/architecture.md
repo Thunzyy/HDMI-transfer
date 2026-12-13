@@ -304,8 +304,14 @@ final location: on Windows, deep folders need `LongPathsEnabled`.
   No receiver feedback is required. The next full pass lets
   late receivers and evicted decoders start again with new equations.
   The receiver keeps up to eight unfinished decoders in memory. It can
-  temporarily store up to 64 more under `.partial` within a 2 GiB budget,
-  reserving the remaining transfer size plus 64 MiB of free space.
+  temporarily store up to 128 Reed-Solomon or 64 Fountain decoders under
+  `.partial`. They share a 2 GiB budget and reserve the remaining transfer
+  size plus 64 MiB of free space. Fountain entries count twice because
+  they can carry thousands of residual equation indices. At saturation,
+  a new Reed-Solomon entry only displaces entries of the same transfer
+  and codec if it has a larger fraction of the required rows in its weakest
+  zone. This preserves useful rows through sequential repair sweeps.
+  Fountain entries retain first-in, first-out eviction.
   Solved chunks and residual equations have a CRC. Their indices and seen
   seeds remain in memory. Incompatible, truncated or corrupt entries are
   discarded and the next pass supplies fresh equations. Stopping capture

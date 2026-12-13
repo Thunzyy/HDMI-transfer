@@ -41,6 +41,7 @@ class _Entry:
     crc: int
     rs: bool = False
     masks: dict[int, int] | None = None
+    progress: float = 0.0
 
     @property
     def size(self) -> int:
@@ -66,6 +67,34 @@ class DecoderCache:
         self.saved = 0
         self.restored = 0
 
+    def _make_room(self, header: TransferHeader, size: int, rs: bool, progress: float) -> bool:
+        # Fountain entries can carry thousands of residual indices. RS entries
+        # only need row ids and optional zone masks. Charge half a slot for RS
+        # while enforcing the same byte and free-space limits for both.
+        slots = sum(1 if e.rs else 2 for e in self._entries.values()) + (1 if rs else 2)
+        used = sum(e.size for e in self._entries.values()) + size
+        if slots <= 2 * MAX_ENTRIES and used <= MAX_BYTES:
+            return True
+
+        # A sequential repair sweep can otherwise evict its next target on
+        # every miss. Keep the most complete RS rows for this transfer, using
+        # the least complete zone as the measure. Preserve FIFO for Fountain.
+        def priority(entry: _Entry) -> float:
+            return entry.progress if rs and entry.rs and entry.header == header else -1.0
+
+        victims = []
+        for key, entry in sorted(self._entries.items(), key=lambda item: priority(item[1])):
+            if priority(entry) >= progress:
+                return False
+            victims.append(key)
+            slots -= 1 if entry.rs else 2
+            used -= entry.size
+            if slots <= 2 * MAX_ENTRIES and used <= MAX_BYTES:
+                for victim in victims:
+                    self._entries.pop(victim).close()
+                return True
+        return False
+
     def put(self, partial: PartialTransferPort, index: int, live: LiveDecoder) -> None:
         """Spill a decoder if both disk and metadata budgets permit it."""
         d = live.decoder
@@ -87,11 +116,9 @@ class DecoderCache:
         try:
             if self._free_space(self._root) < size + _remaining(partial) + HEADROOM:
                 return
-            used = sum(entry.size for entry in self._entries.values())
-            while len(self._entries) >= MAX_ENTRIES or used + size > MAX_BYTES:
-                _, oldest = self._entries.popitem(last=False)
-                used -= oldest.size
-                oldest.close()
+            progress = d.count() / d.K if isinstance(d, ReedSolomonDecoder) else 0.0
+            if not self._make_room(partial.header, size, isinstance(d, ReedSolomonDecoder), progress):
+                return
             with ExitStack() as cleanup:
                 stream = cleanup.enter_context(
                     tempfile.TemporaryFile(dir=self._root, prefix="decoder-"),
@@ -108,6 +135,7 @@ class DecoderCache:
                     [array("H", indices) for indices, _ in residual], crc,
                     isinstance(d, ReedSolomonDecoder),
                     d.masks if isinstance(d, ReedSolomonDecoder) else None,
+                    progress,
                 )
                 cleanup.pop_all()  # The entry now owns the handle.
                 self.saved += 1
