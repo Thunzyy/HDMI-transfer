@@ -205,6 +205,10 @@ def test_stalled_consumer_queues_each_inline_equation_once():
         finally:
             release.set()
     assert processed == [1, 2, 30, 31]
+    stats = pipeline.stats()
+    assert stats["repeated_inline"] == stats["coalesced_inline"] == 27
+    assert stats["peak_queue"] == 3
+    assert stats["submitted"] == 4
 
 
 def test_capture_queue_scales_with_free_memory_and_obeys_explicit_limit(monkeypatch):

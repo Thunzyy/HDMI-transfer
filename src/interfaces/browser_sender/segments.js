@@ -248,13 +248,14 @@ function inlinePrefixSize(name, codec = "fountain") {
   return SEG_INLINE_FIXED + segmentsUtf8.encode(name).length + (codec === "zones" ? 4 * SEG_ZONE_COUNT : 0);
 }
 
-function inlineSegmentFrame(frameSize, h, index, K, magic = SEGMENTED_MAGIC, codec = "fountain") {
+function inlineSegmentFrame(frameSize, h, index, K, magic = SEGMENTED_MAGIC, codec = "fountain", buffer) {
   const rs = codec !== "fountain", zones = codec === "zones";
   if (rs && K > SEG_RS_MAX_K) throw new Error("Too many RS rows");
   const name = segmentsUtf8.encode(h.name);
   const end = SEG_INLINE_FIXED + name.length;
   if (name.length > SEG_MAX_NAME_BYTES || end >= frameSize) throw new Error("Invalid inline header size");
-  const frame = new Uint8Array(frameSize);
+  // Every byte (header, optional CRC table, payload) is overwritten below.
+  const frame = new Uint8Array(buffer?.byteLength === frameSize ? buffer : frameSize);
   const view = new DataView(frame.buffer);
   view.setUint16(0, magic, false);
   view.setUint8(2, zones ? SEG_KIND_ZONED : rs ? SEG_KIND_RS : SEG_KIND_INLINE);

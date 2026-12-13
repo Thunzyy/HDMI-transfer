@@ -202,12 +202,45 @@ def test_offline_targeted_interleaved_repair(browser, depth):
         assert {i for i, _, _ in rows} == set(wanted)
         jobs = browser.execute_script("return window.jobs")
         for i in wanted:
-            assert [n for j, p, n in rows if i == j and p == 1] == [1, 2]
+            assert [n for j, p, n in rows if i == j and p == 1] == [1, 2, 3]
             first, repair, *later = [job for job in jobs if job[0] == i]
             assert first[1] == 1 and first[3] == 0
-            assert repair == [i, first[2] + 1, 2, 32]
+            assert repair == [i, first[2] + 1, 3, 32]
             if later:
-                assert later[0][1:] == [first[2] + 3, first[2], 0]
+                assert later[0][1:] == [first[2] + 4, first[2], 0]
+    finally:
+        stop(browser)
+
+
+def test_rs_manifest_rows_are_staggered_and_recycled_on_odd_queue(browser):
+    wait = open_sender(browser, "&profile=hd1&bpc=5&segmentSize=2097152")
+    browser.execute_script("""
+        for (const [id, value] of [["codecSelect", "zones"], ["interleave", "2"]]) {
+          const el = document.getElementById(id);
+          el.value = value;
+          el.dispatchEvent(new Event("change"));
+        }
+        window.batches = [];
+        const send = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function(job, ...args) {
+          window.batches.push([job.index, job.seed, job.target]);
+          return send.call(this, job, ...args);
+        };
+    """)
+    info = drop_fake_file(browser, wait, 24 << 20)
+    n = info["transfer"]["segmentCount"]
+    assert n == 13
+    _start_offline(browser, wait)
+    try:
+        _wait_for_pass(browser, wait, 2)
+        jobs = browser.execute_script("return window.batches")
+        assert [job[0] for job in jobs[:2*n]] == list(range(n)) * 2
+        budget = jobs[1][2]
+        assert jobs[0] == [0, 1, budget + 3]
+        assert jobs[n] == [0, budget + 4, 3]
+        assert jobs[n + 1] == [1, budget + 1, 3]
+        pacing = debug(browser)["pacing"]
+        assert pacing["delayedManifest"] == 2 and pacing["reused"] > 0
     finally:
         stop(browser)
 

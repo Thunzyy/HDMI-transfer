@@ -255,7 +255,9 @@ def test_offline_repair_reuses_only_the_digest_and_has_identical_wire_bytes():
           const repair = { ...job, seed:14, target:2 };
           const fresh = await prepareInlineFrames(repair);
           const count = hashes;
-          const cached = await prepareInlineFrames({ ...repair, digest:full.digest });
+          const recycled = new Uint8Array(job.frameSize).fill(0xff).buffer;
+          const cached = await prepareInlineFrames({ ...repair, digest:full.digest, buffers:[recycled] });
+          if (cached.frames[0].buffer !== recycled) throw Error("buffer was not reused");
           const normal = await readWrappedSegment(stream, header, 0, full.digest);
           if (hashes !== count || full.digest.length !== 32) throw Error("unnecessary hash");
           if (Buffer.compare(normal.wrapped, wrapSegment(content, await original(content)))) throw Error("fallback");
@@ -310,6 +312,35 @@ def test_inline_droplet_survives_late_join_and_rejects_corruption():
     events = session.feed(frame)
     assert events[-1].kind == "complete"
     assert store.partials[23].written == {1: bytes([9, 8, 7, 6, 5, 4])}
+
+
+def test_rs_first_pass_protects_manifest_without_reusing_seeds():
+    plans = _run_node_snippet("""
+      console.log(JSON.stringify([[true,true], [true,false], [false,true]].map(([multi,manifest]) =>
+        Array.from({length:5}, (_,pass)=>offlinePassPlan(8, 10, pass, multi, true, manifest)))));
+    """, extra=(SENDER / "segmented_sender.js").read_text(encoding="utf-8"))
+    assert [p["target"] for p in plans[0]] == [13, 3, 10, 3, 10]
+    assert [p["target"] for p in plans[1]] == [10, 3, 10, 3, 10]
+    assert [p["target"] for p in plans[2]] == [10] * 5
+    for series in plans:
+        for first, second in zip(series, series[1:]):
+            assert first["seed"] + first["target"] == second["seed"]
+
+
+def test_sender_paces_non_divisible_rates_without_catching_up_after_stalls():
+    results = _run_node_snippet("""
+      console.log(JSON.stringify([24, 30, 45, 50].map(fps => {
+        let t = 0, sent = 0;
+        for (let n = 1; n <= 600; n++) {
+          const next = nextFrameTime(t, n * 1000 / 60, fps);
+          if (next !== t) sent++;
+          t = next;
+        }
+        const stalled = nextFrameTime(t, 12000, fps);
+        return [sent, stalled, nextFrameTime(stalled, 12001, fps)];
+      })));
+    """, extra=(SENDER / "segmented_sender.js").read_text(encoding="utf-8"))
+    assert results == [[10 * fps, 12000, 12000] for fps in (24, 30, 45, 50)]
 
 
 def test_repair_sweeps_are_short_and_send_new_equations_only():
@@ -560,9 +591,9 @@ def test_rs_browser_wasm_and_js_recover_missing_rows(codec):
       const { frames: second } = await prepareInlineFrames(job);
       if (!first.every((f, i) => Buffer.from(f).equals(Buffer.from(second[i])))) throw Error("parity mismatch");
       const repair = offlinePassPlan(11, 16, 1, true, true);
-      if (repair.target !== 2 || repair.seed !== 17) throw Error("repair position");
+      if (repair.target !== 3 || repair.seed !== 17) throw Error("repair position");
       const next = offlinePassPlan(11, 16, 2, true, true);
-      if (next.target !== 16 || next.seed !== 19) throw Error("overlapping next pass");
+      if (next.target !== 16 || next.seed !== 20) throw Error("overlapping next pass");
       const single = offlinePassPlan(11, 16, 1, false, true);
       if (single.target !== 16 || single.seed !== 17) throw Error("single segment loop");
       console.log(JSON.stringify(first.map(f => Buffer.from(f).toString("hex"))));
@@ -623,7 +654,7 @@ def test_offline_rs_repair_roundtrip_to_disk(tmp_path, depth):
                        manifestSize, segmentCount: Math.max(2, depth) };
       const result = [];
       for (const pass of [0,1]) {
-        // K=9 and a 13-frame first pass reproduce the two-row deficit on segment 93.
+        // At K=9, receiving only six rows reproduces the deficit on segment 72.
         const {target, seed} = offlinePassPlan(9, 13, pass, true, true);
         const group = Array.from({length:header.segmentCount}, (_, index) => ({index, sent:0, K:9, pass, target}));
         for (const lane of group) {
@@ -640,7 +671,7 @@ def test_offline_rs_repair_roundtrip_to_disk(tmp_path, depth):
         }
         for (let lane = 0; lane >= 0; lane = next(lane)) {
           const part = group[lane], bytes = part.frames[part.sent++];
-          if (pass === 0 && lane === 0 && part.sent <= 6) continue;
+          if (pass === 0 && lane === 0 && part.sent <= 7) continue;
           result.push(Buffer.from(bytes).toString("hex"));
         }
       }

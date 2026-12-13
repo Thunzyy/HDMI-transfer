@@ -88,6 +88,8 @@ class ThreadedCapture:
         self._stopped = False
         self._thread = threading.Thread(target=self._capture_loop, daemon=True)
         self._fps_reporter = FPSReporter()
+        self._last_delivered = 0
+        self.dropped_frames = 0
         self._failed_read_sleep_s = failed_read_sleep_s
 
     def start(self) -> ThreadedCapture:
@@ -104,8 +106,8 @@ class ThreadedCapture:
                 self._error = exc
                 return
             if ret:
-                self._buffer.append(frame)
                 self._fps_reporter.tick()
+                self._buffer.append((self._fps_reporter.total_frames, frame))
             else:
                 time.sleep(self._failed_read_sleep_s)
 
@@ -119,7 +121,12 @@ class ThreadedCapture:
             when the buffer is empty.
         """
         try:
-            return True, self._buffer.popleft()
+            # Sequence gaps measure actual overwrites, without racing a
+            # producer-side len() check against the consumer's popleft().
+            number, frame = self._buffer.popleft()
+            self.dropped_frames += number - self._last_delivered - 1
+            self._last_delivered = number
+            return True, frame
         except IndexError:
             if self._error is not None:
                 raise self._error from None

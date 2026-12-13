@@ -170,6 +170,11 @@ def test_worker_receives_segmented_file_and_records_history(tmp_path, mode):
     assert state["state"] == "complete" and state["transfer_id"] == f"{enc.header.transfer_id:016x}"
     assert state["segments_done"] == enc.segment_count and state["percent"] == 100
     assert state["next_missing_segment"] is None
+    stats = state["capture_stats"]
+    assert stats["read"] == stats["calibration"] + stats["valid"] + stats["invalid"]
+    assert stats["ring_dropped"] == 0 and stats["submitted"] > 0
+    assert 0 < stats["peak_queue"] <= stats["queue_capacity"]
+    assert 0 <= stats["mean_decode_ms"] <= stats["max_decode_ms"]
 
 
 def test_final_status_replaces_progress_after_missing_first_segment(app_client, tmp_path):
@@ -755,7 +760,9 @@ def test_offline_confirmation_requires_two_intact_passes_and_uses_worst_rate():
     assert rejected["tuning_json"][0]["reason"] == "low margin"
 
 
-def test_dense_capture_keeps_detection_frame_outside_prefetch_ring(tmp_path, monkeypatch):
+@pytest.mark.parametrize("budget,first_kept", [(32, 5), (384, 1)])
+def test_dense_capture_keeps_detection_frame_outside_prefetch_ring(tmp_path, monkeypatch, budget, first_kept):
+    monkeypatch.setenv("HDMI_TRANSFER_QUEUE_MIB", str(budget))
     import threading
     from dataclasses import replace
 
@@ -776,8 +783,10 @@ def test_dense_capture_keeps_detection_frame_outside_prefetch_ring(tmp_path, mon
 
     def consume(source, session, pipeline):
         assert ready.wait(2)
-        assert [source.read() for _ in range(5)] == [(True, i) for i in [0, 5, 6, 7, 8]]
-        return 5
+        expected = [0, *range(first_kept, 9)]
+        assert [source.read() for _ in expected] == [(True, i) for i in expected]
+        assert source.dropped_frames == first_kept - 1
+        return len(expected)
 
     monkeypatch.setattr(worker, "_capture_fountain", consume)
     worker._run_fountain(Camera(), first_frame=0)

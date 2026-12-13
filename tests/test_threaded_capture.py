@@ -178,6 +178,28 @@ class TestThreadedCapture:
         assert source.read_count < 200
 
 
+def test_capture_reports_only_frames_overwritten_before_delivery():
+    import threading
+
+    drained = threading.Event()
+    frames = iter(range(7))
+
+    class Source:
+        def read(self):
+            value = next(frames, None)
+            if value is None:
+                drained.set()
+                return False, None
+            return True, value
+
+    with ThreadedCapture(Source(), buffer_size=3) as camera:
+        assert drained.wait(2)
+        assert [camera.read()[1] for _ in range(3)] == [4, 5, 6]
+        assert camera.dropped_frames == 4
+        assert camera.read() == (False, None)
+        assert camera.dropped_frames == 4
+
+
 def test_capture_failure_reaches_consumer_after_queued_frames():
     import threading
 

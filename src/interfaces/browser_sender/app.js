@@ -398,7 +398,9 @@
     selection: null, loadToken: 0,
     stream: null, transfer: null,
     segmented: false, // the current run sends v3 frames
-    segQueue: [], segPos: 0, depth: 1, group: null, pendingGroup: null,
+    segQueue: [], segPos: 0, depth: 1, group: null, pendingGroups: [],
+    spareBuffers: [], manifestRows: [],
+    pacing: null,
     seg: null, // { index, K, chunks, sent, target, pos, seed, pass, payloadSize, wrappedLength }
     segLinked: false, // the run asks the receiver which segments it has
     repairHashes: new Map(),
@@ -1378,6 +1380,10 @@
     return Math.max(1, Math.ceil(K * config.fountainRedundancy));
   }
 
+  function coversManifest(index) {
+    return index * state.transfer.segmentSize < state.transfer.header.manifestSize;
+  }
+
   // Cuts a wrapped segment into chunks for the current frame size; called again
   // if a renegotiated encoding changes the payload size during the segment.
   function chunkSegment(index, wrapped, pass) {
@@ -1386,7 +1392,7 @@
     const inline = inlineEnabled() ? inlineSegmentFrame(segmentFrameSize(), state.transfer.header, index, K, undefined, segmentCodec()) : null;
     const frame = inline ? inline.frame : new Uint8Array(segmentFrameSize());
     const repair = !!inline && !state.segLinked && state.segQueue.length > 1;
-    const { target, seed } = offlinePassPlan(K, segmentTarget(K), pass, repair, segmentCodec() !== "fountain");
+    const { target, seed } = offlinePassPlan(K, segmentTarget(K), pass, repair, segmentCodec() !== "fountain", coversManifest(index));
     // The wrap length and SHA-256 exclude the unused tail. Fill it
     // even on the last, often nearly empty, systematic frame.
     if (inline) fillSegmentPadding(chunks[K - 1], wrapped.length - (K - 1) * payloadSize);
@@ -1432,7 +1438,7 @@
     const after = Math.max(0, state.segQueue.length - state.segPos - active.length);
     const plan = offlinePassPlan(fullK, segmentTarget(fullK), state.seg?.pass || 0,
       inlineEnabled() && !state.segLinked && state.segQueue.length > 1, segmentCodec() !== "fountain");
-    return current + after * perSegment(plan.target);
+    return state.manifestRows.length + current + after * perSegment(plan.target);
   }
 
   function updateSegmentHud() {
@@ -1462,7 +1468,16 @@
     const start = index * header.segmentSize;
     const end = Math.min(start + header.segmentSize, stream.totalSize);
     const blob = streamRangeBlob(stream, start, end);
-    return worker.prepare({ blob, header, index, frameSize, target, seed, magic, codec, digest });
+    const buffers = [];
+    // Transfer ownership only after drawBytes has consumed the preceding frame.
+    if (magic === undefined && codec !== "fountain") {
+      while (state.spareBuffers.length && buffers.length < target) {
+        const buffer = state.spareBuffers.pop();
+        if (buffer.byteLength === frameSize) buffers.push(buffer);
+      }
+      state.pacing.reused += buffers.length;
+    }
+    return worker.prepare({ blob, header, index, frameSize, target, seed, magic, codec, digest, buffers });
   }
 
   // Same immutable file selection and segment boundaries for one offline run.
@@ -1488,7 +1503,7 @@
       const end = Math.min(start + transfer.segmentSize, stream.totalSize);
       const payloadSize = segPayloadSize(), frameSize = segmentFrameSize();
       const K = Math.ceil((end - start + SEG_WRAP_PREFIX_LEN) / payloadSize);
-      const { target, seed } = offlinePassPlan(K, segmentTarget(K), pass, true, codec !== "fountain");
+      const { target, seed } = offlinePassPlan(K, segmentTarget(K), pass, true, codec !== "fountain", coversManifest(index));
       const batch = await prepareBatch(frameWorker, stream, transfer.header, index, frameSize, target, seed, { codec, digest });
       if (state.runId !== runId) return null;
       if (batch && payloadSize === segPayloadSize()) {
@@ -1518,18 +1533,26 @@
   }
 
   function activateGroup(runId) {
-    const read = state.pendingGroup || prepareGroup(state.segPos, runId);
-    state.pendingGroup = state.seg = state.group = null;
+    const read = state.pendingGroups.shift()?.batch || prepareGroup(state.segPos, runId);
+    state.seg = state.group = null;
     read.then(group => {
       if (!state.running || runId !== state.runId) return;
       state.group = group;
       state.seg = group[0];
       updateSegmentHud();
-      // Keep at most one group ahead, never wrap a group onto itself.
-      if (group.length < state.segQueue.length) {
-        const pos = (state.segPos + group.length) % state.segQueue.length;
-        state.pendingGroup = prepareGroup(pos, runId);
-        state.pendingGroup.catch(() => {}); // reported when activated
+      // Two lightweight pairs can wait in FIFO order on larger machines.
+      // Chain reads so a worker never has two jobs and a short tail wraps once.
+      const count = state.segQueue.length;
+      const pairs = state.depth === 2 && state.frameWorkers.length === 2
+        && navigator.deviceMemory >= 8 && navigator.hardwareConcurrency >= 6;
+      const limit = Math.min(pairs ? 2 : 1, Math.ceil(count / state.depth) - 1);
+      while (state.pendingGroups.length < limit) {
+        const previous = state.pendingGroups.at(-1);
+        const pos = previous ? previous.nextPos : (state.segPos + group.length) % count;
+        const batch = previous ? previous.batch.then(() => prepareGroup(pos, runId)) : prepareGroup(pos, runId);
+        const nextPos = Math.min(pos + state.depth, count) % count;
+        batch.catch(() => {}); // reported when activated
+        state.pendingGroups.push({ batch, nextPos });
       }
     }).catch(error => {
       if (state.running && state.runId === runId) {
@@ -1676,6 +1699,12 @@
   // obscure these frames without costing a single droplet of the chosen segment.
   const RESUME_LEAD_FRAMES = 12;
 
+  function recycleFrame(bytes) {
+    if ((state.spareBuffers.length + 1) * bytes.byteLength <= 64 * 1024 * 1024) {
+      state.spareBuffers.push(bytes.buffer);
+    }
+  }
+
   // Inline droplets also carry the transfer header. Legacy grids keep
   // periodic headers. Hold the previous frame while reading ahead.
   function renderSegmentedFrame() {
@@ -1685,6 +1714,16 @@
       return true;
     }
     let seg = state.seg;
+    // Space out the last two manifest equations. Use an otherwise idle
+    // refresh if reads stall and drain them before the first repair pass.
+    const extra = state.manifestRows[0];
+    if (extra && (!seg || seg.pass > 0 || state.frame >= extra.due)) {
+      state.manifestRows.shift();
+      drawBytes(extra.bytes, config.bpc);
+      recycleFrame(extra.bytes);
+      state.pacing.delayedManifest++;
+      return true;
+    }
     if (!seg) return false;
     if (!seg.frames && seg.payloadSize !== segPayloadSize()) {
       seg = state.seg = chunkSegment(seg.index, new Uint8Array(seg.chunks[0].buffer, 0, seg.wrappedLength), seg.pass);
@@ -1711,6 +1750,19 @@
     }
     seg.pos += 1;
     drawBytes(frameBytes, config.bpc);
+    if (seg.frames && segmentCodec() !== "fountain") {
+      recycleFrame(frameBytes);
+      if (seg.index === 0 && seg.pass === 0 && state.segQueue.length > 1
+          && coversManifest(0) && seg.sent === seg.target - 2 && !state.manifestRows.length) {
+        // Only worker batches own independent buffers. The synchronous
+        // fallback sends all three extra rows immediately, with identical seeds.
+        for (const [i, bytes] of seg.frames.splice(seg.sent).entries()) {
+          const delay = Math.ceil(getEffectiveFps() * (i ? 0.75 : 0.25));
+          state.manifestRows.push({ bytes, due: state.frame + delay });
+        }
+        seg.target = seg.sent;
+      }
+    }
     if (state.group) {
       const next = nextLane(state.group, state.group.indexOf(seg));
       if (next >= 0) {
@@ -1780,7 +1832,11 @@
       return;
     }
     if (state.segmented) {
+      const gap = performance.now() - state.lastRenderAt;
+      if (state.frame && gap > 1500 / getEffectiveFps()) state.pacing.late++;
+      state.pacing.maxGapMs = Math.max(state.pacing.maxGapMs, gap);
       if (!renderSegmentedFrame()) {
+        state.pacing.held++;
         state.lastRenderAt = performance.now(); // holding the last frame is not a stall
         return;
       }
@@ -1820,10 +1876,10 @@
       const eFps = getEffectiveFps(), mHz = config.detectedHz || 60;
       if (eFps >= mHz) renderFrame();
       else {
-        const interval = 1000 / eFps;
-        if (timestamp - lastFrameTime >= interval * 0.95) {
+        const next = nextFrameTime(lastFrameTime, timestamp, eFps);
+        if (next !== lastFrameTime) {
           renderFrame();
-          lastFrameTime = timestamp;
+          lastFrameTime = next;
         }
       }
     } catch (err) {
@@ -1884,8 +1940,12 @@
     state.segLinked = state.trial || (state.segmented ? runtimeOptions.receiverApi : isReceiverApiEnabled());
     state.segQueue = []; state.segPos = 0; state.seg = null; state.ahead = [];
     state.depth = 1;
-    state.group = state.pendingGroup = null;
+    state.group = null;
+    state.pendingGroups = [];
+    state.manifestRows = [];
+    state.spareBuffers = [];
     state.segPasses = new Map();
+    state.pacing = { held: 0, reused: 0, late: 0, maxGapMs: 0, delayedManifest: 0 };
     state.repairHashes.clear();
     state.segHeaderOnly = false;
     segmentRow.hidden = !state.segmented;
@@ -2159,7 +2219,10 @@
     state.segmented = false;
     state.segHeaderOnly = false;
     state.seg = null;
-    state.group = state.pendingGroup = null;
+    state.group = null;
+    state.pendingGroups = [];
+    state.manifestRows = [];
+    state.spareBuffers = [];
     state.ahead = [];
     updateStartSegmentUi();
     state.phase = "idle";
@@ -3495,6 +3558,7 @@
       segQueue: state.segQueue.slice(),
       interleave: state.depth,
       segHeaderOnly: state.segHeaderOnly,
+      pacing: state.pacing && { ...state.pacing },
       pipeline: { workers: state.frameWorkers.filter(w => w.active).length, prepared: !!state.seg?.frames },
       seg: state.seg && {
         index: state.seg.index, seed: state.seg.seed, sent: state.seg.sent,

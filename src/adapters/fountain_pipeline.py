@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import queue
 import threading
+import time
 from collections.abc import Callable
 
 from hdmi_transfer.core.protocols.base import FrameResult
@@ -65,6 +66,23 @@ class FountainPipeline:
         self._error: Exception | None = None
         self.completed = False
         self._last_inline = None
+        self._submitted = self._repeated = self._coalesced = 0
+        self._queue_peak = self._queue_wait_ns = 0
+
+    @property
+    def capacity(self) -> int:
+        return self._frames.maxsize
+
+    def stats(self) -> dict[str, int | float]:
+        """Producer counters. A repeated row can still be useful to a decoder."""
+        return {
+            "submitted": self._submitted,
+            "repeated_inline": self._repeated,
+            "coalesced_inline": self._coalesced,
+            "queue_capacity": self.capacity,
+            "peak_queue": self._queue_peak,
+            "queue_wait_ms": round(self._queue_wait_ns / 1e6, 2),
+        }
 
     def _consume(self) -> None:
         try:
@@ -80,13 +98,14 @@ class FountainPipeline:
         finally:
             self.finished.set()
 
-    def _put(self, item: tuple[FrameResult, int] | None) -> None:
+    def _put(self, item: tuple[FrameResult, int] | None) -> bool:
         while not self.finished.is_set():
             try:
                 self._frames.put(item, timeout=0.05)
-                return
+                return True
             except queue.Full:
                 continue
+        return False
 
     def submit(self, result: FrameResult, captured: int) -> None:
         # A 60 Hz capture can repeat a 3 MiB droplet many times while
@@ -96,10 +115,26 @@ class FountainPipeline:
         identity = (frame.header, frame.data, len(frame.payload)) if (
             frame and frame.header and frame.data
         ) else None
-        if identity and identity == self._last_inline and not self._frames.empty():
-            return
+        if identity and identity == self._last_inline:
+            self._repeated += 1
+            if not self._frames.empty():
+                self._coalesced += 1
+                return
         self._last_inline = identity
-        self._put((result, captured))
+        if self.finished.is_set():
+            return
+        # The consumer can only free slots. Count time spent waiting for
+        # space separately from time spent sampling and decoding pixels.
+        depth = self._frames.qsize()
+        blocked = depth == self.capacity
+        if blocked:
+            start = time.perf_counter_ns()
+        accepted = self._put((result, captured))
+        if blocked:
+            self._queue_wait_ns += time.perf_counter_ns() - start
+        if accepted:
+            self._submitted += 1
+            self._queue_peak = max(self._queue_peak, min(self.capacity, depth + 1))
 
     def __enter__(self) -> FountainPipeline:
         self._thread.start()

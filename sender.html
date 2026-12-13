@@ -1155,13 +1155,14 @@ function inlinePrefixSize(name, codec = "fountain") {
   return SEG_INLINE_FIXED + segmentsUtf8.encode(name).length + (codec === "zones" ? 4 * SEG_ZONE_COUNT : 0);
 }
 
-function inlineSegmentFrame(frameSize, h, index, K, magic = SEGMENTED_MAGIC, codec = "fountain") {
+function inlineSegmentFrame(frameSize, h, index, K, magic = SEGMENTED_MAGIC, codec = "fountain", buffer) {
   const rs = codec !== "fountain", zones = codec === "zones";
   if (rs && K > SEG_RS_MAX_K) throw new Error("Too many RS rows");
   const name = segmentsUtf8.encode(h.name);
   const end = SEG_INLINE_FIXED + name.length;
   if (name.length > SEG_MAX_NAME_BYTES || end >= frameSize) throw new Error("Invalid inline header size");
-  const frame = new Uint8Array(frameSize);
+  // Every byte (header, optional CRC table, payload) is overwritten below.
+  const frame = new Uint8Array(buffer?.byteLength === frameSize ? buffer : frameSize);
   const view = new DataView(frame.buffer);
   view.setUint16(0, magic, false);
   view.setUint8(2, zones ? SEG_KIND_ZONED : rs ? SEG_KIND_RS : SEG_KIND_INLINE);
@@ -1280,11 +1281,21 @@ function nextLane(group, current) {
 // chance before repeating full segments. No knowledge of receiver state.
 // Alternate with full passes so a late receiver or an evicted decoder can
 // still reconstruct from scratch. Never change the manual resume suffix.
-function offlinePassPlan(k, budget, pass, repair, rs = false) {
-  // Two erasures beyond the first budget otherwise force a whole new pass.
-  const short = repair ? (rs ? 2 : Math.min(budget, Math.max(4, Math.ceil(k / 10)))) : budget;
-  const offset = Math.floor(pass / 2) * (budget + short) + (pass % 2) * budget;
-  return { target: pass % 2 ? short : budget, seed: ((offset + 1) >>> 0) || 1 };
+function offlinePassPlan(k, budget, pass, repair, rs = false, manifest = false) {
+  // Protect metadata once. Keep every subsequent equation past those rows.
+  const bonus = repair && rs && manifest ? 3 : 0;
+  const short = repair ? (rs ? 3 : Math.min(budget, Math.max(4, Math.ceil(k / 10)))) : budget;
+  const offset = Math.floor(pass / 2) * (budget + short) + (pass % 2) * budget + (pass ? bonus : 0);
+  const target = pass % 2 ? short : budget + (pass ? 0 : bonus);
+  return { target, seed: ((offset + 1) >>> 0) || 1 };
+}
+
+// Keep the requested average even when the display rate is not a multiple
+// of it. Skip missed slots after a stall instead of replaying them in a burst.
+function nextFrameTime(previous, now, fps) {
+  const interval = 1000 / fps;
+  if (now - previous < interval * 0.95) return previous;
+  return now - previous >= 2 * interval ? now : previous + interval;
 }
 
 // Linked: only what the receiver lacks, missing manifest segments first. `missingRanges`
@@ -1312,7 +1323,7 @@ async function readWrappedSegment(stream, transfer, index, digest) {
 
 // One batch per worker. Each frame owns its buffer, so posting the batch
 // back needs no copies. Align the wrap to avoid copying a full segment.
-async function prepareInlineFrames({ blob, header, index, frameSize, target, seed, magic, codec = "fountain", digest }) {
+async function prepareInlineFrames({ blob, header, index, frameSize, target, seed, magic, codec = "fountain", digest, buffers = [] }) {
   const payload = frameSize - inlinePrefixSize(header.name, codec);
   const bytes = new Uint8Array(await blob.arrayBuffer());
   digest ??= await computeSHA256(bytes);
@@ -1321,7 +1332,7 @@ async function prepareInlineFrames({ blob, header, index, frameSize, target, see
   fillSegmentPadding(wrapped, SEG_WRAP_PREFIX_LEN + bytes.length);
   const frames = [];
   for (let i = 0; i < target; i++) {
-    const inline = inlineSegmentFrame(frameSize, header, index, K, magic, codec);
+    const inline = inlineSegmentFrame(frameSize, header, index, K, magic, codec, buffers.pop());
     frames.push(inline.render(chunks, codec === "fountain" ? segmentWireSeed(K, seed) : seed));
     seed = ((seed + 1) >>> 0) || 1;
   }
@@ -1357,7 +1368,7 @@ function createFrameWorker(source) {
       return new Promise(resolve => {
         pending = resolve;
         timeout = setTimeout(stop, 15000);
-        try { worker.postMessage(job); } catch { stop(); }
+        try { worker.postMessage(job, job.buffers || []); } catch { stop(); }
       });
     },
   };
@@ -1904,7 +1915,9 @@ function createDenseRenderer(canvas) {
     selection: null, loadToken: 0,
     stream: null, transfer: null,
     segmented: false, // the current run sends v3 frames
-    segQueue: [], segPos: 0, depth: 1, group: null, pendingGroup: null,
+    segQueue: [], segPos: 0, depth: 1, group: null, pendingGroups: [],
+    spareBuffers: [], manifestRows: [],
+    pacing: null,
     seg: null, // { index, K, chunks, sent, target, pos, seed, pass, payloadSize, wrappedLength }
     segLinked: false, // the run asks the receiver which segments it has
     repairHashes: new Map(),
@@ -2884,6 +2897,10 @@ function createDenseRenderer(canvas) {
     return Math.max(1, Math.ceil(K * config.fountainRedundancy));
   }
 
+  function coversManifest(index) {
+    return index * state.transfer.segmentSize < state.transfer.header.manifestSize;
+  }
+
   // Cuts a wrapped segment into chunks for the current frame size; called again
   // if a renegotiated encoding changes the payload size during the segment.
   function chunkSegment(index, wrapped, pass) {
@@ -2892,7 +2909,7 @@ function createDenseRenderer(canvas) {
     const inline = inlineEnabled() ? inlineSegmentFrame(segmentFrameSize(), state.transfer.header, index, K, undefined, segmentCodec()) : null;
     const frame = inline ? inline.frame : new Uint8Array(segmentFrameSize());
     const repair = !!inline && !state.segLinked && state.segQueue.length > 1;
-    const { target, seed } = offlinePassPlan(K, segmentTarget(K), pass, repair, segmentCodec() !== "fountain");
+    const { target, seed } = offlinePassPlan(K, segmentTarget(K), pass, repair, segmentCodec() !== "fountain", coversManifest(index));
     // The wrap length and SHA-256 exclude the unused tail. Fill it
     // even on the last, often nearly empty, systematic frame.
     if (inline) fillSegmentPadding(chunks[K - 1], wrapped.length - (K - 1) * payloadSize);
@@ -2938,7 +2955,7 @@ function createDenseRenderer(canvas) {
     const after = Math.max(0, state.segQueue.length - state.segPos - active.length);
     const plan = offlinePassPlan(fullK, segmentTarget(fullK), state.seg?.pass || 0,
       inlineEnabled() && !state.segLinked && state.segQueue.length > 1, segmentCodec() !== "fountain");
-    return current + after * perSegment(plan.target);
+    return state.manifestRows.length + current + after * perSegment(plan.target);
   }
 
   function updateSegmentHud() {
@@ -2968,7 +2985,16 @@ function createDenseRenderer(canvas) {
     const start = index * header.segmentSize;
     const end = Math.min(start + header.segmentSize, stream.totalSize);
     const blob = streamRangeBlob(stream, start, end);
-    return worker.prepare({ blob, header, index, frameSize, target, seed, magic, codec, digest });
+    const buffers = [];
+    // Transfer ownership only after drawBytes has consumed the preceding frame.
+    if (magic === undefined && codec !== "fountain") {
+      while (state.spareBuffers.length && buffers.length < target) {
+        const buffer = state.spareBuffers.pop();
+        if (buffer.byteLength === frameSize) buffers.push(buffer);
+      }
+      state.pacing.reused += buffers.length;
+    }
+    return worker.prepare({ blob, header, index, frameSize, target, seed, magic, codec, digest, buffers });
   }
 
   // Same immutable file selection and segment boundaries for one offline run.
@@ -2994,7 +3020,7 @@ function createDenseRenderer(canvas) {
       const end = Math.min(start + transfer.segmentSize, stream.totalSize);
       const payloadSize = segPayloadSize(), frameSize = segmentFrameSize();
       const K = Math.ceil((end - start + SEG_WRAP_PREFIX_LEN) / payloadSize);
-      const { target, seed } = offlinePassPlan(K, segmentTarget(K), pass, true, codec !== "fountain");
+      const { target, seed } = offlinePassPlan(K, segmentTarget(K), pass, true, codec !== "fountain", coversManifest(index));
       const batch = await prepareBatch(frameWorker, stream, transfer.header, index, frameSize, target, seed, { codec, digest });
       if (state.runId !== runId) return null;
       if (batch && payloadSize === segPayloadSize()) {
@@ -3024,18 +3050,26 @@ function createDenseRenderer(canvas) {
   }
 
   function activateGroup(runId) {
-    const read = state.pendingGroup || prepareGroup(state.segPos, runId);
-    state.pendingGroup = state.seg = state.group = null;
+    const read = state.pendingGroups.shift()?.batch || prepareGroup(state.segPos, runId);
+    state.seg = state.group = null;
     read.then(group => {
       if (!state.running || runId !== state.runId) return;
       state.group = group;
       state.seg = group[0];
       updateSegmentHud();
-      // Keep at most one group ahead, never wrap a group onto itself.
-      if (group.length < state.segQueue.length) {
-        const pos = (state.segPos + group.length) % state.segQueue.length;
-        state.pendingGroup = prepareGroup(pos, runId);
-        state.pendingGroup.catch(() => {}); // reported when activated
+      // Two lightweight pairs can wait in FIFO order on larger machines.
+      // Chain reads so a worker never has two jobs and a short tail wraps once.
+      const count = state.segQueue.length;
+      const pairs = state.depth === 2 && state.frameWorkers.length === 2
+        && navigator.deviceMemory >= 8 && navigator.hardwareConcurrency >= 6;
+      const limit = Math.min(pairs ? 2 : 1, Math.ceil(count / state.depth) - 1);
+      while (state.pendingGroups.length < limit) {
+        const previous = state.pendingGroups.at(-1);
+        const pos = previous ? previous.nextPos : (state.segPos + group.length) % count;
+        const batch = previous ? previous.batch.then(() => prepareGroup(pos, runId)) : prepareGroup(pos, runId);
+        const nextPos = Math.min(pos + state.depth, count) % count;
+        batch.catch(() => {}); // reported when activated
+        state.pendingGroups.push({ batch, nextPos });
       }
     }).catch(error => {
       if (state.running && state.runId === runId) {
@@ -3182,6 +3216,12 @@ function createDenseRenderer(canvas) {
   // obscure these frames without costing a single droplet of the chosen segment.
   const RESUME_LEAD_FRAMES = 12;
 
+  function recycleFrame(bytes) {
+    if ((state.spareBuffers.length + 1) * bytes.byteLength <= 64 * 1024 * 1024) {
+      state.spareBuffers.push(bytes.buffer);
+    }
+  }
+
   // Inline droplets also carry the transfer header. Legacy grids keep
   // periodic headers. Hold the previous frame while reading ahead.
   function renderSegmentedFrame() {
@@ -3191,6 +3231,16 @@ function createDenseRenderer(canvas) {
       return true;
     }
     let seg = state.seg;
+    // Space out the last two manifest equations. Use an otherwise idle
+    // refresh if reads stall and drain them before the first repair pass.
+    const extra = state.manifestRows[0];
+    if (extra && (!seg || seg.pass > 0 || state.frame >= extra.due)) {
+      state.manifestRows.shift();
+      drawBytes(extra.bytes, config.bpc);
+      recycleFrame(extra.bytes);
+      state.pacing.delayedManifest++;
+      return true;
+    }
     if (!seg) return false;
     if (!seg.frames && seg.payloadSize !== segPayloadSize()) {
       seg = state.seg = chunkSegment(seg.index, new Uint8Array(seg.chunks[0].buffer, 0, seg.wrappedLength), seg.pass);
@@ -3217,6 +3267,19 @@ function createDenseRenderer(canvas) {
     }
     seg.pos += 1;
     drawBytes(frameBytes, config.bpc);
+    if (seg.frames && segmentCodec() !== "fountain") {
+      recycleFrame(frameBytes);
+      if (seg.index === 0 && seg.pass === 0 && state.segQueue.length > 1
+          && coversManifest(0) && seg.sent === seg.target - 2 && !state.manifestRows.length) {
+        // Only worker batches own independent buffers. The synchronous
+        // fallback sends all three extra rows immediately, with identical seeds.
+        for (const [i, bytes] of seg.frames.splice(seg.sent).entries()) {
+          const delay = Math.ceil(getEffectiveFps() * (i ? 0.75 : 0.25));
+          state.manifestRows.push({ bytes, due: state.frame + delay });
+        }
+        seg.target = seg.sent;
+      }
+    }
     if (state.group) {
       const next = nextLane(state.group, state.group.indexOf(seg));
       if (next >= 0) {
@@ -3286,7 +3349,11 @@ function createDenseRenderer(canvas) {
       return;
     }
     if (state.segmented) {
+      const gap = performance.now() - state.lastRenderAt;
+      if (state.frame && gap > 1500 / getEffectiveFps()) state.pacing.late++;
+      state.pacing.maxGapMs = Math.max(state.pacing.maxGapMs, gap);
       if (!renderSegmentedFrame()) {
+        state.pacing.held++;
         state.lastRenderAt = performance.now(); // holding the last frame is not a stall
         return;
       }
@@ -3326,10 +3393,10 @@ function createDenseRenderer(canvas) {
       const eFps = getEffectiveFps(), mHz = config.detectedHz || 60;
       if (eFps >= mHz) renderFrame();
       else {
-        const interval = 1000 / eFps;
-        if (timestamp - lastFrameTime >= interval * 0.95) {
+        const next = nextFrameTime(lastFrameTime, timestamp, eFps);
+        if (next !== lastFrameTime) {
           renderFrame();
-          lastFrameTime = timestamp;
+          lastFrameTime = next;
         }
       }
     } catch (err) {
@@ -3390,8 +3457,12 @@ function createDenseRenderer(canvas) {
     state.segLinked = state.trial || (state.segmented ? runtimeOptions.receiverApi : isReceiverApiEnabled());
     state.segQueue = []; state.segPos = 0; state.seg = null; state.ahead = [];
     state.depth = 1;
-    state.group = state.pendingGroup = null;
+    state.group = null;
+    state.pendingGroups = [];
+    state.manifestRows = [];
+    state.spareBuffers = [];
     state.segPasses = new Map();
+    state.pacing = { held: 0, reused: 0, late: 0, maxGapMs: 0, delayedManifest: 0 };
     state.repairHashes.clear();
     state.segHeaderOnly = false;
     segmentRow.hidden = !state.segmented;
@@ -3665,7 +3736,10 @@ function createDenseRenderer(canvas) {
     state.segmented = false;
     state.segHeaderOnly = false;
     state.seg = null;
-    state.group = state.pendingGroup = null;
+    state.group = null;
+    state.pendingGroups = [];
+    state.manifestRows = [];
+    state.spareBuffers = [];
     state.ahead = [];
     updateStartSegmentUi();
     state.phase = "idle";
@@ -5001,6 +5075,7 @@ function createDenseRenderer(canvas) {
       segQueue: state.segQueue.slice(),
       interleave: state.depth,
       segHeaderOnly: state.segHeaderOnly,
+      pacing: state.pacing && { ...state.pacing },
       pipeline: { workers: state.frameWorkers.filter(w => w.active).length, prepared: !!state.seg?.frames },
       seg: state.seg && {
         index: state.seg.index, seed: state.seg.seed, sent: state.seg.sent,

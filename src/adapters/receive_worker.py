@@ -51,6 +51,7 @@ from hdmi_transfer.core.file_handling.writer import write_output
 from hdmi_transfer.core.protocols import get_protocol
 from hdmi_transfer.core.protocols.encoding import warmup_dense_rgb
 from hdmi_transfer.core.protocols.reed_solomon import warmup_rs
+from hdmi_transfer.domain.protocol_manifest import SEG_ZONE_COUNT
 from hdmi_transfer.domain.transfer_defaults import SUPPORTED_BITS_PER_CHANNEL
 from hdmi_transfer.core.protocols.xor_ops import warmup as warmup_xor
 from hdmi_transfer.receiver.capture.source import CaptureSource
@@ -71,10 +72,10 @@ class _CaptureFallbackRequested(RuntimeError):
     """Internal control-flow exception used to retry another capture target."""
 
 
-def _capture_reader(cap, *, prefetch: bool):
+def _capture_reader(cap, *, prefetch: bool, buffer_size: int = 4):
     """Keep reading a direct camera during dense decoding and return it only when idle."""
     if prefetch and getattr(cap, "can_prefetch", False) is True:
-        return ThreadedCapture(cap, buffer_size=4, join_timeout_s=None)
+        return ThreadedCapture(cap, buffer_size=buffer_size, join_timeout_s=None)
     return contextlib.nullcontext(cap)
 
 
@@ -84,6 +85,10 @@ class _FirstFrameCapture:
     def __init__(self, frame, source):
         self._frame = frame
         self._source = source
+
+    @property
+    def dropped_frames(self) -> int:
+        return getattr(self._source, "dropped_frames", 0)
 
     def read(self):
         if self._frame is not None:
@@ -832,7 +837,10 @@ class ReceiverWorker(threading.Thread):
                 # A 1 px decode can occupy most of the 16.7 ms frame interval.
                 # Read ahead independently, and join before returning the card.
                 dense = self._profile.block_size == 1 and self._profile.bits_per_channel >= 4
-                with _capture_reader(cap, prefetch=dense) as source:
+                # Up to 200 ms of raw frames on a roomy 1080p60 receiver.
+                # Keep the small ring for low memory, larger frames and tuning.
+                depth = 12 if pipeline.capacity >= 64 and self._profile.height <= 1080 else 4
+                with _capture_reader(cap, prefetch=dense, buffer_size=depth) as source:
                     # Keep Auto's detection frame outside the dropping ring.
                     if first_frame is not None:
                         source = _FirstFrameCapture(first_frame, source)
@@ -848,6 +856,24 @@ class ReceiverWorker(threading.Thread):
     def _capture_fountain(self, cap, session: ReceiveSession, pipeline: FountainPipeline) -> int:
         decode_frame = self._fountain_decoder(session)
         frames_captured = 0
+        invalid = calibration = decoded = partial_zones = 0
+        max_decode_ns = total_decode_ns = 0
+        stats_start = last_report = time.perf_counter()
+
+        def report_capture() -> None:
+            self._set_runtime_state(capture_stats={
+                **pipeline.stats(),
+                "elapsed_s": round(time.perf_counter() - stats_start, 3),
+                "read": frames_captured,
+                "ring_dropped": getattr(cap, "dropped_frames", 0),
+                "calibration": calibration,
+                "invalid": invalid,
+                "valid": decoded,
+                "partial_zones": partial_zones,
+                "mean_decode_ms": round(total_decode_ns / max(1, decoded + invalid) / 1e6, 3),
+                "max_decode_ms": round(max_decode_ns / 1e6, 3),
+            })
+
         low_signal_streak = 0
         low_signal_since: float | None = None
         last_waiting_emit = 0.0
@@ -864,6 +890,10 @@ class ReceiverWorker(threading.Thread):
         })
 
         while not self._stop_event.is_set() and not pipeline.finished.is_set():
+            tick = time.perf_counter()
+            if tick - last_report >= 1:
+                report_capture()
+                last_report = tick
             ret, frame = cap.read()
             if not ret:
                 time.sleep(0.001)
@@ -887,7 +917,9 @@ class ReceiverWorker(threading.Thread):
 
             frame = self._ensure_size(frame)
             if self._is_calibration_tail(frame):
+                calibration += 1
                 continue
+            decode_start = time.perf_counter_ns()
             result, geometry_cursor, _ = self._decode_with_sampling_fallbacks(
                 frame,
                 self._profile,
@@ -896,7 +928,11 @@ class ReceiverWorker(threading.Thread):
                 geometry_cursor,
             )
 
+            decode_ns = time.perf_counter_ns() - decode_start
+            total_decode_ns += decode_ns
+            max_decode_ns = max(max_decode_ns, decode_ns)
             if result is None or not result.is_valid or result.data is None:
+                invalid += 1
                 # Valid CRC-checked data already proves the signal is present.
                 # Reserve the full-frame grayscale scan for failed decodes.
                 low_signal_streak, low_signal_since, low_signal_duration_s = (
@@ -909,6 +945,7 @@ class ReceiverWorker(threading.Thread):
                         picture_since = now
                     elif now - picture_since >= _DIRECT_START_STALE_AFTER_S:
                         if not self._recalibrate_after_stale_start(cap):
+                            report_capture()
                             return frames_captured
                         picture_since = None
                         started_at = time.time()
@@ -926,7 +963,12 @@ class ReceiverWorker(threading.Thread):
             low_signal_streak = 0
             low_signal_since = None
             self._awaiting_payload = False
+            decoded += 1
+            data = result.segmented.data if result.segmented else None
+            if data and data.zones is not None and data.zones != (1 << SEG_ZONE_COUNT) - 1:
+                partial_zones += 1
             pipeline.submit(result, frames_captured)
+        report_capture()
         return frames_captured
 
     def _recalibrate_after_stale_start(self, cap) -> bool:
