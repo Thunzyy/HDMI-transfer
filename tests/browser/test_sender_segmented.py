@@ -572,11 +572,14 @@ def _wait_for_pass(browser, wait, wanted_pass):
     (4000, 1, 4),  # the single-segment loop; K is 1, so a target of 4 droplets
 ])
 def test_offline_later_passes_send_fresh_seeds(browser, size, segments, redundancy):
-    wait = open_sender(browser, f"&fountainRedundancy={redundancy}")
+    # Keep several droplets per full segment so the pass is observable between polls.
+    wait = open_sender(browser, f"&profile=balanced&bpc=2&fountainRedundancy={redundancy}")
     info = drop_fake_file(browser, wait, size)
     assert info["transfer"]["segmentCount"] == segments
     _start_offline(browser, wait)
 
+    # A three-frame pass can finish long before Selenium's default 500 ms poll.
+    wait = WebDriverWait(browser, 20, poll_frequency=0.02)
     first = _wait_for_pass(browser, wait, 0)
     # Pass 0 is unchanged (seeds 1, 2, ...); pass p starts at seed p * target + 1.
     assert first["seed"] - first["sent"] == first["pass"] * first["target"] + 1
@@ -683,7 +686,8 @@ def test_linked_receiver_that_finished_the_transfer_at_start_is_a_success(browse
 
 
 def test_redundancy_percent_offline_at_30_fps(browser):
-    wait = open_sender(browser, "&fpsMode=manual&manualFps=30&fountainAutoStop=0&bpc=2")
+    # The rates and 1,383 chunks below are specific to the 8 px grid.
+    wait = open_sender(browser, "&profile=balanced&fpsMode=manual&manualFps=30&fountainAutoStop=0&bpc=2")
     field = browser.find_element(By.ID, "fountainRedundancyInput")
     assert field.is_displayed() and field.is_enabled()
     assert field.get_attribute("value") == "50"
