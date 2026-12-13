@@ -446,6 +446,14 @@ canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rend
         <ul class="tune-results" id="tuneResults" aria-live="polite"></ul>
       </details>
     </div>
+    <div class="side-row">
+      <label class="side-key" for="displaySetup">Settings</label>
+      <select class="side-select" id="displaySetup">
+        <option value="auto">Automatic · display</option>
+        <option value="manual">Manual</option>
+      </select>
+    </div>
+    <div class="side-note" id="displaySummary" role="status" hidden></div>
     <select class="side-select" id="transferPreset" aria-label="Transfer preset" hidden></select>
     <select class="side-select" id="sweepRange" aria-label="Measurement range">
       <option value="current">Measure current profile</option>

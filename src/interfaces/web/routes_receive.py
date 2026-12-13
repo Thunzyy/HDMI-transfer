@@ -205,6 +205,7 @@ def start_receiver_worker(
         trial=trial,
         trial_transfer_id=trial_id,
         offline_tune=offline_tune,
+        auto_display=settings.get("auto_display") is True,
         on_tuned=save_tuning if offline_tune and profile_id is not None else None,
         segment_store=None if trial or offline_tune else SegmentStore(output),
         is_transfer_completed=app._history_store.is_completed_transfer,

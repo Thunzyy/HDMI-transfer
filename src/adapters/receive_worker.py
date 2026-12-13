@@ -45,6 +45,7 @@ from hdmi_transfer.application.receive_geometry import (
 from hdmi_transfer.application.receive_session import ReceiveSession
 from hdmi_transfer.core.capture.threaded import ThreadedCapture
 from hdmi_transfer.core.config import (
+    PROFILES,
     ResolutionProfile,
 )
 from hdmi_transfer.core.file_handling.writer import write_output
@@ -139,11 +140,13 @@ class ReceiverWorker(threading.Thread):
         on_tuned: Callable[[dict], bool] | None = None,
         segment_store: SegmentStore | None = None,
         is_transfer_completed: Callable[[int], bool] | None = None,
+        auto_display: bool = False,
     ) -> None:
         super().__init__(daemon=True)
         # Trial: a test payload sent by "Find best settings". It is decoded and
         # verified like a file, then dropped: no output file, no history entry.
         self._offline_tune = offline_tune
+        self._auto_display = auto_display and not (trial or offline_tune) and sender_profile_id is None
         self._on_tuned = on_tuned
         self._trial = bool(trial or offline_tune)
         self.trial_transfer_id = trial_transfer_id if self._trial else None
@@ -650,6 +653,13 @@ class ReceiverWorker(threading.Thread):
         for bpc in [selected_bpc] + [b for b in SUPPORTED_BITS_PER_CHANNEL if b != selected_bpc]:
             profile = replace(self._profile, bits_per_channel=bpc)
             probe_candidates.append((bpc, profile, get_protocol("sequential", profile=profile)))
+        # A standalone sender cannot announce a display change over HTTP.
+        # The two automatic grids share a raster and geometry search. Prefer
+        # the configured grid, then check the other one before scanning depths.
+        if self._auto_display and self._profile.name in ("hd1", "balanced"):
+            alternate, bits = ("balanced", 2) if self._profile.name == "hd1" else ("hd1", 5)
+            profile = replace(PROFILES[alternate], bits_per_channel=bits)
+            probe_candidates.insert(1, (bits, profile, get_protocol("sequential", profile=profile)))
         geometry_candidates = self._build_geometry_candidates(self._profile)
         geometry_cursor = 0
         hints: dict[str, tuple[int, int, float, float] | None] = {}
@@ -783,7 +793,7 @@ class ReceiverWorker(threading.Thread):
                     "frames_captured": frames_captured,
                     "preflight_required": True, "preflight_state": "ok",
                     "preflight_stage": "done", "requested_transfer_bpc": selected_bpc,
-                    "transfer_bpc": bpc, "calibration_state": calibration_state,
+                    "transfer_profile": profile.name, "transfer_bpc": bpc, "calibration_state": calibration_state,
                     "calibration_reused": reused, "calibration_samples": len(unique_frames),
                     "low_signal_streak": 0, "low_signal_duration_s": 0.0,
                     "low_signal_detected": False, "matched_profile_id": matched_profile_id,

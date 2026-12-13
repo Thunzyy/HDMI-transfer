@@ -300,6 +300,8 @@
   const profileSelect = document.getElementById("profileSelect");
   const resolutionSelect = document.getElementById("resolutionSelect");
   const depthPolicy = document.getElementById("depthPolicy");
+  const displaySetup = document.getElementById("displaySetup");
+  const displaySummary = document.getElementById("displaySummary");
   const sweepRange = document.getElementById("sweepRange");
   const transferPreset = document.getElementById("transferPreset");
   const rgb545 = document.getElementById("rgb545");
@@ -452,7 +454,7 @@
   const APP_SETTINGS_KEY = "hdmi_transfer_settings";
   const STORAGE_KEY = "hdmi_transfer_sender_settings";
   function saveSettings() {
-    if (state.tuning) return;
+    if (state.tuning || applyingSenderPc || runtimeOptions.senderPc) return;
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify({
       settingsVersion: 2, depthPolicy: depthPolicy.value, rsRows: +rsRows.value, interleave: +interleave.value, codec: codecSelect.value, aligned: alignSegments.checked, gpu: gpuRender.checked, rgb545: rgb545.checked,
       protocol: config.protocol, bpc: config.bpc,
@@ -728,7 +730,7 @@
 
   function setSettingsEnabled(enabled) {
     [
-      bpcSelect, depthPolicy, transferPreset, sweepRange,
+      bpcSelect, depthPolicy, transferPreset, sweepRange, displaySetup,
       protocolSelect,
       profileSelect,
       resolutionSelect,
@@ -2773,6 +2775,137 @@
   let applyingSenderPc = false;
   let senderPcSaveTimer = null;
 
+  // The browser sees the desktop raster and animation cadence, not the
+  // capture card. Never add these estimates to verified tuning results.
+  const displayCacheKey = "hdmi_transfer_display_v1";
+  function readLocal(key) {
+    try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+  }
+  function displayModeKey() {
+    return displayCacheKey + ":" + (runtimeOptions.senderPc?.id || "offline");
+  }
+  function displayInfo() {
+    const scale = window.devicePixelRatio || 1;
+    const width = Math.round(screen.width * scale);
+    const height = Math.round(screen.height * scale);
+    const depth = screen.colorDepth || 24;
+    const key = [width, height, scale, depth, screen.availLeft || 0, screen.availTop || 0].join("/");
+    return { width, height, depth, key };
+  }
+  function displayPlan(info, hz) {
+    const nativeHD = Math.abs(info.width - 1920) <= 1 && Math.abs(info.height - 1080) <= 1;
+    const dense = nativeHD && info.depth >= 24;
+    const fps = Math.min(60, hz);
+    const paired = dense && fps >= 50;
+    return {
+      profile: dense ? "hd1" : "balanced", mode: "fountain", bpc: dense ? 5 : 2, fps,
+      redundancy_pct: dense ? (paired ? 40 : 35) : 50, codec: dense ? "zones" : "fountain",
+      align_segments: paired, interleave: paired ? 2 : 1, rs_rows: 0, rgb545: false, gpu: false,
+    };
+  }
+  let currentDisplay = "";
+  let measuringDisplay = false;
+  let lastDisplayCheck = 0;
+  function updateDisplayMode(automatic, remember = false) {
+    displaySetup.value = automatic ? "auto" : "manual";
+    displaySummary.hidden = !automatic;
+    if (remember) {
+      try { localStorage.setItem(displayModeKey(), JSON.stringify(automatic)); } catch {}
+    }
+  }
+  function useManualSettings() {
+    updateDisplayMode(false, true);
+    saveSettings();
+  }
+  function applyDisplayPlan(info, hz, measured) {
+    if (displaySetup.value !== "auto" || state.running || state.tuning) return;
+    const settings = displayPlan(info, hz);
+    const pc = runtimeOptions.senderPc;
+    if (measured) {
+      // Recompute from the cached cadence instead of trusting arbitrary
+      // localStorage values as transport options.
+      const saved = readLocal(displayCacheKey);
+      if (saved?.[0]?.key !== info.key || saved[0].hz !== hz) {
+        const entries = Array.isArray(saved) ? saved.filter(e => e?.key !== info.key) : [];
+        try {
+          localStorage.setItem(displayCacheKey, JSON.stringify([{key: info.key, hz, settings}, ...entries.slice(0, 7)]));
+        } catch {}
+      }
+    }
+    if (config.profileName !== settings.profile || config.bpc !== settings.bpc ||
+        config.fpsMode !== "manual" || config.manualFps !== settings.fps ||
+        config.protocol !== settings.mode || codecSelect.value !== settings.codec ||
+        redundancyPercent() !== settings.redundancy_pct || +interleave.value !== settings.interleave ||
+        alignSegments.checked !== settings.align_segments || rgb545.checked || gpuRender.checked || +rsRows.value) {
+      applySenderPcSettings(settings);
+      transferPreset.value = "";
+    }
+    const grid = settings.profile === "hd1" ? "1 px" : "Balanced · 8 px";
+    const rate = measured ? hz + " Hz" : "measuring…";
+    displaySummary.textContent = `${info.width}×${info.height} · ${rate} · ${grid} · ${settings.bpc} bpc · ${settings.fps} fps`;
+    if (pc && measured) {
+      if (Object.entries(settings).some(([k, v]) => pc[k] !== v)) queueProfileSave(pc);
+      else rememberAutomaticProfile(pc);
+    }
+  }
+  function rememberAutomaticProfile(pc) {
+    // A PC edited on Receive after this save must win on the next launch.
+    try { localStorage.setItem(displayModeKey(), JSON.stringify({updated: pc.updated_at})); } catch {}
+  }
+  function refreshDisplay(force = false, apply = false) {
+    if (state.running || state.tuning || document.hidden) return;
+    const info = displayInfo();
+    const changed = info.key !== currentDisplay;
+    if (!force && !changed) return;
+    if (changed) {
+      currentDisplay = info.key;
+      const saved = readLocal(displayCacheKey);
+      const hz = Array.isArray(saved) && saved.find(e => e?.key === info.key)?.hz;
+      config.detectedHz = Number.isInteger(hz) && hz > 0 && hz <= 360 ? hz : null;
+    }
+    if (changed || apply) applyDisplayPlan(info, config.detectedHz || 60, !!config.detectedHz);
+    if (measuringDisplay) return;
+    measuringDisplay = true;
+    detectRefreshRate(30).then(hz => {
+      measuringDisplay = false;
+      if (state.running || state.tuning || document.hidden) return;
+      if (info.key !== displayInfo().key) { refreshDisplay(true, true); return; }
+      if (!Number.isFinite(hz) || hz < 10) return;
+      lastDisplayCheck = Date.now();
+      if (config.detectedHz !== hz) {
+        config.detectedHz = hz;
+        applyDisplayPlan(info, hz, true);
+      }
+      if (config.fpsMode === "auto") config.targetFps = hz;
+      updateDerivedStats(); updateChips();
+    });
+  }
+  function restoreDisplayMode() {
+    const pc = runtimeOptions.senderPc;
+    const saved = readLocal(displayModeKey());
+    const shared = readLocal(APP_SETTINGS_KEY);
+    const explicit = new URLSearchParams(location.search);
+    const overrides = ["profile", "bpc", "protocol", "fpsMode", "manualFps", "fountainRedundancy",
+      "sequentialRepeat", "sequentialRedundancy"].some(key => explicit.has(key));
+    const fresh = !readLocal(STORAGE_KEY) && !shared?.defaultProfile && !shared?.defaultBpc && !shared?.defaultMode;
+    const enabled = typeof saved === "boolean" ? saved
+      : pc ? !!saved && saved.updated === pc.updated_at : (shared?.autoDisplay ?? fresh);
+    updateDisplayMode(enabled && !overrides);
+    refreshDisplay(true, true);
+  }
+  displaySetup.addEventListener("change", () => {
+    if (state.running || state.tuning) return;
+    if (displaySetup.value === "manual") { useManualSettings(); return; }
+    updateDisplayMode(true, true);
+    refreshDisplay(true, true);
+  });
+  // Monitor changes can occur without a viewport resize.
+  window.addEventListener("resize", () => refreshDisplay());
+  document.addEventListener("visibilitychange", () => refreshDisplay(true));
+  window.setInterval(() => {
+    if (displaySetup.value === "auto") refreshDisplay(Date.now() - lastDisplayCheck > 30000);
+  }, 2000);
+
   function senderPcById(id) {
     return senderPcs.find((pc) => String(pc.id) === String(id)) || null;
   }
@@ -2911,11 +3044,13 @@
   }
 
   function selectSenderPc(pc) {
+    if (state.running || state.tuning) return;
     runtimeOptions.senderPc = pc;
     try { localStorage.setItem(SENDER_PC_KEY, pc ? String(pc.id) : ""); } catch {}
     senderPcSelect.value = pc ? String(pc.id) : "";
     if (pc) applySenderPcSettings(pc);
     refreshSenderPcUi();
+    restoreDisplayMode();
   }
 
   async function senderPcRequest(path, options = {}) {
@@ -3003,6 +3138,9 @@
       fillSenderPcOptions();
       newPcForm.hidden = true;
       senderPcSelect.disabled = false;
+      if (displaySetup.value === "auto") {
+        try { localStorage.setItem(displayCacheKey + ":" + created.id, "true"); } catch {}
+      }
       selectSenderPc(created);
     } catch (error) {
       senderPcInfo.textContent = `Could not add the profile: ${error.message}`;
@@ -3013,8 +3151,13 @@
   function scheduleSenderPcSave() {
     const pc = runtimeOptions.senderPc;
     if (applyingSenderPc || state.tuning || state.running) return;
+    useManualSettings();
     transferPreset.value = "";
     if (!pc) return;
+    queueProfileSave(pc);
+  }
+
+  function queueProfileSave(pc) {
     window.clearTimeout(senderPcSaveTimer);
     const changes = {
       codec: codecSelect.value, rs_rows: +rsRows.value, interleave: +interleave.value, align_segments: alignSegments.checked, gpu: gpuRender.checked, rgb545: rgb545.checked,
@@ -3030,6 +3173,7 @@
         senderPcs = senderPcs.map((item) => (item.id === updated.id ? updated : item));
         if (runtimeOptions.senderPc && runtimeOptions.senderPc.id === updated.id) {
           runtimeOptions.senderPc = updated;
+          if (displaySetup.value === "auto") rememberAutomaticProfile(updated);
           refreshSenderPcUi();
         }
       } catch (error) {
@@ -3271,7 +3415,8 @@
 
   async function sendOfflineSweep(deadline) {
     config.detectedHz = await detectRefreshRate(24);
-    const dense = !sweepRange.hidden && sweepRange.value === "dense";
+    const dense = !sweepRange.hidden && (sweepRange.value === "dense" ||
+      (displaySetup.value === "auto" && config.profileName === "hd1"));
     const candidates = offlineTrials(tuningCandidates(dense ? 5 : config.bpc),
       dense || supports545(5, 1), dense || !alignSegments.checked);
     const count = candidates.length;
@@ -3478,7 +3623,7 @@
       return;
     }
     applySenderPcSettings(settings);
-    saveSettings();
+    useManualSettings();
     codes = [code, ...codes.filter(c => c !== code)].slice(0, 5);
     try { localStorage.setItem(codeKey, JSON.stringify(codes)); } catch {}
     renderPresets(null);
@@ -3625,6 +3770,7 @@
       senderPcs = senderPcs.map((item) => (item.id === updated.id ? updated : item));
       runtimeOptions.senderPc = updated;
       applySenderPcSettings(updated);
+      useManualSettings();
       refreshSenderPcUi();
     } catch (error) {
       senderPcInfo.textContent = `Best: ${best.bpc} bpc at ${best.fps} fps, but saving failed: ${error.message}`;
@@ -3708,16 +3854,8 @@
     });
   }
 
+  restoreDisplayMode();
   loadSenderPcs(urlOptions);
-
-  detectRefreshRate().then((hz) => {
-    if (state.tuning) return;
-    config.detectedHz = hz;
-    hudFps.textContent = getEffectiveFps();
-    headerFps.textContent = getEffectiveFps();
-    if (config.fpsMode === "auto") config.targetFps = hz;
-    updateDerivedStats(); updateChips();
-  });
 
   if (urlOptions.payloadUrl) {
     loadPayloadFromUrl(urlOptions.payloadUrl, urlOptions.payloadName)

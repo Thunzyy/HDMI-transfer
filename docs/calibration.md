@@ -6,6 +6,35 @@ pattern, then saves the sampling geometry. The web interface and CLI default to
 **Fountain, 1080p · 1 px, 5 bits per color channel** for native 1080p60.
 If the signal is scaled, try **Balanced** with **2 bpc** on both PCs.
 
+## Automatic display setup
+
+On the first launch, **Send** and the standalone **sender.html** select
+**Automatic · display**. Move the window to the HDMI output. The sender
+reads the screen dimensions, pixel ratio and color depth, then samples
+the browser's frame rate. It reuses the last estimate for that display
+while checking the current rate. No test file or fullscreen sweep is needed.
+
+| Display reported by the browser | Starting settings |
+| --- | --- |
+| 1920 × 1080, 24-bit color or higher, at least 50 Hz | 1 px, 5 bpc, 16 zones, 40% redundancy, two interleaved aligned segments |
+| Same grid below 50 Hz | 1 px, 5 bpc, 16 zones, 35% redundancy, one segment at a time |
+| Other sizes or lower color depth | Balanced, 8 px, 2 bpc, Fountain, 50% redundancy |
+
+Automatic mode caps the rate at 60 fps. It tracks display changes while
+idle and keeps up to eight display configurations. Changing a transfer
+setting, choosing a preset or entering a receiver code switches to **Manual**.
+Existing saved PCs start with their saved settings. To enable automatic
+updates for one, select that PC in **Send** and choose **Automatic · display**.
+
+Without a named sender PC, **Receive** checks both automatic grids during
+normal calibration. Set **Settings → Without a sender PC → Display setup**
+to **Manual** to use a fixed grid. With a saved PC and an offline sender,
+match the sender's grid on the receiver.
+
+The browser can report a 1080p desktop even when the HDMI output scales it
+to 4K. Check the active signal if calibration fails. Only **Find best settings**
+measures the complete path and adds successful trials to the ranking.
+
 ## First transfer
 
 1. Connect the HDMI output to the capture card and select the card on the receiver.

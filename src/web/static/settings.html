@@ -355,6 +355,18 @@
           <div class="setting-row">
             <div class="setting-copy">
               <div class="setting-head">
+                <label class="setting-label" for="defaultSetup">Display setup</label>
+              </div>
+              <div class="setting-hint">Automatic uses the sending display. Receive checks the grid during calibration.</div>
+            </div>
+            <select class="ui-field setting-select" id="defaultSetup">
+              <option value="auto" selected>Automatic</option>
+              <option value="manual">Manual</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div class="setting-copy">
+              <div class="setting-head">
                 <div class="setting-label">Default profile</div>
                 <span class="help-tip" tabindex="0">?
                   <span class="help-bubble">Use 1 px for native 1080p60. If the HDMI signal is scaled, try Balanced (8 px) or run Find best settings.</span>
@@ -420,6 +432,7 @@
   const DEVICE_CACHE_KEY = "hdmi_transfer_devices_v2";
 
   const defaultDevice = document.getElementById("defaultDevice");
+  const defaultSetup = document.getElementById("defaultSetup");
   const defaultProfile = document.getElementById("defaultProfile");
   const defaultMode = document.getElementById("defaultMode");
   const defaultBpc = document.getElementById("defaultBpc");
@@ -487,10 +500,18 @@
     }
   }
 
-  document.getElementById("useRecommended").addEventListener("click", () => {
+  for (const field of [defaultProfile, defaultMode, defaultBpc]) {
+    field.addEventListener("change", () => { defaultSetup.value = "manual"; });
+  }
+  function restoreRecommended() {
+    defaultSetup.value = "auto";
     for (const field of [defaultProfile, defaultMode, defaultBpc]) {
       field.value = field.querySelector("option[selected]").value;
     }
+  }
+  document.getElementById("useRecommended").addEventListener("click", restoreRecommended);
+  defaultSetup.addEventListener("change", () => {
+    if (defaultSetup.value === "auto") restoreRecommended();
   });
 
   saveBtn.addEventListener("click", () => {
@@ -501,6 +522,7 @@
         ? defaultDevice.selectedOptions[0].dataset.name
         : null,
       defaultProfile: defaultProfile.value,
+      autoDisplay: defaultSetup.value === "auto",
       defaultMode: defaultMode.value,
       defaultBpc: Number(defaultBpc.value),
       defaultPreviewQuality: Number(defaultPreviewQuality.value),
@@ -508,6 +530,7 @@
       idlePreviewEnabled: idlePreviewEnabled.value !== "0",
     };
     saveSettings(s);
+    try { localStorage.setItem("hdmi_transfer_display_v1:offline", JSON.stringify(s.autoDisplay)); } catch {}
     showToast();
 
     // Pre-warm selected device
@@ -527,6 +550,12 @@
 
   // Init
   const s = loadSettings();
+  let autoDisplay = s.autoDisplay ?? !(s.defaultProfile || s.defaultBpc || s.defaultMode);
+  try {
+    const preference = JSON.parse(localStorage.getItem("hdmi_transfer_display_v1:offline"));
+    if (typeof preference === "boolean") autoDisplay = preference;
+  } catch {}
+  defaultSetup.value = autoDisplay ? "auto" : "manual";
   if (s.defaultProfile) defaultProfile.value = s.defaultProfile;
   if (s.defaultMode) defaultMode.value = s.defaultMode;
   if (s.defaultBpc !== undefined) defaultBpc.value = String(Number(s.defaultBpc));

@@ -281,6 +281,25 @@ def test_history_received_folder_is_on_disk_and_deletes_as_a_folder(browser, ser
             "return window.__fetchLog.some(e => e[0] === 'DELETE' && e[1] === '/api/receive/file/photos')"))
 
 
+def test_auto_display_follows_the_calibrated_grid_without_a_sweep(browser, server):
+    _open(browser, server + "/", {
+        "GET /api/receive/status": {"body": {"active": False}},
+        "GET /api/receive/transfers": {"body": []},
+        "POST /api/receive/start": {"body": {"status": "started"}},
+    })
+    browser.execute_script("""
+        document.getElementById('deviceSelect').add(new Option('HDMI', '0', true, true));
+        document.getElementById('startBtn').disabled = false;
+    """)
+    browser.find_element(By.ID, "startBtn").click()
+    _wait_stream(browser)
+    assert browser.execute_script("return window.__startBody.auto_display") is True
+    assert browser.execute_script("return window.__startBody.offline_tune") is False
+    _emit(browser, "status", {"state": "preflight_ok", "transfer_profile": "balanced", "transfer_bpc": 2})
+    assert browser.find_element(By.ID, "bpcSelect").get_property("value") == "2"
+    assert browser.find_element(By.ID, "profileSelect").get_property("value") == "balanced"
+
+
 def test_receiver_measures_and_shows_offline_sender_code(browser, server):
     _open(browser, server + "/", {
         "GET /api/receive/status": {"body": {"active": False}},

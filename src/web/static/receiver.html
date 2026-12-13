@@ -956,6 +956,12 @@ a.tb-file:hover svg{color:var(--accent)}
   });
 
   /* ── Start / Stop ──────────────────────── */
+  let autoDisplay = true;
+  for (const field of [profileSelect, modeSelect, bpcSelect]) {
+    field.addEventListener("change", event => {
+      if (event.isTrusted && !activeProfile()) autoDisplay = false;
+    });
+  }
   async function start(options = {}) {
     resetTransferStats();
     activeProtocol = modeSelect.value === "auto" ? null : modeSelect.value;
@@ -970,6 +976,7 @@ a.tb-file:hover svg{color:var(--accent)}
           mode:modeSelect.value,
           bpc:+bpcSelect.value,
           preflight:true,
+          auto_display: autoDisplay && activeProfileId == null && !options.offlineTune,
           force_recalibration: options.force === true,
           calibrate_only: options.calibrateOnly === true,
           offline_tune: options.offlineTune === true,
@@ -1140,6 +1147,13 @@ a.tb-file:hover svg{color:var(--accent)}
         return;
       }
       offlineTuneBtn.disabled = d.state === "receiving";
+      if (d.state === "preflight_ok" && autoDisplay && activeProfileId == null &&
+          ["balanced", "hd1"].includes(d.transfer_profile)) {
+        profileSelect.value = d.transfer_profile;
+        bpcSelect.value = String(d.transfer_bpc);
+        profileSelect.dispatchEvent(new Event("change"));
+        bpcSelect.dispatchEvent(new Event("change"));
+      }
       if (d.state === "already_received") {
         hideSegmentInfo();
         statusMsg.textContent = "Already received: " + d.name;
@@ -1661,6 +1675,7 @@ a.tb-file:hover svg{color:var(--accent)}
     try {
       const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
       autoScanEnabled = s.autoDeviceScan !== false;
+      autoDisplay = s.autoDisplay ?? !(s.defaultProfile || s.defaultBpc || s.defaultMode);
       idlePreviewEnabled = s.idlePreviewEnabled !== false;
       if (s.defaultProfile) profileSelect.value = s.defaultProfile;
       if (s.defaultMode) modeSelect.value = s.defaultMode;

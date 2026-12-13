@@ -18,6 +18,75 @@ def control(driver, name):
     return driver.find_element(By.ID, name)
 
 
+def test_display_setup_on_startup_switch_reload_and_manual_override(browser):
+    browser.get(STANDALONE)
+    browser.execute_script("localStorage.clear()")
+    # 1536 CSS pixels at 125% map to a native 1920 px raster.
+    injected = browser.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": """
+        window.displayMetrics = [1536, 864, 1.25, 60];
+        Object.defineProperty(screen, 'width', {get: () => displayMetrics[0]});
+        Object.defineProperty(screen, 'height', {get: () => displayMetrics[1]});
+        Object.defineProperty(window, 'devicePixelRatio', {get: () => displayMetrics[2]});
+        const raf = window.requestAnimationFrame.bind(window);
+        let t = 0;
+        window.requestAnimationFrame = f => raf(() => f(t += 1000 / displayMetrics[3]));
+        window.requests = [];
+        window.fetch = url => { window.requests.push(String(url)); throw Error("offline"); };
+    """})
+    try:
+        browser.refresh()
+        wait = WebDriverWait(browser, 8)
+
+        def values():
+            return browser.execute_script("""
+                return ['displaySetup','profileSelect','blockSizeSelect','bpcSelect','manualFpsInput',
+                        'fountainRedundancyInput','codecSelect','interleave'].map(id=>document.getElementById(id).value);
+            """)
+
+        wait.until(lambda d: "60 Hz" in control(d, "displaySummary").text)
+        assert values() == ["auto", "hd1", "1", "5", "60", "40", "zones", "2"]
+        assert control(browser, "alignSegments").is_selected()
+        browser.execute_script("displayMetrics=[3840,2160,1,30]; dispatchEvent(new Event('resize'))")
+        wait.until(lambda d: "30 Hz" in control(d, "displaySummary").text)
+        assert values() == ["auto", "balanced", "8", "2", "30", "50", "fountain", "1"]
+        cache = browser.execute_script("return JSON.parse(localStorage.getItem('hdmi_transfer_display_v1'))")
+        assert [row["settings"]["profile"] for row in cache] == ["balanced", "hd1"]
+        browser.refresh()
+        assert values() == ["auto", "hd1", "1", "5", "60", "40", "zones", "2"]
+        Select(control(browser, "bpcSelect")).select_by_value("4")
+        browser.refresh()
+        wait.until(lambda d: "60 Hz" in control(d, "statMonitor").get_attribute("textContent"))
+        assert values()[0:4] == ["manual", "hd1", "1", "4"]
+        Select(control(browser, "displaySetup")).select_by_value("auto")
+        assert values()[3] == "5"
+        assert browser.execute_script("return window.requests") == []
+        assert control(browser, "tuneBtn").text == "Find best settings"
+    finally:
+        browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)
+        browser.execute_script("localStorage.clear()")
+
+
+def test_existing_pc_opts_into_auto_without_recording_a_benchmark(browser, server):
+    pc = pc_page.new_pc(server, profile="hd4", bpc=3, fps=30)
+    url = f"{server}/sender?pc={pc['id']}"
+    wait = open_sender(browser, url, pc["id"])
+    assert control(browser, "displaySetup").get_property("value") == "manual"
+    assert control(browser, "profileSelect").get_property("value") == "hd4"
+    Select(control(browser, "displaySetup")).select_by_value("auto")
+    wait.until(lambda d: "Hz" in control(d, "displaySummary").text)
+    profile = control(browser, "profileSelect").get_property("value")
+    path = f"/api/sender-profiles/{pc['id']}"
+    wait.until(lambda _: pc_page.api(server, "GET", path)[1]["profile"] == profile)
+    saved = pc_page.api(server, "GET", path)[1]
+    assert saved["presets"] == [] and saved["tuned_at"] is None
+    open_sender(browser, url, pc["id"])
+    assert control(browser, "displaySetup").get_property("value") == "auto"
+    pc_page.api(server, "PUT", path, {"profile": "hd6", "bpc": 3})
+    open_sender(browser, url, pc["id"])
+    assert control(browser, "displaySetup").get_property("value") == "manual"
+    assert control(browser, "profileSelect").get_property("value") == "hd6"
+
+
 def open_sender(driver, url, pc_id=None):
     driver.get(url)
     wait = WebDriverWait(driver, 10)

@@ -17,6 +17,28 @@ def calibration_frames(profile=PROFILE, indices=range(3)):
     return [build_calibration_frame(profile, i) for i in indices]
 
 
+@pytest.mark.parametrize("initial,bpc,incoming,bits", [
+    ("hd1", 5, "balanced", 2),
+    ("balanced", 2, "hd1", 5),
+])
+def test_auto_display_recognizes_the_other_grid_after_three_frames(tmp_path, initial, bpc, incoming, bits):
+    from hdmi_transfer.core.config import PROFILES
+
+    start = replace(PROFILES[initial], bits_per_channel=bpc)
+    target = replace(PROFILES[incoming], bits_per_channel=bits)
+    frames = calibration_frames(target)
+    for automatic in (False, True):
+        rx = ReceiverWorker(device=0, profile=start, require_preflight=True, auto_display=automatic,
+                            calibration_store=CalibrationStore(tmp_path / "geometry.json"))
+        assert rx._wait_for_preflight(FiniteCapture(rx, frames)) is automatic
+        if automatic:
+            status = rx.get_runtime_state()
+            assert status["transfer_profile"] == incoming
+            assert status["transfer_bpc"] == bits
+            assert status["calibration_samples"] == 3
+            assert rx._profile == target
+
+
 class FiniteCapture:
     def __init__(self, worker, frames):
         self.worker, self.frames = worker, iter(frames)

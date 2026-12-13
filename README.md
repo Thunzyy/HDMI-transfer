@@ -115,7 +115,7 @@ uv run --no-sync hdmi-web
 
 1. Connect **sender PC HDMI output → capture card HDMI input → receiver PC USB port**.
 2. Download [`sender.html`](https://github.com/Thunzyy/HDMI-transfer/releases/latest/download/sender.html) and copy it to the sending computer using an authorized method, then open it in a browser. It runs in offline mode by default.
-3. On the receiver, open **Receive**, choose the capture card and select **Fountain · 1080p · 1 px · 5 bpc · Preview Low** for a native 1080p60 signal.
+3. Open **Receive**, choose the capture card and keep **Preview Low**. The sender starts with [**Automatic · display**](docs/calibration.md#automatic-display-setup), which selects **Fountain · 1080p · 1 px · 5 bpc** for native 1080p60.
 4. On the sender, choose a small test file and match the receiver’s protocol, profile and encoding settings.
 5. Move the sender window to the display connected to the capture card. Click **Start** on the receiver, then **Start transmission** on the sender. The signal must fill the captured display. On the first offline transfer, wait for **Calibration saved** on the receiver, then press **Enter on the sender** to send the file. The confirmed setup is remembered; later transfers use a short verification pattern.
 6. Once reception is complete, use **Download** on the receiver. Press **Esc** or **Space** in the sender to stop the repeating stream.
@@ -212,7 +212,7 @@ The browser caps sending at the detected display refresh rate. Speed and Balance
 
 #### Manual 4 and 5 bpc at native 1920 × 1080
 
-In **Send** or the standalone **sender.html**, set **Encoding**, **Redundancy (%)** and the grid. Under **Advanced**, choose a manual frame rate and block size if needed. Use the same grid and encoding on **Receive**. The frame rate is capped by the display. New setups use 1 px blocks, 5 bpc and 50% redundancy. On a scaled path, try Balanced and 2 bpc on both PCs.
+In **Send** or the standalone **sender.html**, changing **Encoding**, **Redundancy (%)** or the grid switches to manual settings. Under **Advanced**, choose a manual frame rate and block size if needed. Use the same grid and encoding on **Receive**. The frame rate is capped by the display. On a scaled path, try Balanced and 2 bpc on both PCs.
 
 All rows below use 1 px blocks. The 10 GiB source reads the same random 1 GiB file ten times. The 10 GiB destination is a single file verified on disk.
 

@@ -100,7 +100,16 @@ def assert_signal_cursor_hidden(browser):
 
 
 def test_offline_first_confirmation_saved_recheck_and_forced_calibration(browser, tmp_path):
-    wait = prepare(browser, tmp_path)
+    # Chrome's headless desktop can be 800x600 even with a 1920x1080 window.
+    injected = browser.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": """
+      Object.defineProperty(screen, 'width', {value:1920});
+      Object.defineProperty(screen, 'height', {value:1080});
+    """})
+    try:
+        wait = prepare(browser, tmp_path)
+    finally:
+        browser.execute_cdp_cmd("Page.removeScriptToEvaluateOnNewDocument", injected)
+    assert browser.find_element(By.ID, "profileSelect").get_property("value") == "hd1"
     browser.find_element(By.ID, "startBtn").click()
     wait.until(lambda d: label(d) == "Receiver ready? Press Enter")
     assert "[PREFLIGHT]" in browser.title
@@ -849,6 +858,7 @@ def test_offline_dense_sweep_repeats_full_rate_grids_with_new_files(browser, ran
           bpc.value = arguments[0] ? "2" : "5";
           bpc.dispatchEvent(new Event("change"));
           const codec = document.getElementById("codecSelect");
+          document.getElementById("alignSegments").checked = false;
           codec.value = arguments[0] ? "fountain" : "zones";
           codec.dispatchEvent(new Event("change"));
           if (arguments[0]) document.getElementById("sweepRange").value = "dense";
