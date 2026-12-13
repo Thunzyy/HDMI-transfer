@@ -102,6 +102,44 @@ pub unsafe extern "C" fn hdmi_madd(out: *mut u8, data: *const u8, n: usize, c: u
     )
 }
 
+// The display thread owns a separate Wasm instance from the RS workers.
+// Its arena holds the RGB555 lookup table, packed bytes and RGBA pixels.
+// Return the byte offset of the pixels, or zero for unsupported sizes.
+#[cfg(target_arch = "wasm32")]
+#[no_mangle]
+pub extern "C" fn rgb555(n: usize) -> usize {
+    const TABLE: usize = 32768 * 4;
+    if n == 0 || n % 15 != 0 || n / 15 > (CAPACITY - TABLE - 3) / 47 {
+        return 0;
+    }
+    let out = (TABLE + n + 3) & !3;
+    // Each group reads 15 bytes and writes 32 bytes. Mask each lookup
+    // to 15 bits. All accesses stay within the single bounded arena.
+    unsafe {
+        let table = arena().cast::<u32>();
+        let src = arena().add(TABLE);
+        let dst = arena().add(out).cast::<u32>();
+        for i in 0..n / 15 {
+            let p = src.add(i * 15);
+            let word = |j| u32::from_be(p.add(j).cast::<u32>().read_unaligned());
+            let (a, b, c, d) = (word(0), word(4), word(8), word(11));
+            let put = |j: usize, x: u32| {
+                let pixel = table.add((x & 32767) as usize).read_unaligned();
+                dst.add(i * 8 + j).write_unaligned(pixel);
+            };
+            put(0, a >> 17);
+            put(1, a >> 2);
+            put(2, (a << 13) | (b >> 19));
+            put(3, b >> 4);
+            put(4, (b << 11) | (c >> 21));
+            put(5, c >> 6);
+            put(6, d >> 15);
+            put(7, d);
+        }
+    }
+    out
+}
+
 // The browser writes one wrapped segment once and reuses it across parity rows.
 #[cfg(target_arch = "wasm32")]
 const CAPACITY: usize = 48 * 1024 * 1024;

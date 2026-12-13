@@ -267,6 +267,7 @@
   const canvas = document.getElementById("canvas");
   const ctx = canvas.getContext("2d", { alpha: false });
   ctx.imageSmoothingEnabled = false;
+  let surface555;
   let imageData = ctx.createImageData(config.width, config.height);
   let buf = new Uint32Array(imageData.data.buffer);
 
@@ -426,6 +427,7 @@
     recalcDerived();
     const valid = validateConfig();
     canvas.width = config.width; canvas.height = config.height;
+    surface555 = undefined;
     imageData = ctx.createImageData(config.width, config.height);
     buf = new Uint32Array(imageData.data.buffer);
     state.vals = new Uint8Array(config.rows * config.cols * 3);
@@ -1093,6 +1095,22 @@
     }
   }
 
+  function draw555(bytes) {
+    if (surface555 === undefined) surface555 = create555Surface(config.width, config.height, rgb555);
+    if (surface555) {
+      try {
+        const image = surface555.render(bytes);
+        if (image) {
+          ctx.putImageData(image, 0, 0);
+          if (state.pacing) state.pacing.wasm555++;
+          return;
+        }
+      } catch { surface555 = null; }
+    }
+    pack555(bytes);
+    ctx.putImageData(imageData, 0, 0);
+  }
+
   let gpuCanvas, renderDense;
   function showCpuCanvas() {
     if (gpuCanvas && gpuCanvas.style.display !== "none") gpuCanvas.style.display = "none";
@@ -1121,8 +1139,7 @@
     }
     showCpuCanvas();
     if (bpc === 5 && config.blockSize === 1 && bytes.length % 15 === 0) {
-      pack555(bytes);
-      ctx.putImageData(imageData, 0, 0);
+      draw555(bytes);
       return;
     }
     if (bpc !== 4 || config.cols % 2 !== 0) {
@@ -1945,7 +1962,7 @@
     state.manifestRows = [];
     state.spareBuffers = [];
     state.segPasses = new Map();
-    state.pacing = { held: 0, reused: 0, late: 0, maxGapMs: 0, delayedManifest: 0 };
+    state.pacing = { wasm555: 0, held: 0, reused: 0, late: 0, maxGapMs: 0, delayedManifest: 0 };
     state.repairHashes.clear();
     state.segHeaderOnly = false;
     segmentRow.hidden = !state.segmented;
@@ -2216,6 +2233,7 @@
     hud.classList.remove("active");
     startBtn.disabled = !hasPayload();
     setSettingsEnabled(true);
+    surface555 = undefined;
     state.segmented = false;
     state.segHeaderOnly = false;
     state.seg = null;

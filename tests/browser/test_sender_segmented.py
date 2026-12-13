@@ -241,6 +241,7 @@ def test_rs_manifest_rows_are_staggered_and_recycled_on_odd_queue(browser):
         assert jobs[n + 1] == [1, budget + 1, 3]
         pacing = debug(browser)["pacing"]
         assert pacing["delayedManifest"] == 2 and pacing["reused"] > 0
+        assert pacing["wasm555"] > 0
     finally:
         stop(browser)
 

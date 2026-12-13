@@ -7,6 +7,7 @@ import json
 import re
 import shutil
 import subprocess
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -323,7 +324,7 @@ def test_rs_first_pass_protects_manifest_without_reusing_seeds():
     assert [p["target"] for p in plans[1]] == [10, 3, 10, 3, 10]
     assert [p["target"] for p in plans[2]] == [10] * 5
     for series in plans:
-        for first, second in zip(series, series[1:]):
+        for first, second in pairwise(series):
             assert first["seed"] + first["target"] == second["seed"]
 
 
@@ -351,7 +352,7 @@ def test_repair_sweeps_are_short_and_send_new_equations_only():
     assert [p["target"] for p in result[0]] == [53, 5] * 3
     assert [p["target"] for p in result[1]] == [53] * 6
     for plans in result:
-        for before, after in zip(plans, plans[1:]):
+        for before, after in pairwise(plans):
             assert before["seed"] + before["target"] == after["seed"]
 
 
@@ -523,6 +524,7 @@ def test_dense_render_matches_the_reference_packer():
     helpers = source[source.index("  const BPC_LEVELS ="):source.index("  const config =")]
     helpers += source[source.index("  const rgb444 ="):source.index("  function bytesToValues")]
     assert _run_node_snippet(helpers + """
+      let surface555 = null; // Exercise the standalone JavaScript fallback.
       const ctx = { putImageData() {} }, imageData = {};
       const gpuRender = { checked: false };
       const config = { rows: 2, cols: 258 };
@@ -565,6 +567,41 @@ def test_offline_dense_sweep_rechecks_full_rate_after_fallbacks_only():
       if (cases.length !== 6 || cases.some(c => c.confirm)) throw Error("changed connected trials");
       console.log(JSON.stringify(plan.map(c => c.confirm ? c.bpc : 0)));
     """) == [5, 4, 0, 0, 0, 0, 4, 5]
+
+
+def test_rgb555_wasm_surface_and_fallback():
+    js = (SENDER / "app.js").read_text(encoding="utf-8")
+    source = "\n".join((SENDER / f).read_text(encoding="utf-8") for f in (
+        "wasm.generated.js", "rs.js",
+    ))
+    source += """
+        const BPC_LEVELS = {5: Array.from({length: 32}, (_, i) => Math.round(i * 255 / 31))};
+        const buf = new Uint32Array(1920 * 1080);
+        const ImageData = class {
+          constructor(data, width, height) {
+            if (data.length !== width * height * 4) throw Error("wrong size");
+            this.data = data;
+          }
+        };
+    """
+    result = _run_node_snippet("""
+        const frame = new Uint8Array(buf.length * 15 / 8 + 1).subarray(1);
+        const surface = create555Surface(1920, 1080, rgb555);
+        for (let round = 0; round < 2; round++) {
+          require("crypto").randomFillSync(frame);
+          pack555(frame);
+          const pixels = surface.render(frame).data;
+          if (!Buffer.from(pixels).equals(Buffer.from(buf.buffer))) throw Error("RGBA mismatch");
+        }
+        if (surface.render(frame.subarray(15))) throw Error("wrong grid");
+        if (create555Surface(7680, 4320, rgb555)) throw Error("oversized arena");
+        const native = loadCodec();
+        for (const n of [0, 1, 16, 0xfffffff0]) if (native.rgb555(n)) throw Error("bad size");
+        globalThis.WebAssembly = undefined;
+        console.log(JSON.stringify(create555Surface(1920, 1080, rgb555) === null));
+    """, extra=source + js[js.index("  const rgb555 ="):js.index("  const mixedPixels =")]
+        + _function(js, "pack555"))
+    assert result is True
 
 
 @pytest.mark.parametrize("codec", ["rs", "zones"])
@@ -703,6 +740,7 @@ def test_mixed_14_bit_sender_roundtrips_with_5_bpc_receiver():
     helpers = source[source.index("  const BPC_LEVELS ="):source.index("  const config =")]
     helpers += source[source.index("  const rgb444 ="):source.index("  function bytesToValues")]
     result = _run_node_snippet(helpers + """
+      let surface555 = null; // Exercise the standalone JavaScript fallback.
       const ctx = { putImageData() {} }, imageData = {}, gpuRender = { checked: false };
       const config = {rows: 12, cols: 40, blockSize: 1}, buf = new Uint32Array(480);
       const h = {name:"t.bin", transferId: 31n, segmentSize: 480,
