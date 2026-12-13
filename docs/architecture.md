@@ -104,13 +104,21 @@ folder][path_len u16][path UTF-8, "/" separated][size u64][last_modified u64
 ms]`, sorted by UTF-8 path bytes. File data follows in the same order. A single
 file is a one-entry manifest.
 
-**Segments.** The stream is cut into segments of at most 32 MiB (lowered so that
-a segment needs at most 60 000 chunks). Each segment is wrapped as
-`[content_length u32][SHA-256 of content][content]` and coded on its own as a
-Fountain code with `K = ceil(len(wrapped) / payload_size)`. A segment is
-accepted only when its SHA-256 matches.
+**Segments.** The standard planner uses at most 32 MiB or 60,000 chunks
+per segment, whichever is smaller. Each segment has its own envelope
+`[content_length u32][SHA-256 of content][content]` and its own code
+with `K = ceil(len(wrapped) / payload_size)`. The receiver accepts the
+segment only when its SHA-256 matches.
 
-**Frames.** The receiver accepts three frame kinds.
+Offline Reed-Solomon at up to 1080p can instead group 16, 32 or 64
+data frames. A full segment then holds `K * payload_size - 36` bytes.
+The 256 MiB ceiling and the existing 64-row limit still apply. The last
+segment can be shorter. The setting changes the segment boundaries,
+so the sender replans the selection and resets the resume field.
+The debug feedback link and smaller `segmentSize` overrides always
+use the standard planner. The profile field `rs_rows` defaults to 0.
+
+**Frames.** The receiver accepts five segmented frame kinds.
 
 - Kind 1 carries the magic, kind, `transfer_id` u64, segment index, segment count,
   segment size, seed, K, CRC32 and one droplet (33-byte header).
@@ -120,9 +128,13 @@ accepted only when its SHA-256 matches.
   segment index u32, seed u32, K u16, UTF-8 name, CRC32 and one droplet.
   Its prefix takes 47 bytes plus the name. The CRC covers the entire frame
   except the CRC field. Every droplet can start a reception.
+- Kind 4 keeps that inline layout and supplies systematic Cauchy
+  Reed-Solomon rows. Kind 5 adds 16 CRC32 values for separate strips
+  of the payload. The header CRC protects the strip table. Each
+  strip needs K distinct valid rows, which can differ between strips.
 
 At 4 or 5 bpc or on the 1 and 2 px grids, matched browser and receiver builds
-use kind 3. Other grids retain a kind 2 header at each segment boundary
+use inline frames. Other grids retain a kind 2 header at each segment boundary
 and every 60 frames. Manual resume keeps its twelve header frames. The
 sender fills unused header space with a reproducible full-range pattern
 to avoid black flashes and preserve the receiver’s range calibration.
@@ -150,9 +162,14 @@ the frames. It transfers their buffers to the display thread in one batch.
 At 1 px above 30 fps, a second worker can prepare the following segment
 when at least three segments remain in the selected queue and the device
 has enough logical cores and memory. The display always consumes batches
-in queue order. Each batch is capped at 64 MiB of encoded frames. Larger
-batches, single-segment loops and browsers without workers use the
-synchronous encoder. For two-way interleaving with two workers, at
+in queue order. Standard batches are capped at 64 MiB of encoded frames.
+Explicit parity groups allow 448 MiB per batch, at most 512 MiB of
+source frames per interleaved group and one group of lookahead. These
+are separate limits. Encoded frames, source buffers and the next group
+can coexist. Each worker reads the prefix, file slices and padding in
+a single Blob and hashes only the content. Larger batches, single-segment
+loops and browsers without workers use the synchronous encoder.
+For standard two-way interleaving with two workers, at
 least six logical cores and 8 GiB of reported device memory, the sender
 can prepare two pairs ahead in order. Other interleaving depths prepare
 at most one group ahead. After drawing a Reed-Solomon frame, the
@@ -181,6 +198,12 @@ calculation reads only the immutable source rows, so the repeated bytes
 are identical. Other row counts and rows shorter than 16 bytes use the
 general encoder. Both paths use the same coefficients and wire format.
 
+When the input rows and one output row exceed the 48 MiB arena, the
+worker processes 128 KiB per row at a time. It copies each stripe into
+the arena once and computes every requested parity row before advancing.
+Systematic rows are copied directly. Repair seeds still wrap at 255.
+The same header and CRC code finishes both tiled and untiled frames.
+
 For multi-segment offline Reed-Solomon transfers, the sender keeps up
 to 16,384 SHA-256 digests (32 bytes each) from the current full pass.
 A short repair rereads the same immutable file slices, consumes the
@@ -207,6 +230,11 @@ valid payloads into the bounded reconstruction queue. Valid frames
 bypass the grayscale signal check. Immutable systematic droplets
 stay in their original buffers until reconstruction. The receiver verifies
 the SHA-256 of an assembled segment and writes the same buffer to disk.
+
+When calibration repeatedly recognizes the START metadata but fails
+the full pattern check, the receiver suggests clearing overlays. Three
+consecutive damaged captures trigger the warning. Only three distinct
+valid frames with stable geometry can complete calibration.
 
 **Identity.** `transfer_id` is the first 8 bytes of
 `SHA-256(manifest bytes + SHA-256 of segment 0)`, shown as 16 lowercase hex

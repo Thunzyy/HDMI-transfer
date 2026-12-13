@@ -27,9 +27,9 @@
 
 **Fastest verified transfer during development on SentitoPC → Elgato 4K X → PCFIXE**
 
-[176.70 MiB/s (185.28 MB/s) for a 4 GiB file](#measured-file-transfers) at native 1080p60. The fastest 10 GiB runs reached **161.59 MiB/s at 60 Hz** and **89.00 MiB/s at 30 Hz** on the same link. All used 5 bpc, 1 px blocks and 16-zone Reed-Solomon with aligned segments interleaved in pairs.
+[176.70 MiB/s (185.28 MB/s) for a 4 GiB file](#measured-file-transfers) at native 1080p60. The fastest 10 GiB runs reached **174.27 MiB/s at 60 Hz** and **96.11 MiB/s at 30 Hz** on the same link. All used 5 bpc, 1 px blocks and 16-zone Reed-Solomon with aligned segments interleaved in pairs.
 
-For large files at 60 Hz, start with `5-60-30-1-zai2`. Three consecutive 10 GiB runs with the same eleven-row budget delivered **160.00, 161.59 and 161.18 MiB/s**. Try `5-60-20-1-zai2` for a faster first pass if your link can deliver ten rows per segment without frequent repairs. The updated receiver completed a [50 GiB endurance test](#sender-timing-and-endurance-13-december-2026) at **91.32 MiB/s** including repairs. All reported files passed independent SHA-256 checks.
+On this setup, try `5-60-30-1-zai2g16` for large files. The [50 GiB transfer](#parity-groups-on-sentitopc-13-december-2026) finished in one pass at **169.23 MiB/s**. For a faster first pass, `5-60-25-1-zai2g16` reached 174.27 MiB/s on 10 GiB. Keep the standard `5-60-30-1-zai2` for existing transfers that started with that code. All reported files passed independent SHA-256 checks.
 
 The screenshots follow a 95 MiB example file. The receiver has saved the first of three segments and shows **Resume at segment 2** under **Partial transfers**.
 
@@ -51,7 +51,7 @@ The screenshots follow a 95 MiB example file. The receiver has saved the first o
 
 - **Video transport**: move a file between two computers using HDMI and a USB capture card.
 - **Standalone sender**: open `sender.html` locally in a browser, with no Python installation on the sending computer.
-- **Large files and folders**. Fountain streams files larger than 4 GiB in verified segments of up to 32 MiB. Drop a folder to keep its structure, including empty folders. The sender shows the file count while scanning and reports read errors.
+- **Large files and folders**. Fountain streams files larger than 4 GiB. Standard segments hold up to 32 MiB. Offline Reed-Solomon can group up to 64 data frames per segment. Drop a folder to keep its structure, including empty folders. The sender shows the file count while scanning and reports read errors.
 - **Browser-based reception**: select a capture device, preview the signal, track progress, download files and browse history.
 - **Fountain codes**: reconstruct a file from enough packets, even when some video frames are lost.
 - **Explicit settings**: choose Balanced, Speed or Quality profiles and configure the encoding.
@@ -138,7 +138,7 @@ Use **Fountain** for resumable transfers. HDMI carries the signal in one directi
 4. Start reception, then click **Resume transmission**. After calibration, 12 extra header frames precede the selected segment. The sender repeats from N through the end until you stop it. At 4 or 5 bpc or on the 1 and 2 px grids, it alternates full passes and short bursts of fresh correction frames when several segments remain.
 5. Check completion on the receiver, then press **Esc** or **Space** on the sender. If an earlier segment is missing, use its number on the next pass.
 
-If the receiver saved later segments after a gap, it can also show a **Repair code** on Receive and under Partial transfers. For example, `Rabc123:2,5-7` requests only segments 2, 5, 6 and 7. Enter the complete code on the sender and click **Repair transfer**. The first six hexadecimal digits help catch a mismatched selection. Use the same files and settings. If the holes are too numerous for a short code, resume at the first missing segment as usual.
+If the receiver saved later segments after a gap, it can also show a **Repair code** on Receive and under Partial transfers. For example, `Rabc123:2,5-7` requests only segments 2, 5, 6 and 7. Enter the complete code on the sender and click **Repair transfer**. The first six hexadecimal digits help catch a mismatched selection. Use the same files and settings, including the parity group. If the holes are too numerous for a short code, resume at the first missing segment as usual.
 
 During reception the app keeps eight unfinished segments in memory. Temporary files can hold up to 128 more with Reed-Solomon or 64 with Fountain, subject to a shared 2 GiB cap and available disk space. When the cache fills, the receiver favors the Reed-Solomon segments closest to completion. Keep the receiver running to combine those partial segments with later repair frames. After a restart, resume from the first missing segment as above.
 
@@ -216,7 +216,13 @@ In **Send** or the standalone **sender.html**, set **Encoding**, **Redundancy (%
 
 All rows below use 1 px blocks. The 10 GiB source reads the same random 1 GiB file ten times. The 10 GiB destination is a single file verified on disk.
 
+If the receiver reports that part of the calibration pattern is unreadable, move the pointer into the middle of the sender display and clear any overlays. On SentitoPC a visible taskbar covered the bottom of the signal even though Chrome reported fullscreen. Calibration succeeded once the full pattern was visible.
+
 #### Recovery and disk performance
+
+**Advanced → Parity group** is available for offline Reed-Solomon at 4 or 5 bpc on 1 or 2 px grids up to 1080p. Choose **Standard** (the default), **16**, **32** or **64 data frames**. Larger groups share recovery frames across more data. They also take longer to decode and use more memory. The menu limits interleaving to fit the group size.
+
+At 1080p60, `5-60-25-1-zai2g16` sends 16 data frames and four recovery frames per full segment, alternating between two segments. The letter `g` sets the group size. The percentage controls how many recovery frames are added. **Keep the same group size when resuming** so the segment numbers and repair code still refer to the same data. The manual group choice is available in both Send and `sender.html`. Automatic tuning still measures standard groups.
 
 **Advanced → Interleaving** lets an offline Reed-Solomon sender alternate between 2, 4 or 8 segments. The default is **Off**. Larger groups need more memory. They can spread short bursts of missing frames, but prolonged or periodic losses can still affect several segments.
 
@@ -229,6 +235,32 @@ The receiver sizes its queue of decoded frames from available memory when captur
 For 1 px transfers at 4 or 5 bpc, the web receiver can keep decoding during a slow disk write. It buffers up to 32 verified segments, using at most one eighth of available memory or 640 MiB by default, whichever is smaller. It writes synchronously if available memory is unknown or below 1 GiB. Set `HDMI_TRANSFER_WRITE_MIB` from 0 to 1024 to override the write buffer in MiB. Zero disables it. The receiver finishes pending writes on a normal stop. After a power loss, resume at the first missing segment shown by the receiver. Only segments committed to disk count towards progress.
 
 A separate local 10 GiB storage test on PCFIXE measured 5.7 ms to finalize after incremental verification and 8.20 s for an independent SHA-256 readback. The incremental reads took place during writes. These timings do not measure end-to-end HDMI throughput.
+
+#### Parity groups on SentitoPC (13 December 2026)
+
+Each row below represents one physical HDMI transfer. The sender read repeated slices from a 1 GiB random file. The receiver wrote the entire output, then the test harness independently read it back and checked its SHA-256. Receiver time includes recovery and file verification. Both times exclude the extra independent read. Row counts include data and parity, with three additional rows for the manifest segment.
+
+| File | Code | Rows per full segment | Gaps after first pass | Receiver time | From Start | Useful rate |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 4 GiB | `5-60-35-1-zai2` | 11 | 0 | 25.47 s | 29.47 s | 160.82 MiB/s |
+| 4 GiB | `5-60-35-1-zai2g16` | 22 | 0 | 25.44 s | 27.34 s | 161.01 MiB/s |
+| 4 GiB | `5-60-35-1-zai2g32` | 44 | 0 | 25.50 s | 28.18 s | 160.63 MiB/s |
+| 4 GiB | `5-60-35-1-zai2g64` | 87 | 0 | 25.68 s | 29.06 s | 159.50 MiB/s |
+| 10 GiB | `5-60-25-1-zai2g16` | 20 | 0 | 58.76 s | 60.63 s | 174.27 MiB/s |
+| 10 GiB | `5-60-25-1-zai2g32` | 40 | 5 | 106.89 s | 109.26 s | 95.80 MiB/s |
+| 50 GiB | `5-60-30-1-zai2g16` | 21 | 0 | 302.54 s | 304.51 s | 169.23 MiB/s |
+| 10 GiB | `5-30-15-1-zai2g16` | 19 | 0 | 109.48 s | 114.01 s | 93.53 MiB/s |
+| 10 GiB | `5-30-15-1-zai2g32` | 37 | 0 | 106.55 s | 109.25 s | 96.11 MiB/s |
+
+The 4 GiB and 10 GiB runs at 60 Hz used the initial grouped encoder. The 50 GiB and 30 Hz runs used the final single-buffer implementation.
+
+The four 4 GiB runs at 35% differed by less than 1%. Median reconstruction time per segment increased from 7.5 ms for eight data frames to 21.2, 43.2 and 86.9 ms for 16, 32 and 64. On the 10 GiB run with 32 data frames, the write queue stalled for a cumulative 10.91 s and the capture ring lost 156 frames. Five segments were incomplete after the first pass. Another full pass was needed.
+
+The 50 GiB file had the same SHA-256 as in the [earlier endurance run](#sender-timing-and-endurance-13-december-2026). It took 302.54 s with 16 data frames versus 560.66 s with eight. The newer run also had a faster display cadence (59.94 versus 54.15 draws/s during seconds 2–54) and zero capture ring drops versus 152. These conditions changed together, so the timing difference cannot isolate the effect of group size.
+
+At 30 Hz, `5-30-15-1-zai2g32` reached **96.11 MiB/s**. The laptop panel stayed at 60 Hz. Windows reported a 1920 × 1080 HDMI signal at 30 Hz and the sender was set to 30 fps. Both 30 Hz files finished in one pass. Each setting was tested once.
+
+At 60 Hz, 16 data frames plus five recovery frames give a nominal 169.50 MiB/s for full segments on this grid. The measured 169.23 MiB/s is 99.84% of that rate. Other redundancy settings have different limits.
 
 #### Sender timing and endurance (13 December 2026)
 
