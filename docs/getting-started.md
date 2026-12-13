@@ -120,19 +120,29 @@ The LAN serves the interface. The file is encoded in the browser and carried ove
 
 ## Resume an interrupted transfer
 
-Fountain transfers are cut into segments of up to 32 MiB, so there is no size
-limit and a stopped transfer keeps what it already received. Finished segments
-are stored under `received_files/.partial/` until the transfer completes.
+Fountain stores completed segments under `received_files/.partial/` until
+the transfer finishes. The standard segment limit is 32 MiB. On compatible
+offline Reed-Solomon profiles, **Advanced → Parity group** can set the
+segment size to 16, 32 or 64 data frames instead, up to 256 MiB per segment.
+The receiver needs space for the pending segments and the assembled file.
 
-- **HDMI only (default)**. Read **Resume at segment N** in the receiver's
-  partial transfers. Select the same unchanged file or folder in Fountain
-  mode using the original selection method. Enter N in **Start at segment**
-  above the send button and click **Resume transmission**. Segment 1 starts
-  from the beginning. On resume, the sender repeats the transfer header for
-  12 frames after calibration before sending data from the chosen segment.
-  After the last segment, the sender repeats from N
-  until you stop it. If you skip an earlier missing segment, restart from
-  that number. **Last sent** cannot confirm receipt.
+On **Receive → Partial transfers**, find the interrupted transfer. Select
+the unchanged file or folder in Fountain mode on the sender with the same
+settings, including the parity group. Start the receiver. In **Start at
+segment or repair code**, choose one of the following options.
+
+- Enter the number from **Resume at segment N** and click **Resume
+  transmission**. The sender repeats the header for 12 frames after
+  calibration and sends from N through the end. Segment 1 starts over.
+- For gaps, enter the complete code shown by the receiver and click
+  **Repair transfer**. For example, `Rabc123:2,5-7` requests segments
+  2, 5, 6 and 7. The prefix identifies the transfer. Use your own code.
+
+Stop with **Esc** when the receiver finishes. **Last sent** shows what
+the sender displayed. Only the receiver can confirm delivery.
+
+### Optional settings
+
 - **Network debugging**. Open the sender with `?receiverApi=1` on the
   receiver server to enable feedback. Select the same file
   or folder again and press Start. The sender asks the receiver which segments
@@ -140,9 +150,10 @@ are stored under `received_files/.partial/` until the transfer completes.
   (it stopped while finishing), the sender shows header frames until the
   receiver has finished the transfer. The sender stops by itself when the
   receiver reports an error for this transfer, or that it already received it.
-- **Slow links:** segments are 32 MiB by default. Add `&segmentSize=<bytes>`
-  (65536 to 33554432) to the sender URL for smaller segments, so less is lost
-  per interruption. Resume with the same value: it changes the transfer id.
+- **Slow links**. Append `?segmentSize=8388608` to the sender URL for
+  an 8 MiB limit. Values from 65536 through 33554432 bytes are supported.
+  A smaller limit disables the parity group selector. Resume with the same
+  value because it affects the transfer ID.
 
 Partial transfers are listed in the receiver under **Partial transfers**, where
 they can be deleted. A transfer is only continued when the files are unchanged

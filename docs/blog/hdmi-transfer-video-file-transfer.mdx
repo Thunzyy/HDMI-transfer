@@ -1,191 +1,185 @@
 <p align="center">
-  <img src="../images/logo.svg" alt="HDMI Transfer" width="180" />
+  <img src="../images/logo.svg" alt="HDMI Transfer" width="160" />
 </p>
 
 <h1 align="center">HDMI Transfer</h1>
 
-<p align="center">Turning a file into video frames, then rebuilding it through an HDMI capture card</p>
+<p align="center">Send files and folders between two PCs over HDMI without a shared network.</p>
 
 <p align="center">
   <a href="https://github.com/Thunzyy/HDMI-transfer">GitHub</a>
-  {" · "}
-  <a href="https://github.com/Thunzyy/HDMI-transfer/blob/main/docs/getting-started.md">Getting started</a>
-
+  ·
+  <a href="https://github.com/Thunzyy/HDMI-transfer/blob/main/docs/getting-started.md">Install the receiver</a>
+  ·
+  <a href="https://github.com/Thunzyy/HDMI-transfer/blob/main/sender.html">HTML sender</a>
 </p>
 
-> **The idea:** use an HDMI video signal to carry file data between two computers. A browser draws changing colored blocks; a capture card turns the video back into frames; a Python receiver reconstructs the file. HDMI Transfer is an experimental prototype, with a standalone HTML sender, a local web interface and Docker startup. Its throughput figures below are calculated ceilings, not hardware benchmarks.
+> **In short** — HDMI Transfer encodes a file or folder as a sequence of video frames. A browser displays them fullscreen on the first PC’s HDMI output. A capture card feeds them to the second PC, which reconstructs the files. All I need on the sending end is a single HTML file. The two PCs don’t even have to be on the same network.
 
-We normally use HDMI to display information for people. But a frame is also a grid of values that another computer can read. If the sender controls that grid and the receiver can recover it, the video path becomes a data channel.
-
+![A browser turns file data into video frames. An HDMI cable carries them to a capture card, which sends the video to the second PC over USB.](../images/how-it-works.svg)
 
 ---
 
 ## Contents
 
-- [The setup](#the-setup)
-- [From bytes to colored blocks](#bytes-to-blocks)
-- [Why fountain codes help](#fountain-codes)
-- [Using the application](#using-the-app)
-- [Starting with Docker or Python](#getting-started)
-- [How fast can it go?](#transfer-speed)
-- [Inside the project](#inside-the-project)
-- [What the POC offers and what remains to test](#poc-boundaries)
+- [How it started](#origin)
+- [How many bytes fit in a frame?](#bytes-to-blocks)
+- [What if I lose a frame?](#fountain-codes)
+- [Benchmark and results](#transfer-speed)
+- [How does that compare to AirQR?](#airqr)
+- [How to use it](#using-the-app)
+- [Resuming a transfer](#resume)
 
 ---
 
-<a id="the-setup"></a>
+<a id="origin"></a>
 
-## The setup
+## How it started
 
-The hardware path is straightforward:
+With [AirQR](https://lucas.pgnrd.fr/en/blog/airqr), I had a screen on one side and a phone on the other. I’d display a sequence of QR codes on the screen, scan them with my phone and get my file back.
 
-```text
-Sender PC → HDMI cable → HDMI-to-USB capture card → Receiver PC
-```
+Works great for a few KB. For a folder several GB in size, I was going to be holding my phone up to the screen for quite a while…
 
-<figure>
-  <img src="../images/how-it-works.svg" alt="Animated diagram of a sender displaying changing pixels, an HDMI capture card and a receiver reconstructing a file" width="1200" />
-  <figcaption>The file payload travels in video frames. The animation illustrates the process; it is not a recording of a transfer.</figcaption>
-</figure>
+Except this time I wanted to transfer files **from one PC to another**. And my laptop has an HDMI output.
 
-The sender opens `sender.html` in a browser and displays the encoded frames on the HDMI output connected to the card. The receiver reads the captured video and decodes it locally.
+What if, instead of pointing a camera at the screen, I could read exactly what the PC was sending to it?
 
-The capture card matters: the HDMI ports on two ordinary PCs are usually both outputs. Connecting them with a cable does not create a video input. The card supplies that missing input and exposes it to the receiver over USB.
+First problem. The HDMI port on my second PC is also an output. So I plugged a USB capture card into it. As far as the laptop is concerned, I’ve just plugged in a second monitor. As far as the desktop is concerned, I’ve plugged in a camera.
 
-The computers do not need a shared network to carry the file. Prepare the standalone sender and install the receiver first. The receiver's web interface runs locally. You can also serve the sender over a trusted LAN, but that network is then delivering the interface; the transfer payload still goes through HDMI.
+At that point, why bother generating QR codes? I can use the pixels directly.
 
 <a id="bytes-to-blocks"></a>
 
-## From bytes to colored blocks
+## How many bytes fit in a frame?
 
-HDMI Transfer does not display QR codes. It draws a grid of solid colored blocks in a browser canvas. Each block carries values in its red, green and blue channels.
+Take a Full HD image, 1,920 × 1,080 pixels.
 
-With the fallback setting of **2 bits per channel**, each channel has four levels: `0`, `85`, `170` and `255`. Three channels give **6 bits per block**. An 8 × 8 pixel block repeats its color over a larger area instead of relying on one isolated pixel.
+The default settings give me 8 × 8 pixel blocks. One block, one color. At 2 bits per channel, I get 4 possible values for red, 4 for green and 4 for blue. That’s 6 bits per block.
 
-At 1920 × 1080, that produces a grid of 240 × 135 blocks:
+- **8 × 8 pixels, 2 bpc** — 240 × 135 blocks × 6 bits ÷ 8 = **24,300 bytes** per frame.
+- **1 × 1 pixel, 5 bpc** — 1,920 × 1,080 pixels × 15 bits ÷ 8 = **3,888,000 bytes** per frame.
 
-```text
-240 × 135 blocks × 3 channels × 2 bits = 194,400 bits
-194,400 / 8 = 24,300 bytes per frame
-24,300 − 16-byte Fountain header = 24,284 payload bytes
-```
+That’s **160 times as much data per frame**. Same resolution, same cable. Now I have to read it back.
 
-On reception, the software samples the blocks, maps the channel values back to symbols and parses the frame. A CRC helps detect corrupted frame data. Once the file is reconstructed, its SHA-256 metadata supports an integrity check.
-
-The calculation is simple; reliable capture is harder. Scaling, the negotiated video format, color conversion, frame loss and CPU load can all affect decoding. Selecting a higher profile is therefore only one part of the setup.
+At 5 bpc, I need to tell 32 levels apart on each channel. If the card scales the image or changes the colors, the video can look perfectly fine to me and I still won’t get my file back.
 
 <a id="fountain-codes"></a>
 
-## Why fountain codes help
+## What if I lose a frame?
 
-Suppose a file is split into numbered pieces and every video frame contains one piece. If the receiver misses a frame, it has to wait for that particular piece to arrive again.
+During one of the tests, I couldn’t get past calibration. Chrome was in fullscreen, the pattern looked fine… except for the Windows taskbar at the bottom. I moved the mouse and all three calibration frames went through.
 
-Fountain coding gives it more opportunities to recover the data. HDMI Transfer implements **LT-style fountain codes**, with a robust soliton degree distribution. These are not the RaptorQ implementation used by AirQR.
+Losing the bottom few rows is annoying. Throwing away **3.8 MB** of data because of it is even more annoying.
 
-The encoder splits the data into source chunks. For each encoded packet, a deterministic seed selects a subset of chunks to combine with XOR. The receiver uses the same seed to reconstruct the relationship between that packet and the source chunks.
+So I split each frame into **16 zones** that I check independently. If one is corrupt, I keep the other 15. And as with AirQR, I send a little more data than strictly necessary so I can recover what’s missing.
 
-For a small example:
+The profile I used here runs **Reed-Solomon**. For 16 data frames I send 5 parity frames. If I lose a zone at the top of the first frame and another at the bottom of the second, I can recover each one separately.
 
-```text
-Received packet 1: A
-Received packet 2: A XOR B
-
-Known A XOR (A XOR B) = B
-```
-
-The decoder first resolves simple relationships and propagates the recovered chunks. A bounded Gaussian-elimination fallback can help when that process stalls.
-
-This does not mean any arbitrary set of packets guarantees success. The receiver needs enough useful, valid information, and redundancy consumes bandwidth. It does mean the transfer can tolerate missing frames without depending on every original piece arriving in order.
-
-The project also provides a sequential mode for experiments and comparison. For native 1080p60, the web interface recommends **Fountain + 1 px + 5 bpc**.
-
-<a id="using-the-app"></a>
-
-## Using the application
-
-<figure>
-  <img src="../images/receiver.png" alt="HDMI Transfer receiver with capture-device controls, video preview and transfer progress" width="1100" />
-  <figcaption>The receiver interface. This screenshot shows an idle session with no capture device exposed.</figcaption>
-</figure>
-
-1. Connect the sender's HDMI output to the capture card, then connect the card to the receiver over USB.
-2. Start the receiver and open its local web interface.
-3. On the sender, open `sender.html`, choose a small test file and move the browser to the HDMI display connected to the card.
-4. Select the capture device and match the protocol, profile and encoding on both sides.
-5. Start reception, then start transmission in full-screen mode.
-6. Download the reconstructed file and compare its SHA-256 hash with the original.
-
-<figure>
-  <img src="../images/sender.png" alt="Standalone browser sender with a sample file loaded and transmission settings" width="1100" />
-  <figcaption>A file ready to send. The screenshot does not show a completed transfer; the displayed throughput is an estimate.</figcaption>
-</figure>
-
-The interface includes transfer history and shared settings. In offline sender mode there is no receiver acknowledgement, so stop the sender when reception is complete. A separate `/sender/test` page enables explicit local test coordination for a single-PC setup with capture hardware.
-
-<figure>
-  <img src="../images/settings.png" alt="HDMI Transfer settings page showing shared transfer defaults" width="1100" />
-  <figcaption>Keep both ends on matching settings before increasing resolution, cadence or encoding density.</figcaption>
-</figure>
-
-<a id="getting-started"></a>
-
-## Starting with Docker or Python
-
-From a clone of the repository, with Docker running:
-
-```bash
-docker compose up --build -d --wait
-```
-
-Open [http://localhost:5000](http://localhost:5000). Compose waits for the health check, and a named volume keeps received files across container recreation.
-
-**Starting the interface does not automatically connect a capture card.** Native Linux can pass a video device into the container using `compose.capture.yaml`. Docker Desktop does not automatically expose a Windows or macOS USB capture card. For native Windows reception, the provided launcher is the simpler starting point:
-
-```powershell
-.\start.bat
-```
-
-On Linux or macOS, use `sh start.sh`. The native launchers require [uv](https://docs.astral.sh/uv/getting-started/installation/) and install the web dependencies. The first installation needs access to dependency downloads. Python 3.11 or later is required.
-
-The sender can remain a local HTML file on the other PC. See the [installation guide](https://github.com/Thunzyy/HDMI-transfer/blob/main/docs/getting-started.md) and [hardware setup](https://github.com/Thunzyy/HDMI-transfer/blob/main/docs/hardware-setup.md) for the full wiring, device-selection and calibration steps.
+---
 
 <a id="transfer-speed"></a>
 
-## How fast can it go?
+## Benchmark and results
 
-With Fountain, 8 × 8 pixel blocks and 2 bits per channel, the calculated encoded-payload ceilings are:
+<a id="the-setup"></a>
 
-| Profile | Resolution / assumed effective FPS | MB/s | Mbps |
-| --- | --- | ---: | ---: |
-| Balanced | 1920 × 1080 / 60 | 1.46 | 11.66 |
-| Speed | 1920 × 1080 / 240 | 5.83 | 46.63 |
-| Quality | 3840 × 2160 / 30 | 2.92 | 23.32 |
+### Hardware
 
-Here, MB/s means a million bytes per second; Mbps means a million bits per second. The 16-byte frame header is already deducted. Fountain redundancy, lost frames, startup and reconstruction time are not.
+- **Sender** — Acer Aspire 3 A315-58, Core i7-1165G7, Iris Xe, 16 GB of RAM, Kingston NVMe SSD, Windows 11 Home and Chrome.
+- **Capture** — Elgato 4K X over USB. I set the laptop’s HDMI output to 1920 × 1080 at 60 Hz and switched the output itself to 30 Hz for the slower runs.
+- **Receiver** — Core i9-13900, 32 GB of RAM, Samsung 990 PRO 2 TB SSD and Windows 11 Pro. DirectShow delivered frames to the decoder. The Rust Reed-Solomon implementation ran on the CPU.
 
-These numbers describe capacity under stated assumptions. They are **not measured file-copy speeds**. The browser limits transmission to the detected display refresh rate. A 60 Hz path cannot deliver 240 different frames per second simply because the Speed profile is selected; at 60 FPS, its calculated ceiling matches Balanced.
+I opened `sender.html` locally on the laptop. I controlled the benchmark remotely, but the file traveled over the HDMI cable. The receiver never told the sender over the network which segments it had received.
 
-A useful hardware benchmark transfers a known file, verifies the result and records the full elapsed time, along with the capture card, resolution, frame rate and encoding. That is the evidence needed before promising a sustained transfer rate.
+### Best runs
+
+| File | HDMI | Receiver time | Useful rate |
+| ---: | :--- | ---: | ---: |
+| 4 GiB | 1080p60 | 23.18 s | **176.70 MiB/s** |
+| 10 GiB | 1080p60 | 58.76 s | **174.27 MiB/s** |
+| 50 GiB | 1080p60 | 302.54 s | **169.23 MiB/s** |
+| 10 GiB | 1080p30 | 106.55 s | **96.11 MiB/s** |
+
+Fastest run? **176.70 MiB/s** (`185 MB/s) over 4 GiB. The one I was really curious about was the **50 GiB** run.
+
+- 864 segments to recover.
+- 68 partially corrupted frames.
+- **0 segments to resend.**
+
+The whole 50 GiB went through in **5 minutes and 2.54 seconds**. Including startup and calibration, **304.51 seconds** in all.
+
+The receiver’s timer includes any retransmissions and file verification. I then read the file back from the SSD and compared its SHA-256 with the expected hash.
+
+*To generate 50 GiB, Chrome read repeated slices of a 1 GiB pseudorandom file. The desktop wrote the full 50 GiB to disk. The laptop could cache the source file. If your folder lives on a NAS, the NAS has to keep up too.*
 
 <a id="inside-the-project"></a>
 
-## Inside the project
+### Why 16 frames at 60 Hz and 32 at 30 Hz?
 
-The sender is HTML and JavaScript, with a canvas used for rendering. The receiver uses Python, OpenCV for video capture, NumPy and Numba for data processing, and Flask for the local interface. The Docker image serves the application through Waitress.
+At 60 Hz, with 16 data frames and 5 parity frames, the theoretical ceiling for a stream of full segments is **169.50 MiB/s**. I measured **169.23**, or 99.84% of the maximum for *that particular setting*.
 
-The protocol manifest keeps shared profiles and header definitions consistent. Browser assets are generated from the project sources so the standalone sender follows the same contract as the receiver.
+So I tried doubling the group size.
 
-The repository separates protocol code, transfer sessions, capture adapters and interfaces. Tests cover encoding/decoding, browser/Python agreement, receiver behavior and performance budgets. A Docker smoke test checks startup, web endpoints, downloads and persistence. Those software checks are useful evidence about the application, while a physical HDMI transfer remains a separate validation step.
+On 10 GiB at 25% redundancy, I went from **174.27 to 95.80 MiB/s**. Where did the other 78 MiB/s go?
+
+On that second run the receiver spent a total of 10.91 seconds waiting for disk writes to free up space. 156 frames dropped. I was five segments short at the end of the first pass, so I had to wait for the sender to loop.
+
+At 30 Hz it was the other way around. With 15% redundancy, two groups of 16 need 2 × 3 parity frames. One group of 32 needs five. That saves one frame for every 32 data frames. Throughput went from **93.53 to 96.11 MiB/s**.
+
+[All 10 transfers, settings and SHA-256 hashes](https://github.com/Thunzyy/HDMI-transfer/blob/bafc241d3410001d8dac34f5c1e184d92c666e4f/docs/benchmarks.md)
+
+<a id="airqr"></a>
+
+### How does that compare to AirQR?
+
+In my [AirQR benchmark](https://lucas.pgnrd.fr/en/blog/airqr), the iPhone 12 scanned 13 KiB in **1.59 seconds** on the faster of two runs at 22 FPS, 2,275 bytes per packet, LOW ECC, 10% overhead and no compression. That’s **8.17 KiB/s**.
+
+On the [experimental Xiaomi setup](https://github.com/Thunzyy/AirQR/issues/45#issuecomment-7663343891), I got a median of **21.15 kB/s** (~20.65 KiB/s) over three files of about 256 KiB each, from the first packet read to reconstruction.
+
+And over HDMI? **169.23 MiB/s** on the 50 GiB file. Convert both rates to KiB/s and you get 169.23 × 1,024 ÷ 8.17 ≈ **21,200 times the throughput of that iPhone scan**.
+
+Would I plug in my capture card to transfer 13 KiB? By the time HDMI Transfer had started up and calibrated (1.97 seconds on that run), I’d have finished scanning the AirQR GIF. Assuming I’d already generated it, of course.
+
+---
+
+<a id="using-the-app"></a>
+
+## How to use it
+
+<a id="getting-started"></a>
+
+### On the receiving end
+
+1. Connect the laptop’s HDMI output to **HDMI IN** on the capture card. Plug the card into the desktop over USB.
+2. [Install the receiver](https://github.com/Thunzyy/HDMI-transfer/blob/main/docs/getting-started.md), run `start.bat` on Windows or `sh start.sh` on Linux or macOS and open the address printed in the terminal.
+3. In **Receive**, select the capture card. For native 1080p60, choose **Fountain**, **1 px** and **5 bpc**, then click **Start**.
+
+### On the sending end
+
+1. Open `sender.html` from the same build in Chrome. Drag the window onto the second display, the one connected to the capture card.
+2. Drop a file or folder into the window, check that the settings match the receiver’s and click **Start transmission**.
+3. Once the desktop shows **Calibration saved**, press **Enter** on the laptop. When the desktop finishes, press **Esc** to exit fullscreen.
+
+![The sender has split Studio footage.bin into three segments. The first is selected.](../images/offline.png)
+
+### Finding the best settings
+
+As with AirQR, I built a benchmark right into the app. Start **Find best settings** on the receiver, then on the sender. After 30 to 60 seconds, type the receiver’s code into the sender and click **Apply**.
+
+On this pair of PCs I used `5-60-30-1-zai2g16` for 50 GiB at 60 Hz and `5-30-15-1-zai2g32` for 10 GiB at 30 Hz. You can adjust **Redundancy (%)** and **Advanced → Parity group** yourself.
+
+<a id="resume"></a>
+
+## Resuming a transfer
+
+Say I stop sending the file above after the first segment. How does the laptop know where to pick up if it’s never heard back from the desktop?
+
+It doesn’t. The desktop tells *me*.
+
+![The receiver has saved the first segment and shows Resume at segment 2 under Partial transfers.](../images/receiver.png)
+
+Under **Receive → Partial transfers**, I see **Resume at segment 2**. I select the same unchanged file with the same settings, restart reception and type `2` into **Start at segment or repair code**. One click on **Resume transmission** and off it goes. The sender repeats the header for 12 frames first.
 
 <a id="poc-boundaries"></a>
 
-## What the POC offers and what remains to test
-
-HDMI Transfer makes the bytes-to-video-to-bytes pipeline concrete: a standalone sender, a capture-backed receiver, loss-tolerant encoding and a usable local interface.
-
-It remains a **POC**, not a promise that every GPU, adapter, USB port and capture format will work together. The screenshots in this article are real application captures, but they show an idle receiver and prepared sender rather than a successful hardware benchmark.
-
-Encoding is also not encryption. CRC and SHA-256 help check integrity; they do not make a visible video signal confidential. Encrypt a file beforehand when confidentiality is required.
-
-
-The code is available on [GitHub](https://github.com/Thunzyy/HDMI-transfer).
+What if I’m missing four segments out of 864? I copy the repair code from the receiver. With `Rabc123:2,5-7`, for example, clicking **Repair transfer** resends segments 2, 5, 6 and 7. The other 860 are already on disk.
