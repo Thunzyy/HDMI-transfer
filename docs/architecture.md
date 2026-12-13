@@ -152,20 +152,47 @@ when at least three segments remain in the selected queue and the device
 has enough logical cores and memory. The display always consumes batches
 in queue order. Each batch is capped at 64 MiB of encoded frames. Larger
 batches, single-segment loops and browsers without workers use the
-synchronous encoder. Stopping a transfer terminates both workers.
+synchronous encoder. For two-way interleaving with two workers, at
+least six logical cores and 8 GiB of reported device memory, the sender
+can prepare two pairs ahead in order. Other interleaving depths prepare
+at most one group ahead. After drawing a Reed-Solomon frame, the
+display thread can transfer its buffer back to a worker. Spare buffers
+are capped at 64 MiB. Stopping drops the buffers and terminates the workers.
+
+The frame clock carries the remainder between refreshes when the manual
+rate does not divide the display rate. It skips missed slots after a stall.
+`__senderDebug().pacing` reports held refreshes, late callbacks, the
+longest gap in milliseconds, buffer reuse, delayed manifest rows and
+the number of frames drawn by the RGB555 WebAssembly routine.
+
+In CPU mode the 5 bpc, 1 px RGB555 path uses a separate instance of the
+Rust WebAssembly module. Its fixed 48 MiB arena holds the colour table,
+packed input and RGBA output. The canvas reads the output directly through
+a reusable `ImageData` view. Drawing and Reed-Solomon parity generation
+never share this memory. Unsupported sizes, unavailable WebAssembly or
+a failed canvas view fall back to the JavaScript converter. RGB545 and
+the optional GPU renderer keep their existing paths.
 
 For multi-segment offline Reed-Solomon transfers, the sender keeps up
 to 16,384 SHA-256 digests (32 bytes each) from the current full pass.
 A short repair rereads the same immutable file slices, consumes the
-corresponding digests and sends two new rows per selected segment.
+corresponding digests and sends three new rows per selected segment.
 Missing digests are computed on demand. The next full pass hashes the
 data again. Stopping clears the cache. Neither the file contents nor
 the digests are persisted by this cache. Receiver verification is unchanged.
 
 FFmpeg reads each raw frame directly into its own NumPy buffer. Direct
-cameras use a four-frame ring during offline tuning and 1 px Fountain
-reception at 4 or 5 bpc. Auto mode keeps its detection frame outside
-this ring. FFmpeg already has a queue and uses no extra reader thread.
+cameras use a four-frame ring during offline tuning. For 1 px Fountain
+reception at 4 or 5 bpc, the ring holds 12 frames when the profile is
+at most 1080 pixels tall and the reconstruction queue holds at least
+64 frames. Other dense captures use four. Auto mode keeps its detection
+frame outside this ring. FFmpeg uses its own queue.
+
+During reception, `capture_stats` in the worker's runtime state records
+decoder timings, invalid frames, incomplete zones, repeated rows, queue
+occupancy and time waiting for queue space. `ring_dropped` counts sequence
+gaps in the software capture ring only. Frames missed before the camera
+returns them are invisible to this counter.
 
 The receiver checks CRCs on packed 4 and 5 bpc buffers before copying
 valid payloads into the bounded reconstruction queue. Valid frames
@@ -241,8 +268,14 @@ final location: on Windows, deep folders need `LongPathsEnabled`.
   droplets per segment. Multi-segment kind 3 transfers alternate full
   passes and short repair passes over the selected suffix. A repair pass
   sends `max(4, ceil(K / 10))` fresh droplets per segment, capped at its
-  full budget. Reed-Solomon (kinds 4 and 5) uses two new rows per
-  segment on the short pass. No receiver feedback is required. The next full pass lets
+  full budget. For multi-segment Reed-Solomon (kinds 4 and 5), the
+  first pass adds three parity rows to each segment containing manifest
+  bytes. With precomputed frames the last two extra rows of segment 1
+  are spread over subsequent frames, or sent earlier during a stall or
+  before the first repair. Short passes send three new rows per segment.
+  Seeds advance past the bonus and all preceding passes. A single
+  selected segment keeps its full budget on every pass.
+  No receiver feedback is required. The next full pass lets
   late receivers and evicted decoders start again with new equations.
   The receiver keeps up to eight unfinished decoders in memory. It can
   temporarily store up to 64 more under `.partial` within a 2 GiB budget,

@@ -27,7 +27,7 @@
 
 **Fastest verified transfer during development on SentitoPC → Elgato 4K X → PCFIXE**
 
-[160.96 MiB/s (168.77 MB/s) for a 10 GiB file](#measured-file-transfers) at native 1080p60, with **89.00 MiB/s at 30 Hz** on the same link. Both used 5 bpc, 1 px blocks and 16-zone Reed-Solomon with aligned segments interleaved in pairs. Both verified all 346 segments and the file SHA-256 in one pass. The 60 Hz repeat fell to 66.12 MiB/s after a burst of losses.
+[161.59 MiB/s (169.44 MB/s) for a 10 GiB file](#measured-file-transfers) at native 1080p60, with **89.00 MiB/s at 30 Hz** on the same link. Both used 5 bpc, 1 px blocks and 16-zone Reed-Solomon with aligned segments interleaved in pairs. With the Rust/WebAssembly pixel converter, three consecutive 10 GiB runs at 60 Hz with the same 11-row budget delivered **160.00, 161.59 and 161.18 MiB/s**. All three passed independent SHA-256 checks.
 
 The screenshots follow a 95 MiB example file. The receiver has saved the first of three segments and shows **Resume at segment 2** under **Partial transfers**.
 
@@ -216,7 +216,9 @@ All rows below use 1 px blocks. The 10 GiB source reads the same random 1 GiB fi
 
 #### Recovery and disk performance
 
-**Advanced → Interleaving** lets an offline Reed-Solomon sender alternate between 2, 4 or 8 segments. The default is **Off**. Larger groups need more memory. They can spread short bursts of missing frames, but prolonged or periodic losses can still affect several segments. For offline Reed-Solomon transfers with multiple selected segments, each short repair pass now sends two fresh parity rows per segment even with interleaving off. The sender reuses the segment hashes for that pass. The receiver still verifies every reconstructed segment and the file.
+**Advanced → Interleaving** lets an offline Reed-Solomon sender alternate between 2, 4 or 8 segments. The default is **Off**. Larger groups need more memory. They can spread short bursts of missing frames, but prolonged or periodic losses can still affect several segments.
+
+When you send multiple segments offline with Reed-Solomon, the first pass adds three parity rows to each segment that holds the file manifest. This lets the receiver start placing data on disk sooner if it misses part of the header. Each short repair pass sends three fresh parity rows per selected segment even with interleaving off. The sender reuses the segment hashes for that pass. The receiver still verifies every reconstructed segment and the file.
 
 For a single file of at least 64 MiB with a one-segment manifest, the receiver reads back the contiguous data already committed to disk and updates SHA-256 during capture. It stops at gaps, discards the in-memory digest on restart and verifies any remaining bytes before publishing the file. Folders retain the final ordered readback.
 
@@ -224,13 +226,39 @@ The receiver sizes its queue of decoded frames from available memory when captur
 
 A separate local 10 GiB storage test on PCFIXE measured 5.7 ms to finalize after incremental verification and 8.20 s for an independent SHA-256 readback. The incremental reads took place during writes. These timings do not measure end-to-end HDMI throughput.
 
+#### Reed-Solomon over HDMI · 13 December 2026
+
+Two series of 10 GiB transfers used 5 bpc, 1 px, 16 zones, aligned segments, two-way interleaving, CPU rendering and native 1080p60 HDMI. The receiver used DirectShow and the native decoder. All 346 segments and the file SHA-256 passed verification on every run. The first six runs used the JavaScript pixel converter. The last three used the Rust/WebAssembly converter. The table follows test order. Rows include data and parity for one full segment before the manifest bonus. Initial gaps count segments still missing at least one row in a zone after the first pass.
+
+| Renderer | Sender code | Rows | Initial gaps | Recovery | Receiver time | From Start | Useful rate |
+| --- | --- | ---: | ---: | --- | ---: | ---: | ---: |
+| JS | `5-60-35-1-zai2` | 11 | 0 | One pass | 63.54 s | 65.30 s | 161.16 MiB/s |
+| JS | `5-60-30-1-zai2` | 11 | 0 | One pass | 64.06 s | 65.97 s | 159.85 MiB/s |
+| JS | `5-60-35-1-zai2` (repeat) | 11 | 0 | One pass | 76.33 s | 78.28 s | 134.15 MiB/s |
+| JS | `5-60-40-1-zai2` | 12 | 50 | Another full pass | 142.02 s | 144.00 s | 72.10 MiB/s |
+| JS | `5-60-25-1-zai2` | 10 | 3 | Short repair | 73.26 s | 75.27 s | 139.78 MiB/s |
+| JS | `5-60-20-1-zai2` | 10 | 1 | Short repair | 74.97 s | 76.88 s | 136.59 MiB/s |
+| Wasm | `5-60-35-1-zai2` | 11 | 0 | One pass | 64.00 s | 65.87 s | 160.00 MiB/s |
+| Wasm | `5-60-30-1-zai2` | 11 | 0 | One pass | 63.37 s | 65.66 s | **161.59 MiB/s** |
+| Wasm | `5-60-35-1-zai2` (repeat) | 11 | 0 | One pass | 63.53 s | 65.42 s | 161.18 MiB/s |
+
+To try the fastest result in this series, enter `5-60-30-1-zai2` under **Receiver code** in **Send** or **sender.html**. Match the 5 bpc, 1 px grid on **Receive**.
+
+Eight source rows per full segment make 20% and 25% equivalent on this grid. The same applies to 30% and 35%. The manifest gets three extra rows once. At 11 rows per full segment, sending all 3,801 scheduled frames at exactly 60 fps would deliver 161.64 MiB/s. The first three runs used that same budget and completed without repairs. On the third run the sender drew 51.4 frames/s between seconds 2 and 54, down from 59.98 on the first run.
+
+All three WebAssembly runs finished in one pass. The 30 GiB took 190.90 seconds of receiver time **(160.92 MiB/s)** or 196.95 seconds including startup and calibration **(155.98 MiB/s)**. Chrome drew 59.44, 60.00 and 59.96 frames/s respectively between seconds 2 and 54. The two series ran under varying load, so the comparison cannot isolate the effect of WebAssembly.
+
+The 40% run encountered long storage delays. One segment write took 4.25 s. The reconstruction queue filled, capture spent 18.03 s waiting for space and the software ring dropped 629 frames. Results reflect the whole system under varying load. The extra redundancy alone cannot explain this slowdown.
+
+**Controlled loss test** · In a separate 1 GiB run, the receiver kept seven of the eight rows needed for the manifest and five for segment 5. The first extra manifest row recovered the header on the initial pass. Repair rows 12, 13 and 14 completed segment 5 on the short pass. All 35 segments and the file SHA-256 verified.
+
 #### Reed-Solomon over HDMI · 12 December 2026
 
 On **Send** or in **sender.html**, select **Fountain**, **5 bpc** and **1080p · 1 px**. Under **Advanced**, choose **Reed-Solomon · 16 zones**. Match the grid and encoding on **Receive**. These measurements used the standalone sender with CPU rendering, DirectShow capture and native decoding. The laptop display stayed at 60 Hz while the HDMI output ran at the indicated rate.
 
-To try the fastest 10 GiB runs on this setup, open **Receiver code** and apply `5-60-35-1-zai2` for 60 Hz or `5-30-20-1-zai2` for 30 Hz. Both codes enable **Align segments** and set **Interleaving** to **2 segments**. Match the frame rate to the HDMI signal. Use an updated receiver for either Reed-Solomon option. Older senders and existing Fountain transfers remain supported.
+To reproduce the 12 December peak settings, open **Receiver code** and apply `5-60-35-1-zai2` for 60 Hz or `5-30-20-1-zai2` for 30 Hz. Both codes enable **Align segments** and set **Interleaving** to **2 segments**. Match the frame rate to the HDMI signal. Use an updated receiver for either Reed-Solomon option. Older senders and existing Fountain transfers remain supported.
 
-**After the repair update** · Each run sent 10 GiB at 1080p60 without deliberate losses. Initial gaps count incomplete segments after the first pass.
+**With two repair rows per segment** · Each run sent 10 GiB at 1080p60 without deliberate losses. Initial gaps count incomplete segments after the first pass.
 
 | Sender code | Initial gaps | Receiver time | From Start | Useful rate |
 | --- | ---: | ---: | ---: | ---: |
@@ -445,7 +473,7 @@ HDMI Transfer demonstrates a video-based file channel when a shared network is u
 
 ### Optional receiver acceleration
 
-The browser includes the Rust WebAssembly encoder in **sender.html** and can fall back to JavaScript. The receiver uses Numba when the optional native library is absent. To build both accelerators from source with Rust and Cargo available, run `rustup target add wasm32-unknown-unknown` followed by `python tools/build_codec.py` from the repository root. Restart the receiver after building. Run `python tools/benchmark_dense_codec.py` for byte-checked local timings.
+The browser includes the Rust WebAssembly encoder and RGB555 pixel converter in **sender.html**. At 5 bpc and 1 px, CPU rendering uses the converter automatically when available. JavaScript remains the fallback. The receiver uses Numba when the optional native library is absent. To build both accelerators from source with Rust and Cargo available, run `rustup target add wasm32-unknown-unknown` followed by `python tools/build_codec.py` from the repository root. Restart the receiver after building. Run `python tools/benchmark_dense_codec.py` for byte-checked local timings.
 
 ## FAQ
 
@@ -463,7 +491,7 @@ Video encoding and fountain codes are not encryption. Encrypt the file before se
 
 ### What throughput should I expect?
 
-The [measured transfers](#measured-file-transfers) range from 1.77 MiB/s on the 8 px grid at 3 bpc to 160.96 MiB/s on the 1 px grid at 5 bpc for a 10 GiB file. Your capture card, resolution, refresh rate and error rate determine which settings work.
+The [measured transfers](#measured-file-transfers) range from 1.77 MiB/s on the 8 px grid at 3 bpc to 161.59 MiB/s on the 1 px grid at 5 bpc for a 10 GiB file. Your capture card, resolution, refresh rate and error rate determine which settings work.
 
 ### Why is the preview black, or why does decoding fail?
 

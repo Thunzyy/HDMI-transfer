@@ -155,9 +155,13 @@ If a strip has a single flipped bit, the receiver locates it with the CRC
 and checks the corrected strip. It discards strips that still fail.
 Only complete images count towards the confirmation margin.
 The segment and file SHA-256 checks still apply. If the offline queue
-contains multiple segments, each short repair pass sends two fresh
-Reed-Solomon rows per segment before the next full pass, even with
-interleaving off. A single selected segment repeats its full budget.
+contains multiple segments, the first pass adds three Reed-Solomon
+rows to each segment holding the manifest. Each short repair pass sends
+three fresh rows per segment, even with interleaving off. A single
+selected segment repeats its full budget. The redundancy control sets
+the regular full-pass budget, rounded up to whole rows. For example,
+eight source rows need ten transmitted rows at either 20% or 25%,
+eleven at 30% or 35%, and twelve at 40%.
 Select 2, 4 or 8 segments under **Advanced → Interleaving** to stagger
 data and parity. With nine source rows the sender first displays eight
 per segment, then returns to each segment for the last row and parity.
