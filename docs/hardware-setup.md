@@ -8,7 +8,7 @@ Start with two computers:
 Sender PC (HDMI output) → HDMI cable → capture card (HDMI input) → USB → receiver PC
 ```
 
-A capture card is required because a computer's HDMI port is usually an output. Prepare the local HTML sender and install the receiver using the [getting-started guide](getting-started.md). Start with Fountain + Balanced + 2 bpc on both sides.
+A capture card is required because a computer's HDMI port is usually an output. Prepare the local HTML sender and install the receiver using the [getting-started guide](getting-started.md). For native 1080p60, start with Fountain, 1 px blocks and 5 bpc on both sides.
 
 ## Development with one PC
 
@@ -86,7 +86,9 @@ Place `--profile` before the subcommand. Replace `1` with your capture index.
 
 | Profile | Resolution | Target FPS | Use |
 | --- | --- | --- | --- |
-| `balanced` | 1080p | 60 | Default starting point |
+| `hd1` | 1080p | 60 | Default for native capture at 5 bpc |
+| `hd2`, `hd4`, `hd6` | 1080p | 60 | Use progressively larger blocks if 1 px fails |
+| `balanced` | 1080p | 60 | Fallback with 8 px blocks at 2 bpc |
 | `quality` | 4K | 30 | Experiments on a 4K-compatible path |
 | `speed` | 1080p | 240 | Only when the display, card and receiver support the cadence |
 

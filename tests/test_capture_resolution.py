@@ -173,8 +173,8 @@ def test_receive_cli_uses_common_defaults_and_supports_recalibration(monkeypatch
     monkeypatch.setattr(receive, "run_receive", lambda **kwargs: calls.append(kwargs))
     monkeypatch.setattr(receive.sys, "argv", ["hdmi-recv", "raw:0"])
     receive.main()
-    assert calls[-1]["profile"].name == "balanced"
-    assert calls[-1]["profile"].bits_per_channel == 2
+    assert calls[-1]["profile"].name == "hd1"
+    assert calls[-1]["profile"].bits_per_channel == 5
     assert calls[-1]["mode"] == "fountain"
     assert calls[-1]["require_preflight"] is True
     monkeypatch.setattr(receive.sys, "argv", [

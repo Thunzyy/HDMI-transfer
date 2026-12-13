@@ -54,7 +54,7 @@ The screenshots follow a 95 MiB example file. The receiver has saved the first o
 - **Large files and folders**. Fountain streams files larger than 4 GiB. Standard segments hold up to 32 MiB. Offline Reed-Solomon can group up to 64 data frames per segment. Drop a folder to keep its structure, including empty folders. The sender shows the file count while scanning and reports read errors.
 - **Browser-based reception**: select a capture device, preview the signal, track progress, download files and browse history.
 - **Fountain codes**: reconstruct a file from enough packets, even when some video frames are lost.
-- **Explicit settings**: choose Balanced, Speed or Quality profiles and configure the encoding.
+- **Explicit settings**: choose the native 1080p grid, larger blocks or a 4K profile and configure the encoding.
 - **CLI tools**: send, receive, calibrate and benchmark for reproducible experiments.
 
 ## Quick start
@@ -115,7 +115,7 @@ uv run --no-sync hdmi-web
 
 1. Connect **sender PC HDMI output → capture card HDMI input → receiver PC USB port**.
 2. Download [`sender.html`](https://github.com/Thunzyy/HDMI-transfer/releases/latest/download/sender.html) and copy it to the sending computer using an authorized method, then open it in a browser. It runs in offline mode by default.
-3. On the receiver, open **Receive**, choose the capture card and select **Fountain · Balanced · 2 bpc · Preview Low**.
+3. On the receiver, open **Receive**, choose the capture card and select **Fountain · 1080p · 1 px · 5 bpc · Preview Low** for a native 1080p60 signal.
 4. On the sender, choose a small test file and match the receiver’s protocol, profile and encoding settings.
 5. Move the sender window to the display connected to the capture card. Click **Start** on the receiver, then **Start transmission** on the sender. The signal must fill the captured display. On the first offline transfer, wait for **Calibration saved** on the receiver, then press **Enter on the sender** to send the file. The confirmed setup is remembered; later transfers use a short verification pattern.
 6. Once reception is complete, use **Download** on the receiver. Press **Esc** or **Space** in the sender to stop the repeating stream.
@@ -178,11 +178,11 @@ LAN mode uses the network to serve the interface. To avoid any network dependenc
 
 | Profile | Resolution | Target FPS | When to use it |
 | --- | --- | ---: | --- |
-| **Balanced** | 1920 × 1080 | 60 | Start here with 8 px blocks |
+| **Balanced** | 1920 × 1080 | 60 | Fallback for scaled signals, with 8 px blocks |
 | 1080p · 6 px (`hd6`) | 1920 × 1080 | 60 | Use a denser grid when 4 px blocks are unreliable |
 | 1080p · 4 px (`hd4`) | 1920 × 1080 | 60 | Use on a clear Full HD signal |
 | 1080p · 2 px (`hd2`) | 1920 × 1080 | 60 | Try when the capture preserves small blocks |
-| 1080p · 1 px (`hd1`) | 1920 × 1080 | 60 | Requires pixel-accurate capture at native resolution |
+| 1080p · 1 px (`hd1`) | 1920 × 1080 | 60 | Recommended for native 1080p60 with 5 bpc |
 | Speed | 1920 × 1080 | 240 | A high-refresh-rate HDMI path and compatible capture card |
 | Quality | 3840 × 2160 | 30 | Experiments with a 4K-compatible chain |
 
@@ -212,7 +212,7 @@ The browser caps sending at the detected display refresh rate. Speed and Balance
 
 #### Manual 4 and 5 bpc at native 1920 × 1080
 
-In **Send** or the standalone **sender.html**, set **Encoding**, **Redundancy (%)** and the grid. Under **Advanced**, choose a manual frame rate and block size if needed. Use the same grid and encoding on **Receive**. The frame rate is capped by the display. Manual defaults remain 2 bpc and 50% redundancy.
+In **Send** or the standalone **sender.html**, set **Encoding**, **Redundancy (%)** and the grid. Under **Advanced**, choose a manual frame rate and block size if needed. Use the same grid and encoding on **Receive**. The frame rate is capped by the display. New setups use 1 px blocks, 5 bpc and 50% redundancy. On a scaled path, try Balanced and 2 bpc on both PCs.
 
 All rows below use 1 px blocks. The 10 GiB source reads the same random 1 GiB file ten times. The 10 GiB destination is a single file verified on disk.
 
@@ -528,9 +528,9 @@ The 60 fps rows used a saved calibration. The 30 fps rows included manual confir
 
 ### Tuning a 30 Hz display
 
-**Find best settings** works over HDMI alone, including with the standalone **sender.html**. Use **Balanced** on both PCs and choose the capture card in **Receive**. Click **Find best settings** on the receiver first, then on the sender on the HDMI display. After [30–60 seconds](docs/calibration.md#find-best-settings-tuning), enter the receiver's code on the sender and click **Apply**. For example, `2-30-20` selects 2 bpc, 30 fps and 20% redundancy.
+**Find best settings** works over HDMI alone, including with the standalone **sender.html**. Use the same profile on both PCs and choose the capture card in **Receive**. Click **Find best settings** on the receiver first, then on the sender on the HDMI display. After [30–60 seconds](docs/calibration.md#find-best-settings-tuning), enter the receiver's code on the sender and click **Apply**. For example, `2-30-20` selects 2 bpc, 30 fps and 20% redundancy.
 
-At 1080p and 30 Hz the standard Balanced sweep compares 4, 6 and 8 px blocks at both 3 and 2 bpc. The receiver verifies consecutive segments and the file SHA-256 before recommending a setting. For example, `3-30-15-4` selects 3 bpc, 30 fps, 15% redundancy and the 4 px grid. Use the same grid on both ends. **Balanced** still uses 8 px blocks. You can select 1 bpc manually.
+At 1080p and 30 Hz the Balanced sweep with 2 bpc selected compares 4, 6 and 8 px blocks at both 3 and 2 bpc. The receiver verifies consecutive segments and the file SHA-256 before recommending a setting. For example, `3-30-15-4` selects 3 bpc, 30 fps, 15% redundancy and the 4 px grid. Use the same grid on both ends. **Balanced** still uses 8 px blocks. You can select 1 bpc manually.
 
 Choose **4 bpc** on the Balanced sender to test 1, 2 and 4 px alongside fallbacks. Choose **5 bpc** to compare 5 and 4 bpc at 1 px. Update both PCs before running a dense sweep. The sender now repeats the fastest 1 px trials at the end with fresh data, for up to 11 trials at 60 Hz with Fountain or 15 with Reed-Solomon. The extra pairs test 14-bit RGB and aligned segments interleaved in groups of two. Both passes must verify. The receiver [replays one additional lost frame](docs/calibration.md#find-best-settings-tuning) at each observed position and increases redundancy if needed. It ranks the slower estimate of each pair using the fraction of frames received.
 

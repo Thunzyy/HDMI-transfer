@@ -50,7 +50,7 @@ def test_invalid_encoding_is_rejected_before_stopping_the_receiver(tmp_path, bpc
     assert app._receiver_worker is active
 
 
-@pytest.mark.parametrize("bpc,expected", [(1, 1), (5, 5), ("5", 5), (6, 2)])
+@pytest.mark.parametrize("bpc,expected", [(1, 1), (5, 5), ("5", 5), (6, 5)])
 def test_api_receive_start_passes_explicit_preflight_flag(monkeypatch, tmp_path, bpc, expected) -> None:
     app = server.create_app(output_dir=str(tmp_path), runtime=False)
     app._device_registry = _FakeRegistry({
@@ -109,7 +109,7 @@ def test_api_receive_defaults_and_explicit_recalibration(monkeypatch, tmp_path):
         "device": 4, "force_recalibration": True,
     })
     assert response.status_code == 200
-    assert captured["profile"] == replace(PROFILES["balanced"], bits_per_channel=2)
+    assert captured["profile"] == replace(PROFILES["hd1"], bits_per_channel=5)
     assert captured["mode"] == "fountain"
     assert captured["require_preflight"] is True
     assert captured["force_recalibration"] is True

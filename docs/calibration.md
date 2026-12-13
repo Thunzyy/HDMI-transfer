@@ -2,8 +2,9 @@
 
 The receiver learns the position and scale of the video grid before accepting a
 file. It checks three distinct calibration frames, including their known color
-pattern, then saves the sampling geometry. The recommended configuration is
-**Fountain, Balanced, 2 bits per color channel** in the web interface and CLI.
+pattern, then saves the sampling geometry. The web interface and CLI default to
+**Fountain, 1080p · 1 px, 5 bits per color channel** for native 1080p60.
+If the signal is scaled, try **Balanced** with **2 bpc** on both PCs.
 
 ## First transfer
 
@@ -91,8 +92,8 @@ frame and the reconstructed file.
 ## CLI
 
 ```bash
-hdmi-recv 0 --profile balanced --mode fountain --bpc 2
-hdmi-send payload.bin --profile balanced --mode fountain --bpc 2 --screen 1
+hdmi-recv 0 --profile hd1 --mode fountain --bpc 5
+hdmi-send payload.bin --profile hd1 --mode fountain --bpc 5 --screen 1
 ```
 
 The CLI sender also displays the pattern and waits for Enter the first time. An
@@ -149,8 +150,8 @@ calibration cannot confirm the chosen depth. **Allow fallback** permits
 a lower depth when the sender has receiver feedback.
 
 The sender measures the fullscreen display's refresh rate and caps the
-cadence at the preset limit. On a 1080p30 display, the standard Balanced
-sweep compares 4, 6 and 8 px blocks at both 3 and 2 bpc. At 50 Hz
+cadence at the preset limit. On a 1080p30 display, the Balanced
+sweep with 2 bpc selected compares 4, 6 and 8 px blocks at both 3 and 2 bpc. At 50 Hz
 and above the sweep includes selected half-rate trials to account for a
 slower capture card. Smaller or slower displays also get a 1 bpc pass.
 The Full HD sweep always sends the calibration pattern and binary markers

@@ -265,6 +265,8 @@ def test_settings_add_form_still_creates(browser, server):
     browser.get(f"{server}/settings")
     WebDriverWait(browser, 10).until(lambda d: js(d, "!!document.querySelector('#senderProfileList ul, #senderProfileList .profile-empty')"))
     browser.find_element(By.ID, "addSenderProfileBtn").click()
+    for field, expected in (("defaultProfile", "hd1"), ("defaultBpc", "5"), ("pfProfile", "hd1"), ("pfBpc", "5")):
+        assert browser.find_element(By.ID, field).get_attribute("value") == expected
     browser.find_element(By.ID, "pfName").send_keys("Created from Settings")
     browser.find_element(By.ID, "pfSave").click()
     WebDriverWait(browser, 10).until(lambda d: "Created from Settings" in js(d, "document.getElementById('senderProfileList').textContent"))
@@ -288,6 +290,42 @@ def test_speed_only_in_settings_and_receiver(browser, server, measured):
     hint = browser.find_element(By.ID, "senderProfileTuned")
     assert hint.get_attribute("textContent") == expected
     assert hint.get_property("hidden") is not measured
+
+
+def test_restore_recommended_settings_preserves_saved_pc(browser, server):
+    from selenium.webdriver.support.ui import Select
+
+    pc = new_pc(server)
+    browser.get(f"{server}/settings")
+    wait = WebDriverWait(browser, 10)
+    browser.execute_script("""
+        localStorage.setItem("hdmi_transfer_settings", JSON.stringify({
+          defaultProfile: "balanced", defaultBpc: 2, defaultMode: "sequential",
+          defaultPreviewQuality: 75, idlePreviewEnabled: false
+        }));
+    """)
+    browser.refresh()
+    browser.find_element(By.CSS_SELECTOR, ".defaults-group summary").click()
+    wait.until(lambda d: d.find_element(By.ID, "defaultDevice").is_enabled())
+    assert browser.find_element(By.ID, "defaultBpc").get_attribute("value") == "2"
+    browser.find_element(By.ID, "useRecommended").click()
+    browser.find_element(By.ID, "saveBtn").click()
+    browser.refresh()
+    for field, expected in (("defaultProfile", "hd1"), ("defaultBpc", "5"), ("defaultMode", "fountain"),
+                            ("defaultPreviewQuality", "75")):
+        assert browser.find_element(By.ID, field).get_attribute("value") == expected
+
+    path = f"/api/sender-profiles/{pc['id']}"
+    api(server, "POST", path + "/activate", {"id": pc["id"]})
+    browser.get(server + "/")
+    browser.execute_script("window.__status.active_profile_id = arguments[0]", pc["id"])
+    wait.until(lambda d: d.find_element(By.ID, "senderProfileSelect").get_attribute("value") == str(pc["id"]))
+    assert browser.find_element(By.ID, "bpcSelect").get_attribute("value") == "2"
+    Select(browser.find_element(By.ID, "senderProfileSelect")).select_by_value("")
+    wait.until(lambda d: d.find_element(By.ID, "bpcSelect").get_attribute("value") == "5")
+    assert browser.find_element(By.ID, "profileSelect").get_attribute("value") == "hd1"
+    assert api(server, "GET", path)[1]["bpc"] == 2
+    browser.execute_script("localStorage.removeItem('hdmi_transfer_settings')")
 
 
 def test_profile_keeps_manual_hdmi_resume_by_default(browser, server, tmp_path):

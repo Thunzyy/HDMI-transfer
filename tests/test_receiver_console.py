@@ -166,9 +166,12 @@ def test_action_stats_no_transfer(capsys):
 
 
 @patch("hdmi_transfer.interfaces.cli.receiver_console.inquirer")
-def test_action_settings(mock_inq, capsys):
+def test_action_settings(mock_inq, capsys, monkeypatch, tmp_path):
     """_action_settings prints current settings and handles Back to menu."""
+    from hdmi_transfer.core import settings
     from hdmi_transfer.interfaces.cli.receiver_console import _action_settings
+
+    monkeypatch.setattr(settings, "_SETTINGS_FILE", tmp_path / "settings.json")
 
     mock_select = MagicMock()
     mock_select.execute.return_value = "Back to menu"
@@ -177,7 +180,7 @@ def test_action_settings(mock_inq, capsys):
     _action_settings()
     output = capsys.readouterr().out
     assert "Receiver Settings" in output
-    assert "speed" in output or "balanced" in output
+    assert "hd1" in output and "5 bpc" in output
 
 
 # ------------------------------------------------------------------

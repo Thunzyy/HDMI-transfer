@@ -197,13 +197,14 @@
     5: Array.from({ length: 32 }, (_, i) => Math.round(i * 255 / 31)),
   };
 
+  const defaultGrid = PROFILES[DEFAULT_TRANSFER_PROFILE];
   const config = {
     protocol: DEFAULT_TRANSFER_MODE, bpc: DEFAULT_TRANSFER_BPC,
-    profileName: DEFAULT_TRANSFER_PROFILE, width: 1920, height: 1080, blockSize: 8,
+    profileName: DEFAULT_TRANSFER_PROFILE, width: defaultGrid.width, height: defaultGrid.height, blockSize: defaultGrid.blockSize,
     fountainRedundancy: 1.5,
     sequentialRedundancy: 1,
     fountainAutoStop: true,
-    targetFps: 60, fpsMode: "auto", manualFps: 60, detectedHz: null,
+    targetFps: defaultGrid.targetFps, fpsMode: "auto", manualFps: defaultGrid.targetFps, detectedHz: null,
     cols: 0, rows: 0, bitsPerFrame: 0, bytesPerFrame: 0, payloadSize: 0,
   };
   const runtimeOptions = {

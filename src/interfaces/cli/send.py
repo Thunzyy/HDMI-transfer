@@ -70,7 +70,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--bpc", type=int, choices=SUPPORTED_BITS_PER_CHANNEL, default=DEFAULT_BITS_PER_CHANNEL,
-        help="Bits per color channel (default: 2; must match the receiver)",
+        help=f"Bits per color channel (default: {DEFAULT_BITS_PER_CHANNEL}, must match the receiver)",
     )
     calibration = parser.add_mutually_exclusive_group()
     calibration.add_argument(
@@ -488,7 +488,7 @@ def run_send(
     mode:
         Encoding protocol -- ``"sequential"`` or ``"fountain"``.
     profile:
-        Resolution profile. ``None`` uses Balanced with 2 bits per channel.
+        Resolution profile. ``None`` uses the recommended transfer profile and encoding.
         An explicitly supplied profile retains its encoding settings.
     renderer_type:
         Display backend -- ``"pygame"`` or ``"cv2"``.

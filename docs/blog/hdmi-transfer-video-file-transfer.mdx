@@ -60,7 +60,7 @@ The computers do not need a shared network to carry the file. Prepare the standa
 
 HDMI Transfer does not display QR codes. It draws a grid of solid colored blocks in a browser canvas. Each block carries values in its red, green and blue channels.
 
-With the recommended **2 bits per channel**, each channel has four levels: `0`, `85`, `170` and `255`. Three channels give **6 bits per block**. An 8 × 8 pixel block repeats its color over a larger area instead of relying on one isolated pixel.
+With the fallback setting of **2 bits per channel**, each channel has four levels: `0`, `85`, `170` and `255`. Three channels give **6 bits per block**. An 8 × 8 pixel block repeats its color over a larger area instead of relying on one isolated pixel.
 
 At 1920 × 1080, that produces a grid of 240 × 135 blocks:
 
@@ -97,7 +97,7 @@ The decoder first resolves simple relationships and propagates the recovered chu
 
 This does not mean any arbitrary set of packets guarantees success. The receiver needs enough useful, valid information, and redundancy consumes bandwidth. It does mean the transfer can tolerate missing frames without depending on every original piece arriving in order.
 
-The project also provides a sequential mode for experiments and comparison. **Fountain + Balanced + 2 bpc** is the recommended starting configuration in the web interface.
+The project also provides a sequential mode for experiments and comparison. For native 1080p60, the web interface recommends **Fountain + 1 px + 5 bpc**.
 
 <a id="using-the-app"></a>
 

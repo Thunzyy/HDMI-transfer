@@ -60,7 +60,7 @@ Les deux ordinateurs n'ont pas besoin d'un réseau commun pour transporter le fi
 
 HDMI Transfer n'affiche pas de QR codes. Il dessine une grille de blocs colorés dans un canvas du navigateur. Chaque bloc transporte des valeurs dans ses canaux rouge, vert et bleu.
 
-Avec le réglage recommandé de **2 bits par canal**, chaque canal utilise quatre niveaux : `0`, `85`, `170` et `255`. Les trois canaux donnent **6 bits par bloc**. Un bloc de 8 × 8 pixels répète sa couleur sur une surface plus large au lieu de dépendre d'un pixel isolé.
+Avec le réglage de repli à **2 bits par canal**, chaque canal utilise quatre niveaux : `0`, `85`, `170` et `255`. Les trois canaux donnent **6 bits par bloc**. Un bloc de 8 × 8 pixels répète sa couleur sur une surface plus large au lieu de dépendre d'un pixel isolé.
 
 En 1920 × 1080, cela donne une grille de 240 × 135 blocs :
 
@@ -97,7 +97,7 @@ Le décodeur commence par résoudre les relations simples et propage les blocs r
 
 Cela ne garantit pas que n'importe quel ensemble de paquets suffise. Il faut recevoir assez d'informations utiles et valides, et la redondance consomme de la bande passante. En revanche, le transfert peut tolérer des images manquantes sans exiger que tous les morceaux originaux arrivent dans l'ordre.
 
-Un mode séquentiel reste disponible pour les expériences et les comparaisons. **Fountain + Balanced + 2 bpc** constitue le point de départ recommandé dans l'interface web.
+Un mode séquentiel reste disponible pour les expériences et les comparaisons. En 1080p60 natif, l’interface web recommande **Fountain + 1 px + 5 bpc**.
 
 <a id="utiliser-application"></a>
 

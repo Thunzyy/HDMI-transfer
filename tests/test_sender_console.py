@@ -44,14 +44,15 @@ def test_cli_entry_points_import_from_interfaces_layer():
     assert callable(receiver_console_main)
 
 
-def test_cli_encoding_is_opt_in_for_send_receive_and_benchmark():
+def test_cli_defaults_and_encoding_override_for_send_receive_and_benchmark():
     from hdmi_transfer.core.cli import benchmark
     from hdmi_transfer.interfaces.cli import receive, send
 
     for command, args in [(send, ["clip.bin"]), (receive, ["raw:0"]), (benchmark, [])]:
         parser = command._build_parser()
-        assert parser.parse_args(args).bpc == 2
-        assert parser.parse_args([*args, "--bpc", "5"]).bpc == 5
+        assert parser.parse_args(args).bpc == 5
+        assert parser.parse_args(args).profile == "hd1"
+        assert parser.parse_args([*args, "--bpc", "2"]).bpc == 2
         with pytest.raises(SystemExit) as exc:
             parser.parse_args([*args, "--bpc", "6"])
         assert exc.value.code == 2
@@ -142,7 +143,7 @@ def test_action_send_python(mock_inq, mock_monitors, mock_run_send):
         assert call_kwargs.kwargs["input_path"] == "/tmp/test.bin"
     else:
         assert call_kwargs[1]["input_path"] == "/tmp/test.bin"
-    assert call_kwargs.kwargs["profile"].bits_per_channel == 2
+    assert call_kwargs.kwargs["profile"].bits_per_channel == 5
 
 
 # ------------------------------------------------------------------
@@ -228,7 +229,7 @@ def test_main_dispatches_action(mock_menu):
         mock_detect.assert_called_once()
 
 
-@pytest.mark.parametrize("value, expected", [(5, 5), ("5", 5), (6, 2), (True, 2), (5.5, 2), (None, 2)])
+@pytest.mark.parametrize("value, expected", [(5, 5), ("5", 5), (2, 2), (6, 5), (True, 5), (5.5, 5), (None, 5)])
 def test_console_settings_use_supported_encodings_only(value, expected):
     from hdmi_transfer.interfaces.cli import saved_bpc
 

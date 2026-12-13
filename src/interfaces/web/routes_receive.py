@@ -74,7 +74,7 @@ def start_receiver_worker(
             raise ValueError("Choose only one calibration mode")
         settings = {**settings, "preflight": True, "mode": "fountain", "bpc": 1}
         # Always synchronize 1080p density trials on the robust 8 px grid.
-        if settings.get("profile") in ("hd1", "hd2", "hd4", "hd6"):
+        if settings.get("profile", DEFAULT_PROFILE_NAME) in ("hd1", "hd2", "hd4", "hd6"):
             settings["profile"] = "balanced"
     trial_id = settings.get("trial_transfer_id")
     if trial_id is not None and (

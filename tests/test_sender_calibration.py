@@ -145,8 +145,8 @@ def test_run_send_defaults_and_explicit_legacy_profile(monkeypatch, tmp_path):
     send.run_send(str(source), calibration=False)
     send.run_send(str(source), profile=replace(PROFILE, bits_per_channel=1), calibration=False)
     assert sent[0].mode == "fountain"
-    assert sent[0].profile.name == "balanced"
-    assert sent[0].profile.bits_per_channel == 2
+    assert sent[0].profile.name == "hd1"
+    assert sent[0].profile.bits_per_channel == 5
     assert sent[1].profile.bits_per_channel == 1
     assert renderer.frames == []
 
@@ -157,7 +157,7 @@ def test_cli_encoding_override_and_calibration_flags(monkeypatch):
     monkeypatch.setattr("sys.argv", ["hdmi-send", "file.bin", "--bpc", "3", "--recalibrate"])
     send.main()
     assert captured["mode"] == "fountain"
-    assert captured["profile"].name == "balanced"
+    assert captured["profile"].name == "hd1"
     assert captured["profile"].bits_per_channel == 3
     assert captured["recalibrate"] is True
     assert captured["calibration"] is True

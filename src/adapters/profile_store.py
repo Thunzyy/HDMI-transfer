@@ -18,7 +18,12 @@ from pathlib import Path
 
 from hdmi_transfer.adapters.transfer_presets import top_presets
 from hdmi_transfer.core.config import PROFILES
-from hdmi_transfer.domain.transfer_defaults import SUPPORTED_BITS_PER_CHANNEL
+from hdmi_transfer.domain.transfer_defaults import (
+    DEFAULT_BITS_PER_CHANNEL,
+    DEFAULT_MODE,
+    DEFAULT_PROFILE_NAME,
+    SUPPORTED_BITS_PER_CHANNEL,
+)
 
 log = logging.getLogger(__name__)
 
@@ -65,8 +70,8 @@ _EDITABLE = (
     "codec", "align_segments", "gpu", "rgb545", "interleave", "rs_rows", "redundancy_pct", "fps", "tuned_at", "tuned_kbps", "tuning_json",
 )
 _DEFAULTS = {"interleave": 1, "rs_rows": 0, "codec": "fountain", "align_segments": False, "gpu": False, "rgb545": False,
-             "device_name": None, "device_index": None, "profile": "balanced",
-             "mode": "fountain", "bpc": 2, "preview_quality": 45,
+             "device_name": None, "device_index": None, "profile": DEFAULT_PROFILE_NAME,
+             "mode": DEFAULT_MODE, "bpc": DEFAULT_BITS_PER_CHANNEL, "preview_quality": 45,
              "redundancy_pct": 50, "fps": None, "tuned_at": None, "tuned_kbps": None, "tuning_json": None}
 _MODES = ("fountain", "sequential", "auto")
 _PREVIEW_QUALITIES = (45, 60, 75, 90)

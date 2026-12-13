@@ -44,16 +44,17 @@ def test_invalid_values_rejected(store, field, value):
         store.create(profile(**{field: value}))
 
 
-def test_five_bpc_is_opt_in_and_survives_reopen(tmp_path):
+def test_new_pc_defaults_to_dense_rgb_and_preserves_manual_fallback(tmp_path):
     path = tmp_path / "profiles.sqlite3"
     store = ProfileStore(path)
     pc = store.create({"name": "PC"})
-    assert pc["bpc"] == 2
-    store.update(pc["id"], {"bpc": 5})
+    assert (pc["profile"], pc["bpc"]) == ("hd1", 5)
+    store.update(pc["id"], {"profile": "balanced", "bpc": 2})
     store.update(pc["id"], {"fps": 30})
     with pytest.raises(ProfileError):
         store.update(pc["id"], {"bpc": 6})
-    assert ProfileStore(path).get(pc["id"])["bpc"] == 5
+    saved = ProfileStore(path).get(pc["id"])
+    assert (saved["profile"], saved["bpc"]) == ("balanced", 2)
 
 
 def test_update_changes_updated_at_and_fields(store):

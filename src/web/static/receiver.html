@@ -305,17 +305,17 @@ a.tb-file:hover svg{color:var(--accent)}
         <div class="config-head">
           <label class="config-label" for="profileSelect">Profile</label>
           <span class="help-tip" tabindex="0">?
-            <span class="help-bubble">Signal geometry preset. Balanced is the safest default for mixed hardware. Use Speed only on a dedicated high-refresh HDMI path. Use Quality when you need 4K and can accept lower throughput.</span>
+            <span class="help-bubble">Use 1 px for native 1080p60. If the HDMI signal is scaled, try Balanced (8 px) or run Find best settings.</span>
           </span>
         </div>
         <select class="ui-field config-select" id="profileSelect">
-          <option value="speed">Speed (120/144/240 Hz HDMI)</option>
-          <option value="balanced" selected>Balanced</option>
+          <option value="speed">Speed · 120–240 Hz</option>
+          <option value="balanced">Balanced · 8 px (fallback)</option>
           <option value="hd6">1080p · 6 px</option>
           <option value="hd4">1080p · 4 px</option>
           <option value="hd2">1080p · 2 px</option>
-          <option value="hd1">1080p · 1 px</option>
-          <option value="quality">Quality (4K, cleaner)</option>
+          <option value="hd1" selected>1080p · 1 px (recommended)</option>
+          <option value="quality">Quality · 4K at 30 Hz</option>
         </select>
       </div>
       <div class="config-field">
@@ -333,17 +333,17 @@ a.tb-file:hover svg{color:var(--accent)}
       </div>
       <div class="config-field">
         <div class="config-head">
-          <label class="config-label" for="bpcSelect">Encoding</label>
+          <label class="config-label" for="bpcSelect">Encoding <span id="encodingBits">· 15 bits/block</span></label>
           <span class="help-tip" tabindex="0">?
-            <span class="help-bubble">Bits per color channel carried in each frame. 2 bpc is the best default. During preflight, the sender can automatically fall back if the HDMI path cannot hold it cleanly.</span>
+            <span class="help-bubble">At 1 px, 5 bpc carries 15 bits per pixel in RGB. If calibration fails, try 4 bpc, then 2 bpc with Balanced. Match both PCs.</span>
           </span>
         </div>
         <select class="ui-field config-select" id="bpcSelect">
           <option value="1">1 bpc · 3 bits/block</option>
-          <option value="2" selected>2 bpc · 6 bits/block</option>
+          <option value="2">2 bpc (fallback)</option>
           <option value="3">3 bpc · 9 bits/block</option>
           <option value="4">4 bpc · 12 bits/block</option>
-          <option value="5">5 bpc · 15 bits/block</option>
+          <option value="5" selected>5 bpc (recommended)</option>
         </select>
       </div>
       <div class="config-field">
@@ -368,9 +368,9 @@ a.tb-file:hover svg{color:var(--accent)}
       <div>
         <h1 class="page-title">Receive</h1>
         <div class="sub" id="deviceSubtitle">
-          <span class="ui-badge cfg-chip" id="cfgChipProfile">Balanced</span>
+          <span class="ui-badge cfg-chip" id="cfgChipProfile">1080p · 1 px</span>
           <span class="ui-badge cfg-chip" id="cfgChipMode">Fountain</span>
-          <span class="ui-badge cfg-chip" id="cfgChipBpc">2 bpc</span>
+          <span class="ui-badge cfg-chip" id="cfgChipBpc">5 bpc</span>
         </div>
         <div class="auto-status" id="autoReceiveStatus" role="status" aria-live="polite"></div>
       </div>
@@ -1702,6 +1702,7 @@ a.tb-file:hover svg{color:var(--accent)}
     const hint = document.getElementById("senderProfileTuned");
     const p = activeProfile();
     if (!hint) return;
+    bpcSelect.dataset.mixed = String(!!p?.rgb545);
     editSenderProfile.hidden = !p;
     if (p) editSenderProfile.href = "/settings/sender-pcs/" + p.id;
     const presets = p?.presets || [];
@@ -1836,7 +1837,15 @@ a.tb-file:hover svg{color:var(--accent)}
       if (!r.ok) throw new Error((await r.json()).error || "failed");
       activeProfileId = id;
       offlineTuneResult.textContent = "";
-      applyActiveProfile();
+      if (id == null) {
+        for (const field of [profileSelect, modeSelect, bpcSelect]) {
+          field.value = field.querySelector("option[selected]").value;
+        }
+        applySavedSettings();
+        [profileSelect, modeSelect, bpcSelect].forEach(el => el.dispatchEvent(new Event("change")));
+      } else {
+        applyActiveProfile();
+      }
       log("info", id == null ? "No sender PC selected." : "Sender PC: " + activeProfile().name + ".");
     } catch (e) {
       log("error", "Could not select the sender PC: " + e.message);
@@ -1988,6 +1997,9 @@ a.tb-file:hover svg{color:var(--accent)}
     cProf.textContent = profLbl[profile.value] || profile.value;
     cMode.textContent = modeLbl[mode.value] || mode.value;
     cBpc.textContent  = bpc.value + " bpc";
+    const mixed = profile.value === "hd1" && bpc.value === "5" && bpc.dataset.mixed === "true";
+    const bits = mixed ? 14 : 3 * Number(bpc.value);
+    document.getElementById("encodingBits").textContent = "· " + bits + (profile.value === "hd1" ? " bits/pixel" : " bits/block");
   }
   profile.addEventListener("change", sync);
   mode.addEventListener("change", sync);

@@ -63,12 +63,14 @@
 .not-found{padding:16px 18px;font-size:13px;color:var(--fg-light)}
 .not-found a{color:var(--accent);text-underline-offset:2px}
 
+@media (max-width: 920px) {
+  .form-grid{grid-template-columns:1fr 1fr}
+}
 @media (max-width: 760px) {
   #center{overflow:visible}
   .center-top{padding:16px}
   .page-scroll{overflow:visible}
   .page-body{padding:16px}
-  .form-grid{grid-template-columns:1fr 1fr}
   .field .ui-field{height:44px}
   .test-actions .ui-btn{flex:1 1 auto}
   .danger-row{flex-direction:column;align-items:stretch}
@@ -119,19 +121,19 @@
                   <label for="pcDevice">Capture device</label>
                   <select class="ui-field" id="pcDevice"></select>
                 </div>
-                <div class="field">
+                <div class="field wide">
                   <label for="pcProfile">Profile</label>
                   <select class="ui-field" id="pcProfile">
-                    <option value="speed">Speed</option>
-                    <option value="balanced">Balanced</option>
+                    <option value="speed">Speed · 120–240 Hz</option>
+                    <option value="balanced">Balanced · 8 px (fallback)</option>
                     <option value="hd6">1080p · 6 px</option>
                     <option value="hd4">1080p · 4 px</option>
                     <option value="hd2">1080p · 2 px</option>
-                    <option value="hd1">1080p · 1 px</option>
-                    <option value="quality">Quality</option>
+                    <option value="hd1" selected>1080p · 1 px (recommended)</option>
+                    <option value="quality">Quality · 4K at 30 Hz</option>
                   </select>
                 </div>
-                <div class="field">
+                <div class="field wide">
                   <label for="pcMode">Mode</label>
                   <select class="ui-field" id="pcMode">
                     <option value="fountain">Fountain</option>
@@ -139,17 +141,17 @@
                     <option value="sequential">Sequential</option>
                   </select>
                 </div>
-                <div class="field">
+                <div class="field wide">
                   <label for="pcBpc">Encoding</label>
                   <select class="ui-field" id="pcBpc">
                     <option value="1">1 bpc · 3 bits/block</option>
-                    <option value="2">2 bpc · 6 bits/block</option>
+                    <option value="2">2 bpc · 6 bits/block (fallback)</option>
                     <option value="3">3 bpc · 9 bits/block</option>
                     <option value="4">4 bpc · 12 bits/block</option>
-                    <option value="5">5 bpc · 15 bits/block</option>
+                    <option value="5" selected>5 bpc · 15 bits/block (recommended)</option>
                   </select>
                 </div>
-                <div class="field">
+                <div class="field wide">
                   <label for="pcFps">Frame rate (fps)</label>
                   <input class="ui-field" type="number" id="pcFps" min="1" max="360" step="1" placeholder="Automatic"/>
                 </div>

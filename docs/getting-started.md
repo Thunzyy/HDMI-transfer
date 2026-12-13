@@ -92,7 +92,7 @@ sender.html → HDMI output → HDMI input → USB output → Receive interface
 2. Connect the card and its USB cable. Use the driver and USB port required by the manufacturer.
 3. In the sender PC's display settings, identify the output connected to the card. Start at 1920 × 1080 and 60 Hz.
 4. Open `sender.html` locally, select a small test file and move the browser window to that output. The default mode is **2-PC offline sender**, with no receiver API.
-5. Select the card in **Receive**. Use **Fountain**, **Balanced** and **2 bpc** on both interfaces. Keep **Preview quality: Low** on the receiver.
+5. Select the card in **Receive**. For native 1080p60, use **Fountain**, **1080p · 1 px** and **5 bpc** on both interfaces. Keep **Preview quality: Low** on the receiver.
 6. Click **Start** on the receiver, then **Start transmission** on the sender. Allow full-screen mode if prompted. Nothing should cover the signal shown to the capture card. For the first offline transfer, wait for **Calibration saved** on the receiver, then press **Enter on the sending computer**. The saved setup is rechecked briefly on later transfers. See [calibration and saved setups](calibration.md) to force recalibration or use automatic confirmation in local test mode.
 7. Wait for **Download**, save the file and stop transmission. Compare SHA-256 hashes of the original and downloaded files to validate the hardware path.
 
@@ -209,13 +209,13 @@ uv sync --locked --extra all
 On the receiver:
 
 ```bash
-uv run --no-sync hdmi-recv 0 --mode fountain --profile balanced --output received_files
+uv run --no-sync hdmi-recv 0 --mode fountain --profile hd1 --bpc 5 --output received_files
 ```
 
 On the sender:
 
 ```bash
-uv run --no-sync hdmi-send myfile.zip --mode fountain --profile balanced --screen 1
+uv run --no-sync hdmi-send myfile.zip --mode fountain --profile hd1 --bpc 5 --screen 1
 ```
 
 `0` and `1` are example device and monitor indices; adjust them to your setup. The receiver also accepts `name:Elgato`, `raw:1` or a local video path. Run each command with `--help` for all options.

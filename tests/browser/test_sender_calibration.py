@@ -111,7 +111,7 @@ def test_offline_first_confirmation_saved_recheck_and_forced_calibration(browser
     # Decode actual canvas pixels, proving the generated JS agrees with Python.
     png = browser.execute_script("return document.getElementById('canvas').toDataURL().split(',')[1]")
     frame = cv2.imdecode(np.frombuffer(base64.b64decode(png), dtype=np.uint8), cv2.IMREAD_COLOR)
-    profile = replace(PROFILES["balanced"], bits_per_channel=2)
+    profile = replace(PROFILES["hd1"], bits_per_channel=5)
     decoded = get_protocol("sequential", profile=profile).decode_frame(
         sample_frame(frame, profile.rows, profile.cols, profile.block_size))
     assert is_preflight_start_result(decoded)
@@ -145,7 +145,7 @@ def test_offline_first_confirmation_saved_recheck_and_forced_calibration(browser
     wait.until(lambda d: label(d) == "Receiver ready? Press Enter")
     assert " f=0 " in browser.title
     browser.find_element(By.TAG_NAME, "body").send_keys(Keys.ENTER)
-    wait.until(lambda d: label(d) == "Calibrated (2 bpc)")
+    wait.until(lambda d: label(d) == "Calibrated (5 bpc)")
     assert browser.execute_script("return localStorage.getItem('hdmi_transfer_calibration_v1')")
     browser.find_element(By.ID, "startBtn").click()
     wait.until(lambda d: label(d) == "Transmitting")
@@ -739,6 +739,14 @@ def test_offline_tune_1080p30_canvas_to_receiver_without_network(browser):
     injected = open_offline_sweep(browser)
     try:
         browser.refresh()
+        # Exercise the compatibility sweep explicitly, independent of the startup grid.
+        browser.execute_script("""
+          for (const [id, value] of [["profileSelect", "balanced"], ["bpcSelect", "2"]]) {
+            const field = document.getElementById(id);
+            field.value = value;
+            field.dispatchEvent(new Event("change"));
+          }
+        """)
         warmup()
         sweep = OfflineTuning()
         profile = PROFILES["balanced"]

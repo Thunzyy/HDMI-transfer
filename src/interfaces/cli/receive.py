@@ -78,7 +78,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Resolution profile: speed (1080p@240fps), balanced, hd6, hd4, hd2, hd1 (1080p@60fps), quality (4K@30fps)",
     )
     parser.add_argument("--bpc", type=int, choices=SUPPORTED_BITS_PER_CHANNEL, default=DEFAULT_BITS_PER_CHANNEL,
-                        help="Bits per colour channel (default: 2)")
+                        help=f"Bits per colour channel (default: {DEFAULT_BITS_PER_CHANNEL})")
     parser.add_argument("--recalibrate", action="store_true",
                         help="Ignore the saved calibration and learn the capture path again")
     parser.add_argument("--no-calibration", action="store_true",
@@ -536,7 +536,7 @@ def run_receive(
     mode:
         Decoding protocol: ``"auto"``, ``"sequential"``, or ``"fountain"``.
     profile:
-        Resolution profile.  Defaults to Balanced / 2 bpc if ``None``.
+        Resolution profile.  Uses the recommended transfer profile and encoding if ``None``.
     output:
         Directory to save received files.
     threaded:

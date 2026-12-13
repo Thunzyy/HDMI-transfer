@@ -43,9 +43,17 @@ def test_encoding_menus_offer_all_supported_values() -> None:
         form = SelectedOptions((src / path).read_text(encoding="utf-8"))
         for name in names:
             assert form.options[name] == expected, (path, name)
+            assert form.selected[name] == "5", (path, name)
+        for name in ("defaultProfile", "pfProfile", "pcProfile", "profileSelect"):
+            if name in form.options:
+                assert form.selected[name] == "hd1", (path, name)
+        text = (src / path).read_text(encoding="utf-8")
+        assert "very clean HDMI only" not in text
+        assert "2 bpc is the best default" not in text
+        assert text.count("(recommended)") >= 2 * len(names)
 
 
-def test_receiver_html_defaults_to_fountain_bpc2_balanced() -> None:
+def test_receiver_html_defaults_to_fountain_bpc5_hd1() -> None:
     receiver_html = (
         Path(__file__).resolve().parents[1]
         / "src"
@@ -56,9 +64,9 @@ def test_receiver_html_defaults_to_fountain_bpc2_balanced() -> None:
     text = receiver_html.read_text(encoding="utf-8")
 
     defaults = SelectedOptions(text).selected
-    assert defaults["profileSelect"] == "balanced"
+    assert defaults["profileSelect"] == "hd1"
     assert defaults["modeSelect"] == "fountain"
-    assert defaults["bpcSelect"] == "2"
+    assert defaults["bpcSelect"] == "5"
     assert defaults["previewQualitySelect"] == "45"
     assert '<span class="help-tip" tabindex="0">?' in text
 
@@ -74,9 +82,9 @@ def test_settings_html_exposes_default_bpc_and_fountain_defaults() -> None:
     text = settings_html.read_text(encoding="utf-8")
 
     defaults = SelectedOptions(text).selected
-    assert defaults["defaultProfile"] == "balanced"
+    assert defaults["defaultProfile"] == "hd1"
     assert defaults["defaultMode"] == "fountain"
-    assert defaults["defaultBpc"] == "2"
+    assert defaults["defaultBpc"] == "5"
     assert "const defaultBpc = document.getElementById(\"defaultBpc\");" in text
     assert "defaultBpc: Number(defaultBpc.value)," in text
     assert '<span class="help-tip" tabindex="0">?' in text
