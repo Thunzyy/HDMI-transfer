@@ -136,9 +136,11 @@ phase explicitly. Video-file reception keeps its existing playback path.
 
 ### Two PCs on separate networks
 
-1. Open **Receive** on the receiving PC. Choose the capture card and a preset
-   such as **Balanced**. Select a Sender PC if you want to save the result to
-   its profile. Click **Find best settings**.
+1. On the receiving PC, open **Settings → Sender PCs**, choose the sending
+   computer and check its capture card. Under **Find best settings**, click
+   **Start on receiver**. Stay on this page to see progress and the winning
+   code. Without a saved PC, choose a card and preset in **Receive** and
+   click **Find best settings** there.
 2. On the other PC, open the current **sender.html** on the HDMI display.
    Use the same preset. If using the served **Send** page, select **No sender PC**
    for this one-way measurement. No file selection is needed.
@@ -148,8 +150,9 @@ phase explicitly. Video-file reception keeps its existing playback path.
    tied to the current settings. Click **Find best settings** on the sender.
    Leave the fullscreen image
    unobstructed for **30–60 seconds**. To cancel, press Escape on the sender
-   and click **Stop** on the receiver.
-4. Type the code displayed in **Receive** into the sender and click **Apply**.
+   and click **Stop measurement** in Settings or **Stop** in Receive.
+4. Type the code shown on the receiving PC into **Receiver code** on the
+   sender and click **Apply**.
    For example, `3-30-15-4` sets Fountain, 3 bpc, 30 fps, 15% redundancy and
    4 px blocks. A three-part code such as `2-30-20` keeps the standard
    8 px grid on Full HD. The receiver applies the winning grid and encoding. If no pass qualifies,
@@ -357,6 +360,11 @@ Fountain and 320 with Reed-Solomon. This comparison fixes the arrival
 pattern. A live run can receive a different set of frames.
 
 ### Connected diagnostics
+
+On the sending PC, open its profile in the receiver's web interface and click
+**Open on sender**. This opens **Send** with that PC selected. Click
+**Find best settings** there to start both sides over the network. Leave
+**Start on receiver** for the separate-network procedure above.
 
 When the sender opens **Send** from the receiver and selects a **Sender PC**,
 **Find best settings** can use HTTP feedback. It uses the same display filter,

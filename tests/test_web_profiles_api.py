@@ -124,6 +124,17 @@ def test_settings_calibration_cannot_replace_or_stop_unrelated_work(client):
     assert worker.paused_when_stopped is False
 
 
+def test_settings_measurement_stop_requires_same_pc_and_mode(client):
+    app = client.application
+    worker = app._receiver_worker = AliveWorker(app)
+    worker.get_runtime_state = lambda: {"offline_tune": True, "sender_profile_id": 2}
+    for stop in ({"calibration_profile_id": 2}, {"tuning_profile_id": 1}):
+        assert client.post("/api/receive/stop", json=stop).status_code == 409
+    assert worker.paused_when_stopped is None
+    assert client.post("/api/receive/stop", json={"tuning_profile_id": 2}).status_code == 200
+    assert worker.paused_when_stopped is False
+
+
 def test_stop_pauses_auto_receive_before_stopping(client):
     app = client.application
     app._profile_store.set_auto_receive(True)

@@ -614,11 +614,17 @@ def test_offline_tune_capture_falls_back_after_unreadable_pass(
     history = _RecordingHistory()
     app._history_store = history
     history.is_completed_transfer = lambda _: False
-    response = client.post("/api/receive/start", json={
-        "profile_id": pc["id"], "device": 4, "profile": "balanced", "offline_tune": True,
-    })
+    # Settings supplies the sender PC id alone, Receive also passes the selected device.
+    settings = {"profile_id": pc["id"], "offline_tune": True}
+    if grid == "hd1":
+        settings.update(only_if_idle=True, force_recalibration=True, preflight=True)
+    else:
+        settings.update(device=4, profile="balanced")
+    response = client.post("/api/receive/start", json=settings)
     assert response.status_code == 200
+    assert response.get_json()["offline_tune"] is True
     worker = app._receiver_worker
+    assert worker.get_runtime_state()["sender_profile_id"] == pc["id"]
     control = SegmentedProtocol(PROFILE)
     data_profile = replace(PROFILES[grid], bits_per_channel=bpc)
     proto = SegmentedProtocol(data_profile)

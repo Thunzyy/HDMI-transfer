@@ -312,7 +312,7 @@ def register_receive_routes(app: Flask) -> None:
         with app._receiver_control_lock:
             worker = app._receiver_worker
             if data.get("only_if_idle") and worker is not None and worker.is_alive():
-                return jsonify({"error": "Receiver busy. Stop reception before calibrating."}), 409
+                return jsonify({"error": "Receiver busy. Stop reception before starting a new test."}), 409
             try:
                 start_receiver_worker(
                     app, settings,
@@ -343,13 +343,15 @@ def register_receive_routes(app: Flask) -> None:
     def api_receive_stop():
         # A late Stop from Settings must never cancel a transfer or another PC.
         data = request.get_json(silent=True) or {}
-        if "calibration_profile_id" in data:
+        if "calibration_profile_id" in data or "tuning_profile_id" in data:
+            tuning = "tuning_profile_id" in data
+            mode = "offline_tune" if tuning else "calibrate_only"
+            profile_id = data["tuning_profile_id" if tuning else "calibration_profile_id"]
             with app._receiver_control_lock:
                 worker = app._receiver_worker
                 state = worker.get_runtime_state() if worker and worker.is_alive() else {}
-                if (not state.get("calibrate_only")
-                        or state.get("sender_profile_id") != data["calibration_profile_id"]):
-                    return jsonify({"error": "Calibration is no longer running for this PC."}), 409
+                if type(profile_id) is not int or not state.get(mode) or state.get("sender_profile_id") != profile_id:
+                    return jsonify({"error": "This test is no longer running for this PC."}), 409
                 worker.stop(reason="user")
             return jsonify({"status": "stopped"})
         # Pause first, outside the control lock: auto receive must not re-arm in between.

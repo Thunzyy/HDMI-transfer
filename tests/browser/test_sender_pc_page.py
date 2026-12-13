@@ -199,6 +199,61 @@ def test_settings_calibrates_this_profile_and_handles_stop_and_completion(browse
     assert button.is_enabled() and button.text == "Calibrate"
 
 
+def test_settings_distinguishes_offline_receiver_from_network_sender(browser, server):
+    pc = new_pc(server)
+    wait = open_page(browser, server, pc["id"])
+    wait.until(loaded)
+    start = browser.find_element(By.ID, "tuneReceiver")
+    sender = browser.find_element(By.ID, "tuneLink")
+    assert start.text == "Start on receiver" and sender.text == "Open on sender"
+    assert sender.get_attribute("href") == f"{server}/sender?pc={pc['id']}&tune=1"
+    browser.execute_script("""
+        const real = window.fetch;
+        window.calls = [];
+        window.fetch = (url, opts) => {
+          if (!['/api/receive/start', '/api/receive/stop'].includes(url)) return real(url, opts);
+          const body = JSON.parse(opts.body);
+          window.calls.push(body);
+          const active = url.endsWith('start');
+          window.__status = {active, sender_profile_id:arguments[0], offline_tune:true,
+                             state:active ? 'waiting' : 'stopped'};
+          return Promise.resolve(new Response(JSON.stringify({offline_tune:active})));
+        };
+    """, pc["id"])
+    wait.until(lambda _: start.is_enabled())
+    start.click()
+    wait.until(lambda _: start.text == "Stop measurement")
+    assert js(browser, "calls[0]") == {
+        "profile_id": pc["id"], "only_if_idle": True, "offline_tune": True,
+        "force_recalibration": True, "preflight": True,
+    }
+    assert browser.current_url == f"{server}/settings/sender-pcs/{pc['id']}"
+    assert "sender.html" in browser.find_element(By.ID, "tuneHint").text
+    assert sender.get_attribute("aria-disabled") == "true"
+    assert not browser.find_element(By.ID, "pcCalibrate").is_enabled()
+    start.click()
+    wait.until(lambda _: start.text == "Start on receiver" and start.is_enabled())
+    assert js(browser, "calls[1]") == {"tuning_profile_id": pc["id"]}
+    start.click()
+    wait.until(lambda _: start.text == "Stop measurement")
+    browser.execute_script("Object.assign(__status,{state:'tuning',message:'Measuring 2/11'})")
+    live = browser.find_element(By.ID, "liveStatus")
+    wait.until(lambda _: "Measuring 2/11" in live.text)
+    row = {"profile": "hd1", "codec": "zones", "bpc": 5, "fps": 60, "redundancy_pct": 40,
+           "kbps": 2048, "aligned": True, "interleave": 2, "ok": True}
+    api(server, "PUT", f"/api/sender-profiles/{pc['id']}",
+        {"tuned_at": 1765000000, "tuned_kbps": 2048, "tuning_json": [row]})
+    browser.execute_script("Object.assign(__status,{active:false,state:'tuned',best:arguments[0],profile_saved:true})", row)
+    wait.until(lambda _: "Sender code 5-60-40-1-zai2" in live.text)
+    wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "#tuneTable .trial-code").text == "5-60-40-1-zai2")
+    assert sender.get_attribute("aria-disabled") == "false"
+    assert start.is_enabled()
+    sender.click()
+    wait.until(lambda d: d.current_url == f"{server}/sender?pc={pc['id']}&tune=1")
+    frame = browser.find_element(By.ID, "sender-frame")
+    assert frame.get_attribute("src") == f"{server}/sender/app?pc={pc['id']}&tune=1"
+
+
 def test_untuned_pc_has_no_table(browser, server):
     pc = new_pc(server)
     wait = open_page(browser, server, pc["id"])

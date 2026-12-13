@@ -64,8 +64,11 @@
 }
 #bestBody{container-type:inline-size}
 
-.test-actions{display:flex;flex-wrap:wrap;gap:8px}
+.test-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.test-actions a[aria-disabled=true]{opacity:.45;pointer-events:none}
+#trialLink{margin-left:auto}
 .test-hint{font-size:12.5px;color:var(--fg-lighter);margin-top:10px}
+.test-hint[data-tone=error]{color:var(--red)}
 .live{display:flex;align-items:center;gap:8px;margin-top:14px;padding-top:14px;border-top:1px solid var(--border-muted);font-size:13px;color:var(--fg-light);min-width:0}
 .live::before{content:"";width:7px;height:7px;border-radius:50%;flex:none;background:var(--fg-muted)}
 .live[data-tone="active"]::before{background:var(--accent);box-shadow:0 0 0 3px var(--accent-dim)}
@@ -229,13 +232,14 @@
           </section>
 
           <section class="setting-group" aria-labelledby="testTitle">
-            <h2 class="setting-group-title" id="testTitle"><svg class="group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2"/><path d="M6.453 15h11.094"/><path d="M8.5 2h7"/></svg>Test</h2>
+            <h2 class="setting-group-title" id="testTitle"><svg class="group-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2"/><path d="M6.453 15h11.094"/><path d="M8.5 2h7"/></svg>Find best settings</h2>
             <div class="card-body">
               <div class="test-actions">
-                <a class="ui-btn" id="tuneLink" href="#">Find best settings</a>
+                <button class="ui-btn ui-btn-primary" id="tuneReceiver" type="button" disabled>Start on receiver</button>
+                <a class="ui-btn" id="tuneLink" href="#">Open on sender</a>
                 <a class="ui-btn ui-btn-outline" id="trialLink" href="#">Send a test file</a>
               </div>
-              <p class="test-hint">Open these on the sender PC, with its screen on the HDMI output.</p>
+              <p class="test-hint" id="tuneHint" role="status">With sender.html, start on the receiver first. Use Open on sender only on a PC connected to this receiver over the network.</p>
               <p class="live" id="liveStatus" role="status" aria-live="polite">Receiver idle</p>
             </div>
           </section>
@@ -272,6 +276,9 @@
   let receiver = null;
   let pending = false;
   let calibrationRequested = false;
+  let tuningRequested = false;
+  const defaultTuneHint = $("tuneHint").textContent;
+  const tuneInstructions = "On the other PC, open sender.html and click Find best settings.";
   let revision = 0;
   let savedForm = "";
 
@@ -309,14 +316,30 @@
     return rx?.active && rx.calibrate_only && Number(rx.sender_profile_id) === id;
   }
 
+  function ownTuning(rx) {
+    return rx?.active && rx.offline_tune && Number(rx.sender_profile_id) === id;
+  }
+
+  function showTuneHint(text, tone = "") {
+    $("tuneHint").textContent = text;
+    $("tuneHint").dataset.tone = tone;
+  }
+
   function updateActions() {
-    const locked = pending || !!receiver?.active || calibrationRequested;
+    const locked = pending || !!receiver?.active || calibrationRequested || tuningRequested;
     const preset = pc.presets?.[$("pcPreset").value];
     $("applyPreset").disabled = locked || !preset || isCurrent(preset);
     for (const button of $("tuneTable").querySelectorAll("button")) button.disabled = locked;
     $("pcCalibrate").textContent = ownCalibration(receiver) ? "Stop calibration" : "Calibrate";
     $("pcCalibrate").disabled = pending || !receiver || (locked && !ownCalibration(receiver));
-    $("pcSave").disabled = pending || calibrationRequested || ownCalibration(receiver);
+    $("tuneReceiver").textContent = ownTuning(receiver) ? "Stop measurement" : "Start on receiver";
+    $("tuneReceiver").disabled = pending || !receiver || (locked && !ownTuning(receiver));
+    const testing = calibrationRequested || tuningRequested || ownCalibration(receiver) || ownTuning(receiver);
+    for (const link of [$("tuneLink"), $("trialLink")]) {
+      link.setAttribute("aria-disabled", String(testing || pending));
+      link.tabIndex = testing || pending ? -1 : 0;
+    }
+    $("pcSave").disabled = pending || testing;
     $("deleteBtn").disabled = $("pcSave").disabled;
     $("pcPreset").disabled = locked;
   }
@@ -385,7 +408,7 @@
   });
 
   async function applySettings(preset) {
-    if (!preset || pending || receiver?.active || calibrationRequested) return;
+    if (!preset || pending || receiver?.active || calibrationRequested || tuningRequested) return;
     pending = true;
     revision++;
     updateActions();
@@ -515,6 +538,18 @@
       return rx.active ? ["Receiver busy with another sender PC", ""] : ["Receiver idle", ""];
     }
     if (ownCalibration(rx)) return ["Calibrating " + pc.name, "active"];
+    if (rx.offline_tune) {
+      if (rx.state === "tuned") {
+        if (!rx.best) return [rx.message || "No settings confirmed. Try again.", "error"];
+        const code = receiverCode(rx.best);
+        const result = "Sender code " + code + " · " + fmtRate(rx.best.kbps);
+        return rx.profile_saved === false ? [result + " · Could not save to this PC", "error"] : [result, "ok"];
+      }
+      if (!rx.active || rx.state === "error") return [rx.message || "Measurement stopped", "error"];
+      if (rx.state === "tuning") return [rx.message || "Measuring…", "active"];
+      if (rx.calibration_state === "incomplete") return ["Keep the entire pattern visible on the sender.", "error"];
+      return ["Waiting for the HDMI pattern from " + pc.name, "active"];
+    }
     const run = rx.trial ? "Testing" : "Receiving";
     if (rx.state === "complete") {
       const label = rx.trial ? "Last test" : "Last transfer";
@@ -560,33 +595,49 @@
     }
   }
 
-  $("pcCalibrate").addEventListener("click", async () => {
+  for (const link of [$("tuneLink"), $("trialLink")]) {
+    link.addEventListener("click", event => {
+      if (link.getAttribute("aria-disabled") === "true") event.preventDefault();
+    });
+  }
+  $("pcCalibrate").addEventListener("click", () => controlReceiver(false));
+  $("tuneReceiver").addEventListener("click", () => controlReceiver(true));
+
+  async function controlReceiver(tuning) {
     if (pending) return;
-    const stop = ownCalibration(receiver);
+    const stop = tuning ? ownTuning(receiver) : ownCalibration(receiver);
+    const feedback = tuning ? showTuneHint : showAction;
     if (!stop && JSON.stringify(formValues()) !== savedForm) {
-      showAction("Apply your selection or save changes before calibrating.", "error");
+      feedback("Apply your selection or save changes before starting.", "error");
       return;
     }
     pending = true;
     revision++;
     updateActions();
-    showAction(stop ? "Stopping calibration…" : "Opening capture device…");
+    feedback(stop ? "Stopping…" : "Opening capture device…");
     try {
-      const body = stop ? {calibration_profile_id: id} : {
-        profile_id: id, preflight: true, calibrate_only: true, force_recalibration: true, only_if_idle: true,
+      const body = stop ? {[tuning ? "tuning_profile_id" : "calibration_profile_id"]: id} : {
+        profile_id: id, preflight: true, force_recalibration: true, only_if_idle: true,
+        [tuning ? "offline_tune" : "calibrate_only"]: true,
       };
-      await request(stop ? "/api/receive/stop" : "/api/receive/start",
+      const result = await request(stop ? "/api/receive/stop" : "/api/receive/start",
         {method: "POST", body: JSON.stringify(body)});
-      calibrationRequested = !stop;
       receiver = null;
-      showAction(stop ? "Calibration stopped." : "Click Calibrate on the sender. Waiting for the pattern…");
+      if (tuning) {
+        if (!stop && !result.offline_tune) throw new Error("Restart the updated receiver and reload this page.");
+        tuningRequested = !stop;
+        showTuneHint(stop ? defaultTuneHint : tuneInstructions);
+      } else {
+        calibrationRequested = !stop;
+        showAction(stop ? "Calibration stopped." : "Click Calibrate on the sender. Waiting for the pattern…");
+      }
     } catch (error) {
-      showAction(error.message, "error");
+      feedback(error.message, "error");
     } finally {
       pending = false;
       updateActions();
     }
-  });
+  }
 
   async function poll() {
     if (!document.hidden && pc) {
@@ -596,6 +647,15 @@
         if (!pending && at === revision) {
           receiver = rx;
           followCalibration(rx);
+          if (ownTuning(rx)) {
+            tuningRequested = true;
+            showTuneHint(rx.state === "tuning" ? "Keep the sender in full screen until the measurement finishes." : tuneInstructions);
+          } else if (tuningRequested) {
+            tuningRequested = false;
+            showTuneHint(rx.offline_tune && Number(rx.sender_profile_id) === id && rx.best
+              ? "Enter the sender code under Receiver code in sender.html, then click Apply."
+              : defaultTuneHint);
+          }
           const [text, tone] = describe(rx);
           const live = $("liveStatus");
           live.textContent = text;
@@ -605,6 +665,7 @@
       } catch {
         receiver = null;
         if (calibrationRequested) showAction("Receiver unavailable. Reconnecting…", "error");
+        if (tuningRequested) showTuneHint("Receiver unavailable. Reconnecting…", "error");
         updateActions();
       }
       // The sender saves a new measurement after the receiver is done, so
