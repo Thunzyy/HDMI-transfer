@@ -383,10 +383,11 @@ class ReceiveSession:
                         "percent": percent,
                         "progress_percent": progress_percent,
                         "bytes_received": self._seq_bytes_received,
+                        "duration_s": round(duration, 2),
                         "speed_kbps": round(
                             self._seq_bytes_received / duration / 1024,
                             1,
-                        ) if duration > 2 else 0,
+                        ) if duration >= 0.1 else 0,
                         "eta_seconds": eta_seconds,
                         "decoded_indices": sorted(self._seq_received.keys()),
                         "start_seen": self._seq_saw_start,
@@ -574,7 +575,7 @@ class ReceiveSession:
         decoded = len(decoded_indices)
         useful_bytes = self._fountain_useful_bytes(decoded_indices)
         duration = self._elapsed()
-        speed = (useful_bytes or 0) / duration if duration > 2 else 0
+        speed = (useful_bytes or 0) / duration if duration >= 0.1 else 0
         captured_speed = self._fountain_bytes_received / duration if duration > 2 else 0
         unique_speed = (
             self._fountain_unique_bytes_received / duration if duration > 2 else 0
@@ -613,6 +614,7 @@ class ReceiveSession:
                     - self._fountain_unique_droplets_received
                 ),
                 "useful_bytes_decoded": useful_bytes,
+                "duration_s": round(duration, 2),
                 "speed_kbps": round(speed / 1024, 1) if speed > 0 else 0,
                 "captured_speed_kbps": round(captured_speed / 1024, 1),
                 "unique_speed_kbps": round(unique_speed / 1024, 1),

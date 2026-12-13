@@ -59,6 +59,7 @@ def test_receive_session_emits_progress_and_complete_for_sequential_transfer():
     complete = next(event for event in events if event.kind == "complete")
 
     assert progress
+    assert 0 <= progress[0].data["duration_s"] <= complete.data["duration_s"]
     assert complete.data["protocol"] == "sequential"
     assert complete.data["filename"] == "payload.bin"
     assert complete.data["file_content"] == file_data
@@ -223,6 +224,7 @@ def test_fountain_useful_rate_excludes_metadata_padding_and_repeated_capture(mon
     assert progress["useful_bytes_decoded"] == useful_first
     assert progress["unique_bytes_received"] == size
     assert progress["captured_bytes"] == size * 2
+    assert progress["duration_s"] == 3.0
     assert progress["speed_kbps"] == round(useful_first / 3 / 1024, 1)
     assert progress["captured_speed_kbps"] > progress["speed_kbps"]
     assert progress["eta_seconds"] == -1

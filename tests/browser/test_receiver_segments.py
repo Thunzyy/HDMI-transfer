@@ -132,8 +132,10 @@ def test_progress_updates_line_hint_and_grid(browser, server):
     _open(browser, server + "/", {"GET /api/receive/transfers": {"body": []}})
     _wait_stream(browser)
     _emit(browser, "status", {"state": "receiving", "message": "Receiving", **SUMMARY})
+    assert _text(browser, "metricSha") == "2 / 6 verified"
     _emit(browser, "progress", {
         **SUMMARY, "segments_done": 3, "next_missing_segment": 3,
+        "duration_s": 12, "speed_kbps": 65536,
         "decoded_indices": [0, 1, 2], "total_chunks": 6, "current_segment": 3,
         "current_segment_percent": 41.5, "percent": 50.0, "skipped_frames": 0,
     })
@@ -141,6 +143,11 @@ def test_progress_updates_line_hint_and_grid(browser, server):
     assert _text(browser, "resumeHint") == "If the transfer stops: resume at segment 4"
     decoded = browser.execute_script("return document.querySelectorAll('#fountainGrid .fblock.decoded').length")
     assert decoded == 3
+    assert _text(browser, "metricSha") == "3 / 6 verified"
+    assert _text(browser, "metricSpeed") == _text(browser, "speedBadge") == "64.00 MB/s"
+    WebDriverWait(browser, 3).until(lambda b: _text(b, "metricDuration") == "13 s")
+    _emit(browser, "stopped", {})
+    assert _text(browser, "metricSha") == "Incomplete"
 
 
 def test_all_segments_done_hides_resume_hint(browser, server):
@@ -153,6 +160,7 @@ def test_all_segments_done_hides_resume_hint(browser, server):
     })
     assert _text(browser, "resumeHint") == ""
     assert _text(browser, "segmentProgress") == "Segment 6 / 6 · 6 done"
+    assert _text(browser, "metricSha") == "Verifying…"
 
 
 def test_already_received_message(browser, server):
@@ -178,7 +186,52 @@ def test_complete_folder_has_no_download_link(browser, server):
     assert _text(browser, "tbLabel").startswith("Complete")
     assert _text(browser, "resumeHint") == ""
     assert _text(browser, "metricSha") == "OK"
+    assert not browser.find_element(By.ID, "downloadBtn").is_displayed()
+    assert browser.find_element(By.ID, "revealBtn").is_displayed()
+
+
+@pytest.mark.parametrize("protocol", ["fountain", "sequential"])
+def test_live_metrics_and_final_checksum(browser, server, protocol):
+    _open(browser, server + "/", {"GET /api/receive/transfers": {"body": []}})
+    _wait_stream(browser)
+    _emit(browser, "progress", {
+        "protocol": protocol, "chunks_decoded": 3, "total_chunks": 4,
+        "duration_s": 65, "speed_kbps": 768, "frames_captured": 15,
+    })
+    assert _text(browser, "metricDuration") == "1 min 05 s"
+    assert _text(browser, "metricSpeed") == "768.0 KB/s"
+    assert _text(browser, "metricSha") == "Pending"
+    _emit(browser, "complete", {
+        "protocol": protocol, "filename": "file.bin", "size": 1234, "trial": True,
+        "sha256_available": True, "sha256_ok": False, "duration_s": 70, "speed_mbps": 1,
+    })
+    assert _text(browser, "metricSha") == "MISMATCH"
+    assert _text(browser, "metricDuration") == "1 min 10 s"
     assert not browser.find_element(By.ID, "downloadArea").is_displayed()
+
+
+def test_reveal_saved_file_beside_download(browser, server):
+    url = "/api/receive/file/report%20%231.pdf/reveal"
+    _open(browser, server + "/", {
+        "GET /api/receive/transfers": {"body": []},
+        "POST " + url: {"status": 409, "body": {"error": "Folder unavailable"}},
+    })
+    _wait_stream(browser)
+    _emit(browser, "complete", {
+        "segmented": True, "filename": "report #1.pdf", "size": 1234,
+        "download_url": "/api/receive/download/report%20%231.pdf",
+        "sha256_ok": True, "duration_s": 2, "speed_mbps": 1,
+    })
+    button = browser.find_element(By.ID, "revealBtn")
+    assert button.is_displayed() and button.find_elements(By.TAG_NAME, "svg")
+    assert browser.find_element(By.ID, "downloadBtn").is_displayed()
+    button.click()
+    WebDriverWait(browser, 3).until(lambda b: _text(b, "revealError") == "Folder unavailable")
+    assert button.is_enabled()
+    _routes(browser, {"POST " + url: {"body": {"status": "revealed"}}})
+    button.click()
+    assert browser.execute_script("return window.__fetchLog").count(["POST", url]) == 2
+    assert not browser.find_element(By.ID, "revealError").is_displayed()
 
 
 def test_partial_list_row_and_delete(browser, server):

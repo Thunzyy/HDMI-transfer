@@ -283,6 +283,26 @@ def test_full_transfer_emits_complete_with_store_result():
     assert "file_content" not in c
 
 
+def test_live_speed_counts_only_new_data_on_resume():
+    stream, enc = make_encoder(size=SEG * 4)
+    store = FakeStore()
+    store.preset(enc.header, {0, 1})
+    now = 100.0
+    rx = SegmentedReceive(store, progress_due=always_due, clock=lambda: now)
+    feed_all(rx, frames_for(enc, 0))
+    now += 0.5
+    progress = kinds(feed_all(rx, frames_for(enc, 2)), "progress")
+    assert any(p.data["speed_kbps"] > 0 and p.data["segments_done"] == 2 for p in progress)
+    last = progress[-1].data
+    assert last["duration_s"] == 0.5
+    assert last["segments_done"] == 3
+    assert last["speed_kbps"] == SEG / 0.5 / 1024
+    now += 3.5
+    final = kinds(feed_all(rx, frames_for(enc, 3)), "complete")[0].data
+    assert final["duration_s"] == 4
+    assert final["speed_kbps"] == round((len(stream) - 2 * SEG) / 4 / 1024, 1)
+
+
 def test_done_segments_are_skipped_on_resume(monkeypatch):
     _, enc = make_encoder()
     store = FakeStore()

@@ -220,8 +220,12 @@ a.tb-file:hover svg{color:var(--accent)}
 .m-value.ok,.m-value.fail{padding:2px 8px;border-radius:999px;font-family:var(--font-ui);font-size:11.5px;font-weight:600}
 .m-value.ok{color:var(--green);background:var(--green-dim)} .m-value.fail{color:var(--red);background:var(--red-dim)}
 #downloadArea{display:none;margin-top:12px}
-#downloadArea.visible{display:block}
-.btn-dl{width:100%}
+#downloadArea.visible{display:flex;gap:8px}
+#downloadArea [hidden]{display:none}
+#downloadBtn{flex:1}
+#revealBtn{width:36px;padding:0}
+#revealBtn svg{width:18px;height:18px}
+#revealError{margin-top:6px;color:var(--red);font-size:12px;overflow-wrap:anywhere}
 
 @media (max-width: 1100px) {
   #panel{width:240px}
@@ -484,8 +488,12 @@ a.tb-file:hover svg{color:var(--accent)}
       <div class="metric-row" id="metricEtaRow" hidden><span class="m-label"><svg class="p-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.17a2 2 0 0 0-.59-1.42L12 12l-4.41 4.41A2 2 0 0 0 7 17.83V22"/><path d="M7 2v4.17a2 2 0 0 0 .59 1.42L12 12l4.41-4.41A2 2 0 0 0 17 6.17V2"/></svg>Time left</span><span class="m-value" id="metricEta">--</span></div>
       <div class="metric-row"><span class="m-label"><svg class="p-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h16"/><path d="M4 15h16"/><path d="M10 3 8 21"/><path d="M16 3l-2 18"/></svg>SHA-256</span><span class="m-value" id="metricSha">--</span></div>
       <div id="downloadArea">
-        <a class="ui-btn ui-btn-primary ui-btn-lg btn-dl" id="downloadBtn" href="#"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg>Download</a>
+        <a class="ui-btn ui-btn-primary ui-btn-lg" id="downloadBtn" href="#">Download</a>
+        <button type="button" class="ui-btn ui-btn-lg" id="revealBtn" title="Show in folder on receiver" aria-label="Show in folder on receiver">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1"/><path d="M3 7v11a1 1 0 0 0 1 1h14.2a1.5 1.5 0 0 0 1.45-1.1L21.8 12a1 1 0 0 0-.97-1.26H7.6a1.5 1.5 0 0 0-1.44 1.08L3.4 19"/></svg>
+        </button>
       </div>
+      <div id="revealError" role="alert" hidden></div>
     </div>
   </aside>
 
@@ -547,6 +555,8 @@ a.tb-file:hover svg{color:var(--accent)}
   const tbFill         = document.getElementById("tbFill");
   const downloadArea   = document.getElementById("downloadArea");
   const downloadBtn    = document.getElementById("downloadBtn");
+  const revealBtn      = document.getElementById("revealBtn");
+  const revealError    = document.getElementById("revealError");
   const segmentInfo    = document.getElementById("segmentInfo");
   const segmentProgress = document.getElementById("segmentProgress");
   const resumeHint     = document.getElementById("resumeHint");
@@ -600,6 +610,7 @@ a.tb-file:hover svg{color:var(--accent)}
       }
       eventsInterrupted = false;
       statusMsg.textContent = d.message || "";
+      if (d.state === "receiving") updateLiveMetrics(d);
     }
     if (recovered && !d.active && stopBtn.disabled && idlePreviewEnabled) {
       warmDevice(deviceSelect.value);
@@ -965,9 +976,6 @@ a.tb-file:hover svg{color:var(--accent)}
   }
   async function start(options = {}) {
     resetTransferStats();
-    activeProtocol = modeSelect.value === "auto" ? null : modeSelect.value;
-    downloadArea.classList.remove("visible");
-    speedHistory = [];
     try {
       const r = await fetch("/api/receive/start", {
         method:"POST", headers:{"Content-Type":"application/json"},
@@ -1053,6 +1061,7 @@ a.tb-file:hover svg{color:var(--accent)}
   }
 
   function resetTransferStats() {
+    stopLiveMetrics(false);
     totalChunks = 0;
     speedHistory = [];
     hideSegmentInfo();
@@ -1088,7 +1097,7 @@ a.tb-file:hover svg{color:var(--accent)}
     metricSpeed.textContent = "--";
     setEta(-1);
     blocksTitle.textContent = "Blocks";
-    downloadArea.classList.remove("visible");
+    setFileActions();
   }
 
 
@@ -1138,7 +1147,6 @@ a.tb-file:hover svg{color:var(--accent)}
 
     sse.addEventListener("status", e => {
       const d = JSON.parse(e.data);
-      const protocol = getDisplayProtocol(d);
       if (offlineTuneRun) {
         if (d.state === "tuning") offlineTuneResult.textContent = d.message;
         else if (d.calibration_state === "incomplete") {
@@ -1148,6 +1156,9 @@ a.tb-file:hover svg{color:var(--accent)}
         return;
       }
       offlineTuneBtn.disabled = d.state === "receiving";
+      if (d.state === "receiving") updateLiveMetrics(d);
+      if (d.state === "error") stopLiveMetrics();
+      const protocol = getDisplayProtocol(d);
       if (d.state === "preflight_ok" && autoDisplay && activeProfileId == null &&
           ["balanced", "hd1"].includes(d.transfer_profile)) {
         profileSelect.value = d.transfer_profile;
@@ -1223,6 +1234,7 @@ a.tb-file:hover svg{color:var(--accent)}
 
     sse.addEventListener("progress", e => {
       const d = JSON.parse(e.data);
+      updateLiveMetrics(d);
       if (d.protocol === "segmented") { renderSegmentedProgress(d); return; }
       const protocol = getDisplayProtocol(d);
       const decoded = Number(d.chunks_decoded || 0);
@@ -1236,17 +1248,10 @@ a.tb-file:hover svg{color:var(--accent)}
       pctBig.textContent = pct.toFixed(1);
       // The Blocks grid shows decoded chunks, so its title uses the decoded share.
       fountainPct.textContent = (total > 0 ? Math.min(99.9, decoded / total * 100) : 0).toFixed(0) + "%";
-      badgeFrm.textContent = "Frame " + d.frames_captured.toLocaleString();
+      if (d.frames_captured != null) badgeFrm.textContent = "Frame " + d.frames_captured.toLocaleString();
       renderTransferCounts(protocol, d);
       totalChunks = total;
       const spd = d.speed_kbps || 0;
-      if (spd > 0) {
-        speedBadge.textContent = spd.toFixed(1) + " KB/s";
-        speedHistory.push(spd);
-        if (speedHistory.length > MAX_PTS) speedHistory.shift();
-        drawSpeed();
-      }
-      metricSpeed.textContent = fmtRate(spd);
       const unit = protocol === "sequential" ? " frames" : " droplets";
       const got = protocol === "sequential" ? decoded : Number(d.unique_droplets_received || 0);
       const need = protocol === "sequential" ? total : Number(d.droplets_needed_estimate || 0);
@@ -1332,6 +1337,7 @@ a.tb-file:hover svg{color:var(--accent)}
   }
 
   function cleanup() {
+    stopLiveMetrics();
     if (sse) { sse.close(); sse = null; }
     presetSelect.disabled = false;
     calibrateOnlyRun = false;
@@ -1382,6 +1388,78 @@ a.tb-file:hover svg{color:var(--accent)}
     return kbps >= 1024 ? (kbps / 1024).toFixed(2) + " MB/s" : kbps.toFixed(1) + " KB/s";
   }
 
+  let durationTimer = null;
+  let startedAt = 0;
+  function stopLiveMetrics(interrupted = true) {
+    if (durationTimer === null) return;
+    clearInterval(durationTimer);
+    durationTimer = null;
+    if (interrupted) metricSha.textContent = "Incomplete";
+  }
+
+  function tickDuration() {
+    metricDuration.textContent = fmtDuration((performance.now() - startedAt) / 1000);
+  }
+
+  function showSpeed(kbps) {
+    speedBadge.textContent = metricSpeed.textContent = kbps > 0 ? fmtRate(kbps) : "0 KB/s";
+    speedHistory.push(kbps);
+    if (speedHistory.length > MAX_PTS) speedHistory.shift();
+    drawSpeed();
+  }
+
+  function updateLiveMetrics(d) {
+    if (durationTimer === null) {
+      // Auto receive can start another file without a click on Start.
+      resetTransferStats();
+      startedAt = performance.now();
+      durationTimer = setInterval(tickDuration, 500);
+      metricSha.textContent = "Pending";
+      if (d.speed_kbps == null) showSpeed(0);
+    }
+    if (Number.isFinite(d.duration_s)) startedAt = performance.now() - d.duration_s * 1000;
+    tickDuration();
+    if (Number.isFinite(d.speed_kbps)) showSpeed(d.speed_kbps);
+    if (d.protocol === "segmented" && d.segment_count) {
+      const verified = Number(d.segments_done || 0);
+      metricSha.textContent = verified === d.segment_count
+        ? "Verifying…" : verified + " / " + d.segment_count + " verified";
+    } else if (d.total_chunks && d.chunks_decoded === d.total_chunks) {
+      metricSha.textContent = "Verifying…";
+    }
+  }
+
+  function setFileActions(d = {}) {
+    const saved = !d.trial && d.filename && (d.save_path || d.download_url);
+    revealError.hidden = true;
+    revealBtn.dataset.filename = saved ? d.filename : "";
+    revealBtn.hidden = !saved;
+    downloadBtn.hidden = !saved || !d.download_url || d.is_folder === true;
+    if (!downloadBtn.hidden) {
+      downloadBtn.href = d.download_url;
+      downloadBtn.download = d.filename;
+    }
+    downloadArea.classList.toggle("visible", Boolean(saved));
+  }
+
+  revealBtn.addEventListener("click", async () => {
+    const filename = revealBtn.dataset.filename;
+    if (!filename) return;
+    revealBtn.disabled = true;
+    revealError.hidden = true;
+    try {
+      const r = await fetch("/api/receive/file/" + encodeURIComponent(filename) + "/reveal", {method:"POST"});
+      if (!r.ok) throw new Error((await r.json()).error || "Could not open folder");
+    } catch (error) {
+      if (revealBtn.dataset.filename === filename) {
+        revealError.textContent = error.message;
+        revealError.hidden = false;
+      }
+    } finally {
+      revealBtn.disabled = false;
+    }
+  });
+
   // Time left, only while a transfer runs and an estimate exists.
   function setEta(s) {
     const known = s > 0;
@@ -1427,6 +1505,7 @@ a.tb-file:hover svg{color:var(--accent)}
   }
 
   function showComplete(d) {
+    stopLiveMetrics(false);
     if (d.segmented) {
       d = { ...d, sha256_available: true };
       hideSegmentInfo();
@@ -1445,17 +1524,12 @@ a.tb-file:hover svg{color:var(--accent)}
     log("success", "SHA-256: " + shaSummary + " | " + d.speed_mbps.toFixed(2) + " Mbps");
     const total = Number(d.total_chunks || totalChunks || 0);
     const solved = total > 0 ? total : Number(d.chunks_decoded || 0);
-    const finalKbps = Number((d.speed_mbps || 0) * 122.0703125);
+    const finalKbps = Number(d.speed_kbps ?? (d.speed_mbps || 0) * 122.0703125);
     pctBig.textContent = "100.0";
     fountainPct.textContent = "100%";
     setTransferBar(100, -1, "", true);
     showCompleteLine(d);
-    if (Number.isFinite(finalKbps) && finalKbps > 0) {
-      speedBadge.textContent = finalKbps.toFixed(1) + " KB/s";
-      speedHistory.push(finalKbps);
-      if (speedHistory.length > MAX_PTS) speedHistory.shift();
-      drawSpeed();
-    }
+    showSpeed(finalKbps);
     if (d.segmented) {
       const count = Number(d.segment_count || totalChunks || 0);
       blocksTitle.textContent = "Segments";
@@ -1483,13 +1557,9 @@ a.tb-file:hover svg{color:var(--accent)}
       ? "m-value " + (d.sha256_ok ? "ok" : "fail")
       : "m-value";
     metricDuration.textContent = fmtDuration(Number(d.duration_s));
-    metricSpeed.textContent = fmtRate(Number(d.speed_mbps || 0) * 1e6 / 8 / 1024);
     setEta(-1);
     if (d.segmented && d.save_path) log("info", "Saved to " + d.save_path);
-    if (!d.trial && d.download_url) {
-      downloadBtn.href = d.download_url; downloadBtn.download = d.filename;
-      downloadArea.classList.add("visible");
-    }
+    setFileActions(d);
     previewIdle.classList.remove("hidden");
     previewIdle.textContent = "Transfer complete";
     // The receiver records this transfer (duration, speed, checksum) in its SQLite history.
@@ -1935,6 +2005,7 @@ a.tb-file:hover svg{color:var(--accent)}
       const d = await r.json();
       if (d.active && !sse && stopBtn.disabled) {
         offlineTuneRun = d.offline_tune === true;
+        if (d.state === "receiving") updateLiveMetrics(d);
         offlineTuneBtn.disabled = senderProfileSelect.disabled = offlineTuneRun;
         if (message) log("info", message);
         else log("warn", "Previous session still active, reconnecting...");

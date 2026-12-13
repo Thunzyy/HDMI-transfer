@@ -234,7 +234,7 @@ class SegmentedReceive:
 
     def feed(self, frame: SegmentedFrame) -> list[ReceiveEvent]:
         if self._started_at is None:
-            self._started_at = time.monotonic()
+            self._started_at = self._clock()
         events = self.poll_writes() if self._job is not None else []
         if events and (events[-1].kind == "complete" or events[-1].data.get("state") == "error"):
             return events
@@ -525,6 +525,22 @@ class SegmentedReceive:
         return []
 
     # -- events ---------------------------------------------------------
+    def _metrics(self, decoding_bytes: float | None = None) -> dict[str, float]:
+        duration = max(0.0, self._clock() - self._started_at) if self._started_at is not None else 0.0
+        # Exclude resumed segments. Live samples include verified writes in
+        # flight and an estimate for the current segment, even for one-part files.
+        size = float(self._bytes_written)
+        if decoding_bytes is not None:
+            size += sum(len(content) for content in self._pending.values()) + decoding_bytes
+        # The first frame also starts the clock. Avoid a spike from dividing
+        # its payload by a few microseconds, without suppressing short finals.
+        rate = size / duration if duration > 0 and (decoding_bytes is None or duration >= 0.1) else 0
+        return {
+            "duration_s": round(duration, 2),
+            "speed_kbps": round(rate / 1024, 1),
+            "speed_mbps": round(rate * 8 / 1_000_000, 2),
+        }
+
     def _summary(
         self, partial: PartialTransferPort, committed: frozenset[int] | None = None,
     ) -> dict[str, object]:
@@ -557,8 +573,12 @@ class SegmentedReceive:
                 )
             elif current_segment in done:
                 current_percent = 100.0
+        decoding_bytes = 0.0
+        if current_segment is not None and current_segment not in done:
+            decoding_bytes = _segment_length(h, current_segment) * current_percent / 100
         data = self._summary(partial, done)
         data.update({
+            **self._metrics(decoding_bytes),
             "repair_code": repair_code(h.transfer_id, h.segment_count, done, data["next_missing_segment"]),
             "decoded_indices": sorted(done),
             "total_chunks": h.segment_count,
@@ -580,12 +600,6 @@ class SegmentedReceive:
         # without any progress event. Publish a full snapshot after finalize.
         header = partial.header
         count = header.segment_count
-        duration = (
-            max(0.0, time.monotonic() - self._started_at)
-            if self._started_at is not None else 0.0
-        )
-        # Speed counts only bytes decoded in this session, not resumed ones.
-        speed_mbps = self._bytes_written * 8 / duration / 1_000_000 if duration > 0 else 0
         return [ReceiveEvent(kind="complete", data={
             "segmented": True,
             "protocol": "segmented",
@@ -609,8 +623,7 @@ class SegmentedReceive:
             "is_folder": result.is_folder,
             "file_count": result.file_count,
             "transfer_id": _hex(tid),
-            "duration_s": round(duration, 2),
-            "speed_mbps": round(speed_mbps, 2),
+            **self._metrics(),
         })]
 
     def _fail(self, tid: int, name: str, exc: Exception) -> ReceiveEvent:
