@@ -1,14 +1,61 @@
-Sur les **864 segments** d’un fichier de **50 Gio**, combien a-t-il fallu en renvoyer après le premier passage ? Aucun. Pourtant, la carte de capture a reçu **68 images partiellement endommagées**.
+<p align="center">
+  <img src="../images/logo.svg" alt="HDMI Transfer" width="160" />
+</p>
 
-C’est le résultat qui m’intéresse le plus dans mes essais de HDMI Transfer. Le record de vitesse est un peu plus élevé sur un petit fichier, mais sur 50 Gio, une seule erreur mal gérée peut coûter plusieurs minutes.
+<h1 align="center">HDMI Transfer</h1>
 
-[Les mesures](#debits) · [Le matériel](#le-montage) · [La correction des erreurs](#codes-fontaine) · [La reprise](#utiliser-application)
+<p align="center">Transférer des fichiers et des dossiers entre deux PC sans réseau commun, par la sortie HDMI.</p>
+
+<p align="center">
+  <a href="https://github.com/Thunzyy/HDMI-transfer">GitHub</a>
+  ·
+  <a href="https://github.com/Thunzyy/HDMI-transfer/blob/4d3acd3da40cc6045fecbe76422a02022dec3c30/docs/getting-started.md">Installer le récepteur</a>
+  ·
+  <a href="https://github.com/Thunzyy/HDMI-transfer/blob/a2487aecf5181a0577eb78383d0b4c84414e0b0d/sender.html">Émetteur HTML</a>
+</p>
+
+> **En bref** — Tu déposes un dossier dans ton navigateur. L’écran se remplit de pixels de couleur. À l’autre bout du câble HDMI, une carte de capture lit ces images et le second PC reconstitue ton dossier, avec ses fichiers et ses sous-dossiers.
+
+Avec [AirQR](https://lucas.pgnrd.fr/fr/blog/airqr), j’utilise l’écran d’un appareil pour afficher des QR codes animés et la caméra d’un autre pour les lire. Pour transférer des vidéos d’un PC à l’autre, je voulais aller plus vite. Combien de données pourrais-je faire passer dans chaque image si je récupérais directement le signal vidéo ?
+
+C’est le principe de **HDMI Transfer**. Le PC qui envoie le fichier voit la carte de capture comme un deuxième écran. Le PC qui reçoit le fichier la voit comme une source vidéo USB.
+
+![Le navigateur transforme les données en images qui traversent le câble HDMI, puis la carte de capture les transmet au second PC par USB.](../images/how-it-works.svg)
+
+## Sommaire
+
+- [Comment un fichier devient une vidéo](#octets-et-couleurs)
+- [Les débits mesurés à 30 et 60 Hz](#debits)
+- [Envoyer un premier dossier](#utiliser-application)
+- [Reprendre un transfert interrompu](#reprise)
+
+---
+
+<a id="octets-et-couleurs"></a>
+
+## Comment un fichier devient une vidéo
+
+Imaginons que tu déposes un dossier de rushs dans `sender.html`. Le navigateur commence par dresser la liste des fichiers, avec leur chemin et leur taille. Il découpe ensuite les données en segments et affiche leur contenu sous forme de couleurs, image après image.
+
+Pour comprendre ce qu’on peut faire passer dans un pixel, prenons le réglage que j’ai testé sur mon portable. L’émetteur utilise 32 niveaux de rouge, 32 de vert et 32 de bleu. Chaque couleur primaire transporte donc 5 bits, soit **15 bits par pixel**. En Full HD, ça donne 1 920 × 1 080 × 15 ÷ 8, soit **3 888 000 octets par image** avant les en-têtes et la correction d’erreurs.
+
+<a id="codes-fontaine"></a>
+
+### Que se passe-t-il si une image est abîmée ?
+
+Pendant un essai, Chrome était en plein écran, mais la barre des tâches recouvrait le bas de l’image. Impossible de valider le calibrage. J’ai éloigné la souris du bord et le récepteur a aussitôt pu lire trois images complètes.
+
+Une fois le transfert lancé, le récepteur peut sauver une partie d’une image. Avec les réglages de mes essais, il vérifie **16 zones** séparément. Si une zone est illisible, il conserve les quinze autres. L’émetteur ajoute des images de parité qui permettent au récepteur de reconstruire les données manquantes grâce au code Reed-Solomon.
+
+Le point important, c’est que **seul le récepteur sait ce qu’il a reçu**. Il garde les segments validés, reconstitue le dossier et vérifie l’empreinte SHA-256 des fichiers. Les deux PC peuvent rester sur des réseaux distincts pendant toute l’opération.
+
+---
 
 <a id="debits"></a>
 
-## 50 Gio en 5 min 02,54 s
+## Les débits mesurés à 30 et 60 Hz
 
-Voici les meilleurs débits moyens que j’ai mesurés pour chaque taille et fréquence. À **60 Hz**, j’ai atteint **176,70 Mio/s** sur 4 Gio, soit **185,28 Mo/s** en unités décimales. À **30 Hz**, j’ai transféré 10 Gio en moins de deux minutes.
+Mon meilleur débit moyen est de **176,70 Mio/s** sur 4 Gio, soit **185,28 Mo/s** en unités décimales. Celui que je retiens pour les gros fichiers, c’est le transfert de **50 Gio en 5 min 02,54 s**. Malgré 68 images partiellement endommagées, le récepteur a reconstitué les 864 segments dès le premier passage.
 
 | Fichier | HDMI | Temps de réception | Débit utile |
 | ---: | :--- | ---: | ---: |
@@ -17,57 +64,67 @@ Voici les meilleurs débits moyens que j’ai mesurés pour chaque taille et fr�
 | 50 Gio | 1080p60 | 302,54 s | **169,23 Mio/s** |
 | 10 Gio | 1080p30 | 106,55 s | **96,11 Mio/s** |
 
-Le chronomètre du récepteur inclut les éventuelles retransmissions et la vérification du fichier. En comptant aussi le démarrage et le calibrage, le transfert de 50 Gio a pris **304,51 s**. J’ai ensuite relu le fichier sur le SSD et comparé son empreinte SHA-256 à celle attendue.
-
 <a id="le-montage"></a>
 
-## Deux PC et une carte de capture
-
-![Le navigateur transforme les données en images. La carte HDMI les transmet au récepteur par USB.](../images/how-it-works.svg)
+### Le matériel utilisé
 
 - **Émission** — Acer Aspire 3 A315-58, Core i7-1165G7, Iris Xe, 16 Go de RAM, SSD NVMe Kingston, Windows 11 Famille et Chrome.
 - **Capture** — Elgato 4K X en USB. La sortie HDMI du portable était réglée en 1920 × 1080 à 60 Hz, puis à 30 Hz pour les essais correspondants.
 - **Réception** — Core i9-13900, 32 Go de RAM, SSD Samsung 990 PRO de 2 To et Windows 11 Pro. DirectShow fournit les images au décodeur, qui exécute la correction Reed-Solomon en Rust sur le processeur.
 
-J’ai piloté les essais à distance. Le fichier transitait par le câble HDMI et l’émetteur ne recevait aucun retour réseau du récepteur. Pour créer les gros fichiers, Chrome relisait des tranches d’un fichier pseudo-aléatoire de 1 Gio. Le récepteur a bien écrit les 50 Gio sur son SSD. Le cache de lecture peut en revanche avantager cette source par rapport à un dossier lu sur un NAS.
+J’ai chronométré la réception jusqu’à la vérification du fichier, retransmissions comprises. Avec le démarrage et le calibrage, les 50 Gio ont pris **304,51 s**. J’ai ensuite relu le fichier sur le SSD pour comparer son SHA-256 à l’empreinte attendue.
 
-<a id="octets-et-couleurs"></a>
-
-## Combien d’octets dans une image ?
-
-Avec un pixel par bloc et 5 bits par canal rouge, vert et bleu, chaque pixel transporte 15 bits. Une image contient donc **1 920 × 1 080 × 15 ÷ 8 = 3 888 000 octets** avant les en-têtes et la redondance.
-
-À cette densité, la moindre superposition compte. Pendant un calibrage, Chrome était bien en plein écran, mais la barre des tâches recouvrait le bas de l’image. Le récepteur ne validait aucune trame. Une fois le pointeur éloigné du bord, trois images de calibrage complètes sont arrivées.
-
-<a id="codes-fontaine"></a>
-
-## Garder les parties intactes d’une image
-
-En mode **Fountain**, le réglage que j’ai utilisé découpe chaque image en 16 zones. Le récepteur vérifie chaque zone séparément. Si le bas de l’image est illisible, il garde les données valides du haut. Les trames de parité permettent de reconstruire les parties manquantes.
-
-Sur 50 Gio, le code `5-60-30-1-zai2g16` donne **16 trames de données et 5 de parité** par segment complet. À 60 images par seconde, ce réglage permet de transporter 169,50 Mio/s utiles sur une suite de segments complets. J’ai mesuré **169,23 Mio/s**, soit 99,84 % de ce plafond précis. Réduire la redondance augmente le débit possible, mais laisse moins de marge en cas de perte.
+Pour ces essais pilotés à distance, Chrome relisait des tranches d’un fichier pseudo-aléatoire de 1 Gio. Les 50 Gio sont bien passés par le câble HDMI et ont été écrits sur le SSD. Le cache de lecture peut avantager cette source par rapport à un dossier lu sur un NAS.
 
 <a id="architecture"></a>
 
-## Quand le disque ralentit la capture
+### Pourquoi les réglages changent avec la fréquence
 
-Sur deux essais de 10 Gio à 60 Hz, avec 25 % de redondance, je suis passé de **174,27 Mio/s** avec des groupes de 16 trames à **95,80 Mio/s** avec des groupes de 32. Le récepteur a attendu au total 10,91 s que les écritures libèrent de la place. Il a perdu 156 images et il manquait cinq segments au premier passage. Il a fallu attendre une nouvelle boucle.
+À 60 Hz, j’ai envoyé les 50 Gio avec **16 images de données et 5 de parité** par segment complet. Ce réglage autorise 169,50 Mio/s sur une suite de segments complets. Les 169,23 Mio/s mesurés représentent **99,84 % du plafond de ce réglage**.
 
-À 30 Hz et 15 % de redondance, les groupes de 32 ont donné le meilleur résultat. Je partirais donc de `5-30-15-1-zai2g32` sur ce matériel à 30 Hz, puis je vérifierais le réglage sur un gros fichier.
+J’ai aussi comparé deux tailles de groupe sur 10 Gio à 25 % de redondance. Les groupes de 16 ont atteint 174,27 Mio/s. Avec des groupes de 32, le récepteur a passé 10,91 s à attendre que les écritures libèrent de la place. Il a perdu 156 images et a dû attendre une nouvelle boucle pour récupérer cinq segments. Le débit est tombé à **95,80 Mio/s**.
 
-<a id="demarrage"></a>
+À 30 Hz, les groupes de 32 ont donné le meilleur résultat. Avec 15 % de redondance, il faut cinq images de parité pour 32 images de données, contre six pour deux groupes de 16. On économise donc une image de parité pour la même quantité de données.
+
+[Consulter les dix mesures, les réglages et les empreintes SHA-256](https://github.com/Thunzyy/HDMI-transfer/blob/bafc241d3410001d8dac34f5c1e184d92c666e4f/docs/benchmarks.md)
+
+---
+
 <a id="utiliser-application"></a>
 
-## Reprendre sans réseau
+## Envoyer un premier dossier
 
-Ouvre `sender.html` dans Chrome sur l’écran relié à la carte. Pour un premier essai, lance **Find best settings** sur le récepteur, puis sur l’émetteur. Reporte le code obtenu sur l’émetteur. Tu peux ensuite ajuster la redondance et la taille des groupes dans **Advanced**.
+<a id="demarrage"></a>
 
-![Le récepteur indique le premier segment manquant dans Partial transfers.](../images/receiver.png)
+### Brancher les deux PC
 
-Après une interruption, regarde **Receive → Partial transfers**. Sélectionne à nouveau le même fichier ou dossier avec les mêmes réglages. Dans **Start at segment or repair code**, saisis le premier segment manquant pour repartir de là. Si le récepteur affiche un code comme `Rabc123:2,5-7`, recopie ton code pour renvoyer uniquement les segments indiqués. L’émetteur répète l’en-tête pendant 12 images avant la reprise.
+Relie la sortie HDMI du premier PC à l’entrée **HDMI IN** de la carte de capture. Branche la carte en USB sur le second PC. Sur deux portables classiques, les prises HDMI sont toutes les deux des sorties. C’est la carte qui apporte l’entrée vidéo.
+
+1. **Sur le PC qui reçoit**, suis le [guide d’installation](https://github.com/Thunzyy/HDMI-transfer/blob/4d3acd3da40cc6045fecbe76422a02022dec3c30/docs/getting-started.md). Lance `start.bat` sous Windows ou `sh start.sh` sous Linux ou macOS. Ouvre l’adresse affichée dans le terminal, puis sélectionne ta carte dans **Receive**.
+2. **Sur le PC qui envoie**, ouvre le fichier `sender.html` de la même version dans Chrome. Déplace la fenêtre sur l’écran qui correspond à la carte de capture et dépose un petit dossier dedans.
+3. Choisis **Fountain**, **Balanced** et **2 bpc** des deux côtés. Clique sur **Start** côté réception, puis sur **Start transmission** côté émission.
+4. Quand le récepteur affiche **Calibration saved**, appuie sur **Entrée** côté émission. Attends que le récepteur confirme la fin du transfert avant de quitter le plein écran avec **Échap**.
+
+![L’émetteur affiche le fichier Studio footage.bin découpé en trois segments. Le premier est sélectionné.](../images/offline.png)
+
+### Trouver les bons réglages
+
+Lance **Find best settings** sur le récepteur, puis sur l’émetteur. Après 30 à 60 secondes, recopie le code affiché par le récepteur sur l’émetteur et clique sur **Apply**. Cette étape fonctionne aussi sans réseau commun.
+
+Sur mon matériel, j’ai utilisé `5-60-30-1-zai2g16` pour les 50 Gio à 60 Hz et `5-30-15-1-zai2g32` pour les 10 Gio à 30 Hz. Tu peux modifier **Redundancy (%)** et **Advanced → Parity group** pour tester ta propre configuration.
+
+<a id="reprise"></a>
+
+## Reprendre un transfert interrompu
+
+Dans l’exemple ci-dessous, le récepteur a déjà enregistré le premier des trois segments de `Studio footage.bin`. Il indique **Resume at segment 2** dans **Receive → Partial transfers**.
+
+![Le récepteur a conservé le premier segment et propose de reprendre au deuxième.](../images/receiver.png)
+
+Sélectionne le même fichier ou dossier, de la même manière et avec les mêmes réglages. Relance la réception. Dans **Start at segment or repair code**, saisis `2` et clique sur **Resume transmission**. L’émetteur répète l’en-tête pendant 12 images avant de reprendre au deuxième segment.
+
+Si le récepteur affiche un code de réparation, recopie-le en entier et choisis **Repair transfer**. Avec `Rabc123:2,5-7`, par exemple, l’émetteur renvoie uniquement les segments 2, 5, 6 et 7.
 
 <a id="limites"></a>
 
-Le câble HDMI ne dit jamais à l’émetteur que le fichier est arrivé. Attends la confirmation du récepteur avant d’appuyer sur **Échap**.
-
-[Version testée sur 50 Gio](https://github.com/Thunzyy/HDMI-transfer/tree/a2487aecf5181a0577eb78383d0b4c84414e0b0d) · [Les dix mesures et leurs réglages](https://github.com/Thunzyy/HDMI-transfer/blob/bafc241d3410001d8dac34f5c1e184d92c666e4f/docs/benchmarks.md)
+Pour savoir quand arrêter l’envoi, fie-toi au récepteur. **Last sent** indique seulement où en est la lecture sur le PC qui envoie.

@@ -1,14 +1,61 @@
-How many of the **864 segments** in a **50 GiB** file did I have to send a second time? None. The capture card delivered **68 partially damaged frames**, and the receiver still recovered every byte on the first pass.
+<p align="center">
+  <img src="../images/logo.svg" alt="HDMI Transfer" width="160" />
+</p>
 
-That’s the result I care about most from testing HDMI Transfer. I saw a higher average speed on a smaller file, but at 50 GiB a single missed segment can cost several minutes.
+<h1 align="center">HDMI Transfer</h1>
 
-[Results](#transfer-speed) · [Hardware](#the-setup) · [Error correction](#fountain-codes) · [Resuming a transfer](#using-the-app)
+<p align="center">Send files and folders between two PCs over HDMI without a shared network.</p>
+
+<p align="center">
+  <a href="https://github.com/Thunzyy/HDMI-transfer">GitHub</a>
+  ·
+  <a href="https://github.com/Thunzyy/HDMI-transfer/blob/4d3acd3da40cc6045fecbe76422a02022dec3c30/docs/getting-started.md">Install the receiver</a>
+  ·
+  <a href="https://github.com/Thunzyy/HDMI-transfer/blob/a2487aecf5181a0577eb78383d0b4c84414e0b0d/sender.html">HTML sender</a>
+</p>
+
+> **In brief** — Drop a folder into your browser and the screen fills with colored pixels. At the other end of the HDMI cable, a capture card reads those frames. The second PC rebuilds your folder, including its files and subfolders.
+
+With [AirQR](https://lucas.pgnrd.fr/en/blog/airqr), I display animated QR codes on one device and read them with another device’s camera. I wanted to move video files between two PCs faster. How much data could I fit in each frame if I captured the video signal directly?
+
+That’s the idea behind **HDMI Transfer**. The sending PC sees the capture card as a second monitor. The receiving PC sees it as a USB video source.
+
+![The browser turns file data into frames. An HDMI cable carries them to a capture card, which sends the video to the second PC over USB.](../images/how-it-works.svg)
+
+## Contents
+
+- [How a file becomes a video](#bytes-to-blocks)
+- [Measured speeds at 30 and 60 Hz](#transfer-speed)
+- [Sending your first folder](#using-the-app)
+- [Resuming an interrupted transfer](#resume)
+
+---
+
+<a id="bytes-to-blocks"></a>
+
+## How a file becomes a video
+
+Say you drop a folder of raw footage into `sender.html`. The browser first lists the files, recording the path and size of each one. It then splits the data into segments and displays their contents as colors, one frame at a time.
+
+Take the settings I tested on my laptop. The sender uses 32 levels each of red, green and blue. That gives me five bits per channel, or **15 bits per pixel**. At Full HD, that works out to 1,920 × 1,080 × 15 ÷ 8, or **3,888,000 bytes per frame** before headers and error correction.
+
+<a id="fountain-codes"></a>
+
+### What if part of the picture is missing?
+
+During one test, Chrome was in fullscreen, yet the Windows taskbar covered the bottom of the picture. Calibration stalled. As soon as I moved the pointer away from the edge, the receiver read three complete frames.
+
+Once the transfer starts, the receiver can salvage parts of a damaged frame. With the settings I tested, it checks **16 zones** independently. If one is unreadable, it keeps the other fifteen. The sender adds parity frames so the receiver can use Reed-Solomon error correction to reconstruct the missing data.
+
+The key is that **only the receiver knows what arrived**. It saves verified segments, rebuilds the folder and checks the SHA-256 of each file. The PCs can stay on separate networks throughout the transfer.
+
+---
 
 <a id="transfer-speed"></a>
 
-## 50 GiB in 5 minutes and 2.54 seconds
+## Measured speeds at 30 and 60 Hz
 
-These are the best averages I measured for each file size and refresh rate. At **60 Hz**, the fastest run reached **176.70 MiB/s** over 4 GiB, or **185.28 MB/s** in decimal units. At **30 Hz**, I could still move 10 GiB in under two minutes.
+My fastest transfer averaged **176.70 MiB/s** over 4 GiB, or **185.28 MB/s** in decimal units. For large files, the result that stands out is **50 GiB in 5 minutes and 2.54 seconds**. Even with 68 partially damaged frames, the receiver recovered all 864 segments on the first pass.
 
 | File | HDMI | Receiver time | Useful rate |
 | ---: | :--- | ---: | ---: |
@@ -17,57 +64,67 @@ These are the best averages I measured for each file size and refresh rate. At *
 | 50 GiB | 1080p60 | 302.54 s | **169.23 MiB/s** |
 | 10 GiB | 1080p30 | 106.55 s | **96.11 MiB/s** |
 
-The receiver’s timer includes any retransmissions and file verification. Counting startup and calibration as well, the 50 GiB run took **304.51 seconds**. Afterward, I read the file back from the SSD and compared its SHA-256 with the expected hash.
-
 <a id="the-setup"></a>
 
-## Two PCs and a capture card
-
-![A browser turns data into video frames. The HDMI capture card passes them to the receiving PC over USB.](../images/how-it-works.svg)
+### Test hardware
 
 - **Sender** — Acer Aspire 3 A315-58, Core i7-1165G7, Iris Xe, 16 GB of RAM, Kingston NVMe SSD, Windows 11 Home and Chrome.
 - **Capture** — Elgato 4K X over USB. I set the laptop’s HDMI output to 1920 × 1080 at 60 Hz and switched the output itself to 30 Hz for the slower runs.
 - **Receiver** — Core i9-13900, 32 GB of RAM, Samsung 990 PRO 2 TB SSD and Windows 11 Pro. DirectShow delivered frames to the decoder. The Rust Reed-Solomon implementation ran on the CPU.
 
-I controlled the tests remotely. The file traveled over HDMI, with network feedback from the receiver disabled. To generate large inputs, Chrome read repeated slices of a 1 GiB pseudorandom file. The receiver wrote the full 50 GiB to its SSD. Caching that smaller source can make reads faster than pulling a folder from a NAS.
+I timed reception through file verification, including any retransmissions. With startup and calibration included, the 50 GiB run took **304.51 seconds**. I then read the file back from the SSD and compared its SHA-256 with the expected hash.
 
-<a id="bytes-to-blocks"></a>
-
-## How many bytes fit in a frame?
-
-With one pixel per block and five bits each for red, green and blue, every pixel carries 15 bits. A single frame holds **1,920 × 1,080 × 15 ÷ 8 = 3,888,000 bytes** before headers and redundancy.
-
-At that density, even a small overlay matters. During one calibration, Chrome was in fullscreen, yet the Windows taskbar covered the bottom of the picture. The receiver couldn’t accept a single frame. When I moved the pointer away from the edge, three complete calibration frames came through.
-
-<a id="fountain-codes"></a>
-
-## Keeping the good parts of a damaged frame
-
-The **Fountain** settings I used divide each frame into 16 zones. The receiver checks them independently. If the bottom of a frame is unreadable, it keeps the valid data at the top. Parity frames let it reconstruct the missing pieces.
-
-For the 50 GiB transfer I used `5-60-30-1-zai2g16`. Each full segment gets **16 data frames and 5 parity frames**. At 60 frames per second, a stream of full segments can carry 169.50 MiB/s of file data. I measured **169.23 MiB/s**, or 99.84% of the ceiling for that setting. Cutting redundancy raises the ceiling and leaves less room for capture errors.
+I controlled the tests remotely. Chrome read repeated slices of a 1 GiB pseudorandom file. The entire 50 GiB traveled over HDMI and the receiver wrote it all to the SSD. Caching that smaller source can make reads faster than pulling a folder from a NAS.
 
 <a id="inside-the-project"></a>
 
-## When the disk slows down capture
+### Why the settings change with the refresh rate
 
-On two 10 GiB transfers at 60 Hz and 25% redundancy, I measured **174.27 MiB/s** with groups of 16 data frames and **95.80 MiB/s** with groups of 32. In the second run, the receiver spent a total of 10.91 seconds waiting for writes to free up space. Capture dropped 156 frames. Five segments were missing at the end of the first pass, so the receiver had to wait for the sender to loop.
+At 60 Hz, I sent 50 GiB with **16 data frames and 5 parity frames** per full segment. A stream of full segments at that setting can carry 169.50 MiB/s. The measured 169.23 MiB/s works out to **99.84% of the ceiling for that setting**.
 
-At 30 Hz and 15% redundancy, groups of 32 gave the best result. On this hardware at 30 Hz, I’d start with `5-30-15-1-zai2g32` and check it with a large file.
+I also tried two group sizes on 10 GiB transfers with 25% redundancy. Groups of 16 reached 174.27 MiB/s. With groups of 32, the receiver spent a total of 10.91 seconds waiting for writes to free up space. Capture dropped 156 frames, and the receiver had to wait for the sender to loop to recover five missing segments. Throughput fell to **95.80 MiB/s**.
 
-<a id="getting-started"></a>
+At 30 Hz, groups of 32 gave the best result. With 15% redundancy, 32 data frames need five parity frames, while two groups of 16 need six. That saves one parity frame for the same amount of data.
+
+[See all ten measurements, settings and SHA-256 hashes](https://github.com/Thunzyy/HDMI-transfer/blob/bafc241d3410001d8dac34f5c1e184d92c666e4f/docs/benchmarks.md)
+
+---
+
 <a id="using-the-app"></a>
 
-## Resuming without a network
+## Sending your first folder
 
-Open `sender.html` in Chrome on the display connected to the capture card. For a first run, start **Find best settings** on the receiver, then on the sender. Enter the resulting code on the sender. You can then adjust redundancy and choose a parity group under **Advanced**.
+<a id="getting-started"></a>
 
-![The receiver lists the first missing segment under Partial transfers.](../images/receiver.png)
+### Connecting the PCs
 
-After an interruption, check **Receive → Partial transfers**. Select the same unchanged file or folder with the same settings. In **Start at segment or repair code**, enter the first missing segment to resume from there. If the receiver shows a code like `Rabc123:2,5-7`, enter your own code to resend just the listed segments. The sender repeats the header for 12 frames before resuming.
+Connect the first PC’s HDMI output to **HDMI IN** on the capture card. Plug the card into the second PC over USB. Most laptops have an HDMI output only. The capture card provides the video input.
+
+1. **On the receiving PC**, follow the [installation guide](https://github.com/Thunzyy/HDMI-transfer/blob/4d3acd3da40cc6045fecbe76422a02022dec3c30/docs/getting-started.md). Run `start.bat` on Windows or `sh start.sh` on Linux or macOS. Open the address printed in the terminal and select your card under **Receive**.
+2. **On the sending PC**, open `sender.html` from the same build in Chrome. Move the window to the display connected to the capture card and drop a small folder into it.
+3. Choose **Fountain**, **Balanced** and **2 bpc** on both PCs. Click **Start** on the receiver, then **Start transmission** on the sender.
+4. When the receiver shows **Calibration saved**, press **Enter** on the sender. Wait for the receiver to confirm completion before pressing **Esc** to exit fullscreen.
+
+![The sender has split Studio footage.bin into three segments. The first is selected.](../images/offline.png)
+
+### Finding the best settings
+
+Start **Find best settings** on the receiver, then on the sender. After 30 to 60 seconds, type the receiver’s code into the sender and click **Apply**. This works without a shared network.
+
+On my hardware, I used `5-60-30-1-zai2g16` for 50 GiB at 60 Hz and `5-30-15-1-zai2g32` for 10 GiB at 30 Hz. You can adjust **Redundancy (%)** and **Advanced → Parity group** to try different settings on your own setup.
+
+<a id="resume"></a>
+
+## Resuming an interrupted transfer
+
+In the example below, the receiver has already saved the first of three segments of `Studio footage.bin`. Under **Receive → Partial transfers**, it shows **Resume at segment 2**.
+
+![The receiver has saved the first segment and offers to resume at the second.](../images/receiver.png)
+
+Select the same unchanged file or folder in the same way, keeping the original settings. Restart reception. In **Start at segment or repair code**, enter `2` and click **Resume transmission**. The sender repeats the header for 12 frames before resuming at the second segment.
+
+If the receiver gives you a repair code, enter the whole code and click **Repair transfer**. For example, `Rabc123:2,5-7` tells the sender to repeat only segments 2, 5, 6 and 7.
 
 <a id="poc-boundaries"></a>
 
-The HDMI cable never tells the sender when the file has arrived. Wait for confirmation on the receiver before pressing **Esc**.
-
-[Build used for 50 GiB](https://github.com/Thunzyy/HDMI-transfer/tree/a2487aecf5181a0577eb78383d0b4c84414e0b0d) · [All ten measurements and settings](https://github.com/Thunzyy/HDMI-transfer/blob/bafc241d3410001d8dac34f5c1e184d92c666e4f/docs/benchmarks.md)
+Use the receiver’s progress to decide when to stop. **Last sent** only tells you what the sender has displayed.
