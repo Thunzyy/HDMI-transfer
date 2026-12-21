@@ -6,7 +6,7 @@
 
 <p align="center">Send files and folders between two PCs over HDMI without a shared network.</p>
 
-<video src="https://zhpwtdtwpzldtyrobkjk.supabase.co/storage/v1/object/public/blog-videos/hdmi-transfer/en/hdmi-transfer-en-56d16882fedb.mp4" poster="https://zhpwtdtwpzldtyrobkjk.supabase.co/storage/v1/object/public/media/hdmi-transfer/en/poster-11a9eea92c25.jpg" controls="controls" playsInline="playsinline" preload="metadata" title="HDMI Transfer in 30 seconds">
+<video width="960" src="https://zhpwtdtwpzldtyrobkjk.supabase.co/storage/v1/object/public/blog-videos/hdmi-transfer/en/hdmi-transfer-en-56d16882fedb.mp4" poster="https://zhpwtdtwpzldtyrobkjk.supabase.co/storage/v1/object/public/media/hdmi-transfer/en/poster-11a9eea92c25.jpg" controls="controls" playsInline="playsinline" preload="metadata" title="HDMI Transfer in 30 seconds">
   <a href="https://zhpwtdtwpzldtyrobkjk.supabase.co/storage/v1/object/public/blog-videos/hdmi-transfer/en/hdmi-transfer-en-56d16882fedb.mp4">Watch the 30-second HDMI Transfer demo</a>
 </video>
 
@@ -19,8 +19,6 @@
 </p>
 
 > **In short** — HDMI Transfer encodes a file or folder as a sequence of video frames. A browser displays them fullscreen on the first PC’s HDMI output. A capture card feeds them to the second PC, which reconstructs the files. All I need on the sending end is a single HTML file. The two PCs don’t even have to be on the same network.
-
-![A browser turns file data into video frames. An HDMI cable carries them to a capture card, which sends the video to the second PC over USB.](../images/how-it-works.svg)
 
 ---
 
@@ -80,6 +78,8 @@ So I split each frame into **16 zones** that I check independently. If one is co
 The profile I used here runs **Reed-Solomon**. For 16 data frames I send 5 parity frames. If I lose a zone at the top of the first frame and another at the bottom of the second, I can recover each one separately.
 
 ---
+
+![A browser turns file data into video frames. An HDMI cable carries them to a capture card, which sends the video to the second PC over USB.](../images/how-it-works.svg)
 
 <a id="transfer-speed"></a>
 
