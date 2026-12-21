@@ -28,6 +28,10 @@
 
 **50 GiB in just over five minutes, with no retransmission.** The sender opens a single HTML file in Chrome and draws the data as colored pixels. The receiver reads those pixels through an HDMI capture card, reconstructs the file and checks its SHA-256. Only the receiver knows which segments arrived.
 
+<p align="center">
+  <img src="docs/images/how-it-works.svg" alt="A browser displays encoded frames. An HDMI cable carries them to a USB capture card on the receiving PC." width="920" />
+</p>
+
 ## Measured file transfers
 
 Our fastest verified transfer averaged **176.70 MiB/s (185.28 MB/s)** across a 4 GiB file. Here are the best results by file size and refresh rate on the same pair of PCs.
@@ -52,10 +56,6 @@ Receiver time includes any repairs and file verification. We also read every out
 All four runs used **5 bits per color channel**, **1 pixel per block** and **16-zone Reed-Solomon** with two interleaved segments. A capture card that resizes the image or changes colors may need larger blocks or fewer color levels.
 
 ## Quick start
-
-<p align="center">
-  <img src="docs/images/how-it-works.svg" alt="A browser displays encoded frames. An HDMI cable carries them to a USB capture card on the receiving PC." width="920" />
-</p>
 
 ### 1. Start the receiver
 
