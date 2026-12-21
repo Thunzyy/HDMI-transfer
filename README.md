@@ -7,7 +7,14 @@
 <p align="center"><strong>Send files and folders over HDMI, even when the two PCs share no network.</strong></p>
 
 <p align="center">
-  <img src="docs/images/how-it-works.svg" alt="A browser displays encoded frames. An HDMI cable carries them to a USB capture card on the receiving PC." width="920" />
+  <a href="https://zhpwtdtwpzldtyrobkjk.supabase.co/storage/v1/object/public/blog-videos/hdmi-transfer/en/hdmi-transfer-en-56d16882fedb.mp4">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/hdmi-transfer-poster.jpg" />
+      <img src="docs/images/hdmi-transfer-demo.webp" width="800" alt="Play the 30-second HDMI Transfer demo with sound" />
+    </picture>
+  </a>
+  <br />
+  <a href="https://zhpwtdtwpzldtyrobkjk.supabase.co/storage/v1/object/public/blog-videos/hdmi-transfer/en/hdmi-transfer-en-56d16882fedb.mp4"><strong>Watch the demo with sound</strong> · 30 seconds · 1080p</a>
 </p>
 
 <p align="center">
@@ -45,6 +52,10 @@ Receiver time includes any repairs and file verification. We also read every out
 All four runs used **5 bits per color channel**, **1 pixel per block** and **16-zone Reed-Solomon** with two interleaved segments. A capture card that resizes the image or changes colors may need larger blocks or fewer color levels.
 
 ## Quick start
+
+<p align="center">
+  <img src="docs/images/how-it-works.svg" alt="A browser displays encoded frames. An HDMI cable carries them to a USB capture card on the receiving PC." width="920" />
+</p>
 
 ### 1. Start the receiver
 
