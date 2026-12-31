@@ -22,7 +22,7 @@
 - [How many bytes fit in a frame?](#bytes-to-blocks)
 - [What if I lose a frame?](#fountain-codes)
 - [Benchmark and results](#transfer-speed)
-- [How does that compare to AirQR?](#airqr)
+- [How does that compare to AirQR and Lumi’Air?](#airqr)
 - [How to use it](#using-the-app)
 - [Resuming a transfer](#resume)
 
@@ -128,13 +128,15 @@ At 30 Hz it was the other way around. With 15% redundancy, two groups of 16 need
 
 <a id="airqr"></a>
 
-### How does that compare to AirQR?
+### How does that compare to AirQR and Lumi’Air?
 
 In my [AirQR benchmark](https://lucas.pgnrd.fr/en/blog/airqr), the iPhone 12 scanned 13 KiB in **1.59 seconds** on the faster of two runs at 22 FPS, 2,275 bytes per packet, LOW ECC, 10% overhead and no compression. That’s **8.17 KiB/s**.
 
 On the [experimental Xiaomi setup](https://github.com/Thunzyy/AirQR/issues/45#issuecomment-7663343891), I got a median of **21.15 kB/s** (~20.65 KiB/s) over three files of about 256 KiB each, from the first packet read to reconstruction.
 
-And over HDMI? **169.23 MiB/s** on the 50 GiB file. Convert both rates to KiB/s and you get 169.23 × 1,024 ÷ 8.17 ≈ **21,200 times the throughput of that iPhone scan**.
+With [AirQR on iPhone 17 Pro](https://github.com/Thunzyy/AirQR/blob/main/docs/blog/assets/benchmark-iphone-17-pro.csv), two 48 KiB transfers at 4 colors and 30 FPS averaged **53.02 kB/s** from first display to confirmation. [Lumi’Air](https://get-lumiair.pages.dev/en) uses a rectangular grid. Across five verified 10 MiB transfers to an iPhone at 8 colors and 20 FPS, scanning took a median 33.656 s (**311.56 kB/s**). Including startup and confirmation, the median rose to 37.002 s (**283.38 kB/s**). The file sizes and timing windows differ.
+
+And over HDMI? **169.23 MiB/s** on the 50 GiB file. Convert both rates to KiB/s and you get 169.23 × 1,024 ÷ 8.17 ≈ **21,200 times the throughput of the iPhone 12 scan**.
 
 Would I plug in my capture card to transfer 13 KiB? By the time HDMI Transfer had started up and calibrated (1.97 seconds on that run), I’d have finished scanning the AirQR GIF. Assuming I’d already generated it, of course.
 
