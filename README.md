@@ -55,6 +55,18 @@ Receiver time includes any repairs and file verification. We also read every out
 
 All four runs used **5 bits per color channel**, **1 pixel per block** and **16-zone Reed-Solomon** with two interleaved segments. A capture card that resizes the image or changes colors may need larger blocks or fewer color levels.
 
+### How does HDMI compare with a phone camera?
+
+| Method | Receiver | File | Rate | What the clock includes |
+| --- | --- | ---: | ---: | --- |
+| [AirQR](https://github.com/Thunzyy/AirQR/blob/main/docs/blog/assets/benchmark-iphone-17-pro.csv) · 4 colors, 30 fps | iPhone 17 Pro | 48 KiB | **53.02 kB/s** | First display to confirmation, mean of two times |
+| [Lumi’Air](https://get-lumiair.pages.dev/en) · 8 colors, 20 fps | iPhone | 10 MiB | **311.56 kB/s** | Scan only, median of five verified transfers |
+| [HDMI Transfer](docs/benchmarks.csv) · 1080p60 | Elgato 4K X | 4 GiB | **185.28 MB/s** | Fastest verified receiver run, including repairs and verification |
+
+Lumi’Air scanned 10 MiB in **33.656 s** at the median. With startup and confirmation, the median rose to **37.002 s** (**283.38 kB/s**). HDMI Transfer reads the digital signal directly. Its 4 GiB run took **23.18 s**, or **24.98 s** including setup and calibration.
+
+The tests used different files and timing windows. The rates above use decimal units (1 MB/s = 1,000 kB/s). The HDMI result corresponds to **176.70 MiB/s** in the table above.
+
 ## Quick start
 
 ### 1. Start the receiver

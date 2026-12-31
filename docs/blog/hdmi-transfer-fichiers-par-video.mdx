@@ -22,7 +22,7 @@
 - [Combien d’octets dans une image ?](#octets-et-couleurs)
 - [Et si je perds une image ?](#codes-fontaine)
 - [Benchmark et résultats](#debits)
-- [Comparé à AirQR](#airqr)
+- [Comparé à AirQR et Lumi’Air](#airqr)
 - [Comment ça s’utilise](#utiliser-application)
 - [Reprendre un transfert](#reprise)
 
@@ -128,13 +128,15 @@ Sur ce deuxième run, le récepteur a passé 10,91 s à attendre que les écritu
 
 <a id="airqr"></a>
 
-### Comparé à AirQR
+### Comparé à AirQR et Lumi’Air
 
 Sur mon [benchmark AirQR](https://lucas.pgnrd.fr/fr/blog/airqr), l’iPhone 12 scannait les 13 Kio en **1,59 s** sur le meilleur des deux essais à 22 FPS, 2 275 octets par paquet, ECC LOW et 10 % de surplus sans compression. Soit **8,17 Kio/s**.
 
 Sur le [banc expérimental avec le Xiaomi](https://github.com/Thunzyy/AirQR/issues/45#issuecomment-7663343891), j’ai obtenu **21,15 ko/s** (~20,65 Kio/s) en médiane sur 3 fichiers d’environ 256 Kio, du premier paquet lu à la reconstruction.
 
-Et en HDMI ? Sur 50 Gio, **169,23 Mio/s**. Si je compare les deux débits en Kio/s, 169,23 × 1 024 ÷ 8,17 ≈ **21 200 fois le débit du scan sur l’iPhone**.
+Avec [AirQR sur iPhone 17 Pro](https://github.com/Thunzyy/AirQR/blob/main/docs/blog/assets/benchmark-iphone-17-pro.csv), deux transferts de 48 Kio à 4 couleurs et 30 FPS donnent **53,02 ko/s** du premier affichage à la confirmation. [Lumi’Air](https://get-lumiair.pages.dev/) utilise une grille rectangulaire. Sur cinq transferts vérifiés de 10 Mio vers un iPhone à 8 couleurs et 20 FPS, le scanner a lu le fichier en 33,656 s en médiane (**311,56 ko/s**). Démarrage et confirmation compris, la médiane passe à 37,002 s (**283,38 ko/s**). Les tailles de fichiers et les chronomètres diffèrent.
+
+Et en HDMI ? Sur 50 Gio, **169,23 Mio/s**. Si je compare les deux débits en Kio/s, 169,23 × 1 024 ÷ 8,17 ≈ **21 200 fois le débit du scan sur l’iPhone 12**.
 
 Est-ce que pour autant je vais brancher ma carte d’acquisition pour transférer 13 Kio ? Le temps de démarrer et de calibrer le transfert HDMI (1,97 s sur ce run), j’aurais déjà fini de scanner le GIF d’AirQR. À condition, bien sûr, de l’avoir déjà généré.
 
